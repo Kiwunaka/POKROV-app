@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os/exec"
 	"regexp"
@@ -21,6 +22,13 @@ import (
 
 var networkDevicePath = regexp.MustCompile(`^/org/freedesktop/NetworkManager/Devices/[0-9]+$`)
 var networkAccessPointPath = regexp.MustCompile(`^/org/freedesktop/NetworkManager/AccessPoint/[0-9]+$`)
+const networkdLinkPrefix = "/org/freedesktop/network1/link/"
+
+func systemdLinkPath(prefix string, index uint32) string {
+	// sd_bus_path_encode escapes the first digit of a numeric label.
+	label := strconv.FormatUint(uint64(index), 10)
+	return fmt.Sprintf("%s_%02x%s", prefix, label[0], label[1:])
+}
 var networkIP4ConfigPath = regexp.MustCompile(`^/org/freedesktop/NetworkManager/IP4Config/[0-9]+$`)
 var networkIP6ConfigPath = regexp.MustCompile(`^/org/freedesktop/NetworkManager/IP6Config/[0-9]+$`)
 var networkBusOwner = regexp.MustCompile(`^:[0-9]+\.[0-9]+$`)
@@ -112,6 +120,7 @@ func selectedNetworkManagerPaths(sample string) map[string]struct{} {
 	_ = json.Unmarshal([]byte(sample), &observed)
 	paths := make(map[string]struct{}, len(observed.Links)*5)
 	for _, link := range observed.Links {
+		if link.NMDevice == "" { continue }
 		paths[link.NMDevice] = struct{}{}
 		paths[link.NMConnection] = struct{}{}
 		if link.AccessPoint != "" { paths[link.AccessPoint] = struct{}{} }
@@ -144,6 +153,7 @@ type physicalLink struct {
 	Hardware string `json:"hardware"`
 	Addresses []string `json:"addresses"`
 	Resolver string `json:"resolver"`
+	NetworkdOwner string `json:"networkd_owner,omitempty"`
 	NMOwner string `json:"nm_owner"`
 	NMDevice string `json:"nm_device"`
 	NMConnection string `json:"nm_connection"`
@@ -173,18 +183,19 @@ func physicalNetworkSample(ctx context.Context) (string, map[uint32]struct{}, er
 	sort.Slice(routes, func(i, j int) bool {
 		a, _ := json.Marshal(routes[i]); b, _ := json.Marshal(routes[j]); return bytes.Compare(a, b) < 0
 	})
-	ownerOutput, err := localNetworkCommand(ctx, "/usr/bin/busctl", "--system", "--no-pager", "call",
-		"org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner", "s", "org.freedesktop.NetworkManager")
-	if err != nil { return "", nil, err }
-	owner, err := networkProperty(ownerOutput, "s")
-	if err != nil || !networkBusOwner.MatchString(owner) { return "", nil, errors.New("network manager unavailable") }
+	owner, err := networkOwner(ctx, "org.freedesktop.NetworkManager")
+	networkd := err != nil
+	if networkd {
+		owner, err = networkOwner(ctx, "org.freedesktop.network1")
+		if err != nil { return "", nil, err }
+	}
 	names := make([]string, 0, len(devices))
 	for name := range devices { names = append(names, name) }
 	sort.Strings(names)
 	links := make([]physicalLink, 0, len(names))
 	interfaces := make(map[uint32]struct{}, len(names))
 	for _, name := range names {
-		link, err := readPhysicalLink(ctx, owner, name)
+		link, err := readPhysicalLink(ctx, owner, name, networkd)
 		if err != nil { return "", nil, err }
 		links = append(links, link)
 		interfaces[uint32(link.Index)] = struct{}{}
@@ -197,7 +208,16 @@ func physicalNetworkSample(ctx context.Context) (string, map[uint32]struct{}, er
 	return string(value), interfaces, nil
 }
 
-func readPhysicalLink(ctx context.Context, owner, name string) (physicalLink, error) {
+func networkOwner(ctx context.Context, service string) (string, error) {
+	output, err := localNetworkCommand(ctx, "/usr/bin/busctl", "--system", "--no-pager", "call",
+		"org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner", "s", service)
+	if err != nil { return "", err }
+	owner, err := networkProperty(output, "s")
+	if err != nil || !networkBusOwner.MatchString(owner) { return "", errors.New("network manager unavailable") }
+	return owner, nil
+}
+
+func readPhysicalLink(ctx context.Context, owner, name string, networkd bool) (physicalLink, error) {
 	iface, err := net.InterfaceByName(name)
 	if err != nil || iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 		return physicalLink{}, errors.New("physical link unavailable")
@@ -209,6 +229,19 @@ func readPhysicalLink(ctx context.Context, owner, name string) (physicalLink, er
 	sort.Strings(addressStrings)
 	resolver, err := localNetworkCommand(ctx, "/usr/bin/resolvectl", "status", name)
 	if err != nil { return physicalLink{}, err }
+	link := physicalLink{Name: name, Index: iface.Index, MTU: iface.MTU, Hardware: iface.HardwareAddr.String(),
+		Addresses: addressStrings, Resolver: strings.TrimSpace(string(resolver))}
+	if networkd {
+		output, err := localNetworkCommand(ctx, "/usr/bin/busctl", "--system", "--no-pager", "get-property", owner,
+			systemdLinkPath(networkdLinkPrefix, uint32(iface.Index)), "org.freedesktop.network1.Link", "AdministrativeState")
+		if err != nil { return physicalLink{}, err }
+		state, err := networkProperty(output, "s")
+		if err != nil || state != "configured" || len(iface.HardwareAddr) != 6 {
+			return physicalLink{}, errors.New("systemd-networkd uplink unavailable")
+		}
+		link.NetworkdOwner = owner
+		return link, nil
+	}
 	deviceOutput, err := localNetworkCommand(ctx, "/usr/bin/busctl", "--system", "--no-pager", "call", owner,
 		"/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "GetDeviceByIpIface", "s", name)
 	if err != nil { return physicalLink{}, err }
@@ -244,9 +277,7 @@ func readPhysicalLink(ctx context.Context, owner, name string) (physicalLink, er
 	if err != nil { return physicalLink{}, err }
 	ip6, err := networkProperty([]byte(ip6Raw), "o")
 	if err != nil || (ip6 != "/" && !networkIP6ConfigPath.MatchString(ip6)) { return physicalLink{}, errors.New("network manager IPv6 config unavailable") }
-	link := physicalLink{Name: name, Index: iface.Index, MTU: iface.MTU, Hardware: iface.HardwareAddr.String(),
-		Addresses: addressStrings, Resolver: strings.TrimSpace(string(resolver)),
-		NMOwner: owner, NMDevice: device, NMConnection: connection, NMType: deviceType}
+	link.NMOwner, link.NMDevice, link.NMConnection, link.NMType = owner, device, connection, deviceType
 	if ip4 != "/" { link.NMIP4Config = ip4 }
 	if ip6 != "/" { link.NMIP6Config = ip6 }
 	if deviceType == 2 {

@@ -1,6 +1,7 @@
 {
   "schema": "pokrov-linux-install-layout-v1",
   "ui": "/usr/bin/pokrov",
+  "cli": "/usr/bin/pokrov-cli",
   "daemon": "/usr/lib/pokrov/pokrov-linuxd",
   "core": "/usr/lib/pokrov/pokrov-core",
   "socket_unit": "/usr/lib/systemd/system/pokrov-linuxd.socket",

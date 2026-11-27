@@ -13,14 +13,13 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 )
 
 // busctl reports readiness after BecomeMonitor succeeds. Waiting for that
 // receipt before sampling closes the gap between the sample and subscription.
-func (observer *networkContextObserver) startNetworkManagerSignals() error {
+func (observer *networkContextObserver) startNetworkSignals() error {
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil { return errors.New("network signals unavailable") }
 	address := "@pokrov-network-" + hex.EncodeToString(nonce[:])
@@ -31,8 +30,10 @@ func (observer *networkContextObserver) startNetworkManagerSignals() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	command := exec.CommandContext(ctx, "/usr/bin/busctl", "--system", "--json=short", "--no-pager",
 		"--match=type='signal',sender='org.freedesktop.NetworkManager',path_namespace='/org/freedesktop/NetworkManager'",
+		"--match=type='signal',sender='org.freedesktop.network1',path_namespace='/org/freedesktop/network1/link',member='PropertiesChanged'",
 		"--match=type='signal',sender='org.freedesktop.resolve1',path_namespace='/org/freedesktop/resolve1/link'",
 		"--match=type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.NetworkManager'",
+		"--match=type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.network1'",
 		"--match=type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.resolve1'",
 		"monitor")
 	command.Env = append(os.Environ(), "NOTIFY_SOCKET="+address)
@@ -40,7 +41,7 @@ func (observer *networkContextObserver) startNetworkManagerSignals() error {
 	stdout, err := command.StdoutPipe()
 	if err != nil { cancel(); return errors.New("network signals unavailable") }
 	if err := command.Start(); err != nil { cancel(); return errors.New("network signals unavailable") }
-	go observer.watchNetworkManagerSignals(ctx, cancel, command, stdout)
+	go observer.watchNetworkSignals(ctx, cancel, command, stdout)
 	_ = notify.SetReadDeadline(time.Now().Add(2 * time.Second))
 	var receipt [128]byte
 	count, _, err := notify.ReadFromUnix(receipt[:])
@@ -52,7 +53,7 @@ func (observer *networkContextObserver) startNetworkManagerSignals() error {
 	return nil
 }
 
-func (observer *networkContextObserver) watchNetworkManagerSignals(ctx context.Context, cancel context.CancelFunc, command *exec.Cmd, output io.Reader) {
+func (observer *networkContextObserver) watchNetworkSignals(ctx context.Context, cancel context.CancelFunc, command *exec.Cmd, output io.Reader) {
 	defer func() { cancel(); _ = command.Wait() }()
 	scanner := bufio.NewScanner(output)
 	scanner.Buffer(make([]byte, 4096), 64*1024)
@@ -88,15 +89,18 @@ func (signal networkManagerSignal) invalidates(selected map[string]struct{}, int
 		if len(signal.Payload.Data) < 1 { return false, errors.New("network signal invalid") }
 		var name string
 		if json.Unmarshal(signal.Payload.Data[0], &name) != nil { return false, errors.New("network signal invalid") }
-		return name == "org.freedesktop.NetworkManager" || name == "org.freedesktop.resolve1", nil
+		return name == "org.freedesktop.NetworkManager" || name == "org.freedesktop.network1" || name == "org.freedesktop.resolve1", nil
 	}
-	const resolveLinkPrefix = "/org/freedesktop/resolve1/link/_"
-	if strings.HasPrefix(signal.Path, resolveLinkPrefix) {
-		index, err := strconv.ParseUint(strings.TrimPrefix(signal.Path, resolveLinkPrefix), 10, 32)
-		if err != nil { return true, nil } // Unknown selected-link format cannot preserve a ref.
+	const resolveLinkPrefix = "/org/freedesktop/resolve1/link/"
+	for _, prefix := range []string{resolveLinkPrefix, networkdLinkPrefix} {
+		if !strings.HasPrefix(signal.Path, prefix) { continue }
 		if len(interfaces) == 0 { return true, nil }
-		_, relevant := interfaces[uint32(index)]
-		return relevant, nil
+		for index := range interfaces {
+			if signal.Path == systemdLinkPath(prefix, index) {
+				return true, nil
+			}
+		}
+		return false, nil
 	}
 	if !strings.HasPrefix(signal.Path, "/org/freedesktop/NetworkManager/") { return false, nil }
 	if len(selected) == 0 { return true, nil }

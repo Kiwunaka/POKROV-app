@@ -25,6 +25,11 @@ type StageRequest struct {
 	ResolvedNodeCode        string `json:"resolved_node_code"`
 }
 
+type ConnectRequest struct {
+	StageRequest
+	SSHPort uint16 `json:"ssh_port"`
+}
+
 type Staged struct {
 	Digest     string
 	Generation uint64

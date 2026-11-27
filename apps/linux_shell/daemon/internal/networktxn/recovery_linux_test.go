@@ -47,6 +47,27 @@ type memoryRecoveryFile struct {
 func (f *memoryRecoveryFile) Save(s recoveryState) error { f.saved = append(f.saved, s); return nil }
 func (f *memoryRecoveryFile) Remove() error              { f.removed = true; return nil }
 
+func TestRecoveryRecordWithoutNetworkManager(t *testing.T) {
+	recorder, err := New(&memorySink{}, "networkd", "connect", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := []string{}
+	_, resolved, nftables, routes := allFakeParticipants(&calls)
+	transaction, err := NewTransaction(recorder, resolved, nftables, routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := &memoryRecoveryFile{}
+	transaction.recovery = &recoveryLog{state: testRecoveryState(), file: file}
+	if err = transaction.saveRecovery(); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.saved) != 1 || !file.saved[0].valid() || file.saved[0].NMCheckpoint != "" {
+		t.Fatal("networkd recovery requires a NetworkManager checkpoint")
+	}
+}
+
 func TestRebootWithNoOwnedTablePreservesCurrentBootRoutes(t *testing.T) {
 	state := testRecoveryState()
 	file := &memoryRecoveryFile{}

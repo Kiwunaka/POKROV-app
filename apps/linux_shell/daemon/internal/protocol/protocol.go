@@ -22,6 +22,7 @@ var (
 		"stage_bound_profile": {},
 		"invalidate_profile": {},
 		"connect":            {},
+		"connect_profile":    {},
 		"connect_with_identity": {},
 		"cancel_connect":     {},
 		"promote_transport_lease": {},
@@ -61,6 +62,7 @@ func (request Request) Validate() error {
 type HostStack struct {
 	Systemd        bool `json:"systemd"`
 	NetworkManager bool `json:"network_manager"`
+	Networkd       bool `json:"networkd,omitempty"`
 	Resolved       bool `json:"resolved"`
 	Nftables       bool `json:"nftables"`
 	CoreArtifact   bool `json:"core_artifact"`
@@ -131,7 +133,7 @@ type ConnectCancellation struct {
 }
 
 func (request Request) IsConnect() bool {
-	return request.Action == "connect" || request.Action == "connect_with_identity"
+	return request.Action == "connect" || request.Action == "connect_with_identity" || request.Action == "connect_profile"
 }
 
 type BootClock struct {

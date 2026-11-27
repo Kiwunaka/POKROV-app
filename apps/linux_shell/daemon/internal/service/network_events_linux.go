@@ -28,7 +28,7 @@ func (observer *networkContextObserver) startEvents() error {
 		_ = syscall.Close(fd)
 		return err
 	}
-	if err := observer.startNetworkManagerSignals(); err != nil {
+	if err := observer.startNetworkSignals(); err != nil {
 		_ = syscall.Close(fd)
 		return err
 	}

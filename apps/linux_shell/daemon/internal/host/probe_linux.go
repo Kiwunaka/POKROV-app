@@ -91,6 +91,7 @@ func (probe Probe) RunContext(ctx context.Context) Result {
 	stack := protocol.HostStack{
 		Systemd:        commands.Active("systemd-journald.service"),
 		NetworkManager: commands.Active("NetworkManager.service") && commands.Available("busctl"),
+		Networkd:       commands.Active("systemd-networkd.service") && commands.Available("busctl"),
 		Resolved:       commands.Active("systemd-resolved.service") && commands.Available("resolvectl"),
 		Nftables:       commands.Available("nft") && commands.Available("ip"),
 		CoreArtifact:   secureRootArtifact(corePath),
@@ -105,7 +106,7 @@ func (probe Probe) RunContext(ctx context.Context) Result {
 }
 
 func (result Result) HostReady() bool {
-	return result.InMatrix && result.Stack.Systemd && result.Stack.NetworkManager &&
+	return result.InMatrix && result.Stack.Systemd && (result.Stack.NetworkManager || result.Stack.Networkd) &&
 		result.Stack.Resolved && result.Stack.Nftables && result.Stack.CoreArtifact
 }
 

@@ -90,13 +90,15 @@ func (transaction *Transaction) saveRecovery() error {
 		return nil
 	}
 	state := &transaction.recovery.state
-	nm, ok := transaction.participants[NetworkManager].(*networkManagerParticipant)
-	if !ok {
-		return errors.New("durable network owner unavailable")
-	}
-	state.NMCheckpoint, state.NMDevice, state.NMOwner = nm.checkpointPath, nm.devicePath, nm.busOwner
-	if state.NMCheckpoint == "" {
-		state.NMDevice, state.NMOwner = "", ""
+	if participant := transaction.participants[NetworkManager]; participant != nil {
+		nm, ok := participant.(*networkManagerParticipant)
+		if !ok {
+			return errors.New("durable network owner unavailable")
+		}
+		state.NMCheckpoint, state.NMDevice, state.NMOwner = nm.checkpointPath, nm.devicePath, nm.busOwner
+		if state.NMCheckpoint == "" {
+			state.NMDevice, state.NMOwner = "", ""
+		}
 	}
 	state.NftPending = transaction.participants[Nftables].PendingRollback()
 	state.RoutesPending = transaction.participants[Routes].PendingRollback()

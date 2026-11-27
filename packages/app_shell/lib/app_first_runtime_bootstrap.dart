@@ -8380,6 +8380,9 @@ class AppFirstRuntimeBootstrapper
     required _ClientRuleSetCatalog clientRuleSetCatalog,
   }) {
     final sanitized = Map<String, dynamic>.from(baseConfig)..remove('_meta');
+    if (hostPlatform == HostPlatform.linux) {
+      sanitized.remove('experimental');
+    }
     if (hostPlatform == HostPlatform.windows ||
         (hostPlatform == HostPlatform.linux &&
             routeMode == RouteMode.fullTunnel)) {
@@ -8441,6 +8444,7 @@ class AppFirstRuntimeBootstrapper
         baseDns: sanitized['dns'],
         outbounds: outbounds,
         finalOutboundTag: vpnTag,
+        hostPlatform: hostPlatform,
         routeMode: routeMode,
         selectedApps: selectedApps,
         clientRuleSetCatalog: clientRuleSetCatalog,
@@ -8559,13 +8563,14 @@ class AppFirstRuntimeBootstrapper
       preferredTag: 'block',
       type: 'block',
     );
-    final legacyDnsOutboundTags = hostPlatform == HostPlatform.android ||
-            hostPlatform == HostPlatform.windows
+    final usesModernDns = hostPlatform == HostPlatform.android ||
+        hostPlatform == HostPlatform.windows ||
+        hostPlatform == HostPlatform.linux;
+    final legacyDnsOutboundTags = usesModernDns
         ? _removeLegacyDnsOutbounds(outbounds)
         : const <String>{};
     existingTags.removeAll(legacyDnsOutboundTags);
-    final dnsOutboundTag = hostPlatform == HostPlatform.android ||
-            hostPlatform == HostPlatform.windows
+    final dnsOutboundTag = usesModernDns
         ? null
         : _ensureAuxiliaryOutbound(
             outbounds,
@@ -9227,11 +9232,13 @@ class AppFirstRuntimeBootstrapper
     required List<String> selectedApps,
     required _ClientRuleSetCatalog clientRuleSetCatalog,
   }) {
-    if (hostPlatform == HostPlatform.windows) {
+    if (hostPlatform == HostPlatform.windows ||
+        hostPlatform == HostPlatform.linux) {
       return _buildDesktopDnsBlock(
         baseDns: baseDns,
         outbounds: outbounds,
         finalOutboundTag: finalOutboundTag,
+        hostPlatform: hostPlatform,
         routeMode: routeMode,
         selectedApps: selectedApps,
         clientRuleSetCatalog: clientRuleSetCatalog,
@@ -9331,6 +9338,7 @@ class AppFirstRuntimeBootstrapper
     required Object? baseDns,
     required List<Map<String, dynamic>> outbounds,
     required String finalOutboundTag,
+    required HostPlatform hostPlatform,
     required RouteMode routeMode,
     required List<String> selectedApps,
     required _ClientRuleSetCatalog clientRuleSetCatalog,
@@ -9340,8 +9348,7 @@ class AppFirstRuntimeBootstrapper
         .where((domain) => domain.isNotEmpty)
         .toSet()
         .toList(growable: false);
-    final processNames =
-        _selectedWindowsProcessNames(HostPlatform.windows, selectedApps);
+    final processNames = _selectedWindowsProcessNames(hostPlatform, selectedApps);
     final base = _readMap(baseDns);
     final baseServers = _readListOfMaps(base['servers']);
     final directTag = _findOutboundTag(outbounds, 'direct') ?? 'direct';
@@ -9358,18 +9365,29 @@ class AppFirstRuntimeBootstrapper
                 _readText(server['tag']) == _readText(base['final']))
             .firstOrNull ??
         candidates.firstOrNull;
-    final servers = <Map<String, dynamic>>[...baseServers];
+    final linux = hostPlatform == HostPlatform.linux;
+    final servers = <Map<String, dynamic>>[
+      for (final server in baseServers)
+        if (linux && _readText(server['detour']) == directTag)
+          Map<String, dynamic>.from(server)..remove('detour')
+        else
+          server,
+    ];
     void putLane(String tag, String detour, Map<String, dynamic> fallback) {
       final index =
           servers.indexWhere((server) => _readText(server['tag']) == tag);
       final existing = index < 0 ? null : servers[index];
+      final directOnLinux = linux && tag == 'dns-direct';
+      final source = directOnLinux
+          ? <String, dynamic>{'type': 'https', 'server': '1.1.1.1'}
+          : (tag == 'dns-remote' && existing != null && !isNetworkDns(existing)
+                  ? template
+                  : existing ?? template) ??
+              fallback;
       final definition = <String, dynamic>{
-        ...((tag == 'dns-remote' && existing != null && !isNetworkDns(existing)
-                ? template
-                : existing ?? template) ??
-            fallback),
+        ...source,
         'tag': tag,
-        'detour': detour,
+        if (!directOnLinux) 'detour': detour,
       };
       if (tag == 'dns-direct') {
         // The VPN resolver can bootstrap through direct DNS. Its direct copy

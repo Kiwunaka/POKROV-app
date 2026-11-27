@@ -3,6 +3,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -166,7 +167,7 @@ func (service *Service) Handle(ctx context.Context, peer auth.Peer, request prot
 
 	switch request.Action {
 	case "stage_profile", "stage_bound_profile":
-		return service.stageProfile(request)
+		return service.stageProfile(ctx, request)
 	case "invalidate_profile":
 		if service.transaction != nil || service.recoveryRequired {
 			return protocol.Failure(request.RequestID, "linux_runtime_busy", "runtime_busy")
@@ -181,7 +182,24 @@ func (service *Service) Handle(ctx context.Context, peer auth.Peer, request prot
 		service.event("profile", "pass", request.RequestID, "")
 		return protocol.Success(request.RequestID, service.snapshot(service.probe.Run()))
 	case "connect", "connect_with_identity":
-		return service.connect(ctx, peer, request, expected)
+		return service.connect(ctx, peer, request, expected, 0)
+	case "connect_profile":
+		if peer.UID != 0 {
+			return protocol.Failure(request.RequestID, "linux_authorization_denied", "authorization_denied")
+		}
+		var input profile.ConnectRequest
+		decoder := json.NewDecoder(bytes.NewReader(request.Payload))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil {
+			return protocol.Failure(request.RequestID, "linux_profile_invalid", "profile_invalid")
+		}
+		// Stage and connect under the same lock: another client cannot replace
+		// this request's profile or start a different tunnel between them.
+		staged := service.stage(ctx, request, input.StageRequest)
+		if !staged.OK {
+			return staged
+		}
+		return service.connect(ctx, peer, request, nil, input.SSHPort)
 	case "disconnect":
 		if err := service.stop(request.RequestID); err != nil {
 			return service.runtimeFailure(request.RequestID)
@@ -208,7 +226,7 @@ func cancelledConnectResponse(ctx context.Context, requestID string) protocol.Re
 	return protocol.Failure(requestID, "linux_operation_cancelled", "operation_cancelled")
 }
 
-func (service *Service) connect(requestContext context.Context, peer auth.Peer, request protocol.Request, expected *coreprocess.ExpectedIdentity) protocol.Response {
+func (service *Service) connect(requestContext context.Context, peer auth.Peer, request protocol.Request, expected *coreprocess.ExpectedIdentity, sshPort uint16) protocol.Response {
 	result := service.probe.RunContext(requestContext)
 	if requestContext.Err() != nil {
 		return cancelledConnectResponse(requestContext, request.RequestID)
@@ -248,7 +266,7 @@ func (service *Service) connect(requestContext context.Context, peer auth.Peer, 
 	if err != nil {
 		return service.runtimeFailure(request.RequestID)
 	}
-	transaction, err := networktxn.NewSystemTransaction(recorder)
+	transaction, err := networktxn.NewSystemTransaction(recorder, result.Stack.NetworkManager, sshPort)
 	if err != nil {
 		return service.runtimeFailure(request.RequestID)
 	}
@@ -337,6 +355,13 @@ func (service *Service) connect(requestContext context.Context, peer auth.Peer, 
 		return cancelledConnectResponse(requestContext, request.RequestID)
 	}
 	service.health = &health
+	if request.Action == "connect_profile" && (!health.DNSReady || !health.EgressValidated) {
+		if err := service.stop(request.RequestID); err != nil {
+			return service.runtimeFailure(request.RequestID)
+		}
+		service.event("connect", "fail", request.RequestID, "linux_egress_unverified")
+		return protocol.Failure(request.RequestID, "linux_egress_unverified", "egress_unverified")
+	}
 	go service.watchCore(core)
 	service.event("connect", "pass", request.RequestID, "")
 	return protocol.Success(request.RequestID, service.snapshot(result))
@@ -383,19 +408,23 @@ func (service *Service) runtimeFailure(requestID string) protocol.Response {
 	return protocol.Failure(requestID, "linux_runtime_error", "runtime_error")
 }
 
-func (service *Service) stageProfile(request protocol.Request) protocol.Response {
-	if service.transaction != nil || service.recoveryRequired {
-		return protocol.Failure(request.RequestID, "linux_runtime_busy", "runtime_busy")
-	}
-	result := service.probe.Run()
-	if !result.HostReady() {
-		service.event("profile", "reject", request.RequestID, "linux_host_unsupported")
-		return protocol.Failure(request.RequestID, "linux_host_unsupported", "host_unsupported")
-	}
+func (service *Service) stageProfile(ctx context.Context, request protocol.Request) protocol.Response {
 	var stage profile.StageRequest
 	if err := json.Unmarshal(request.Payload, &stage); err != nil {
 		service.event("profile", "reject", request.RequestID, "linux_profile_invalid")
 		return protocol.Failure(request.RequestID, "linux_profile_invalid", "profile_invalid")
+	}
+	return service.stage(ctx, request, stage)
+}
+
+func (service *Service) stage(ctx context.Context, request protocol.Request, stage profile.StageRequest) protocol.Response {
+	if service.transaction != nil || service.recoveryRequired {
+		return protocol.Failure(request.RequestID, "linux_runtime_busy", "runtime_busy")
+	}
+	result := service.probe.RunContext(ctx)
+	if !result.HostReady() {
+		service.event("profile", "reject", request.RequestID, "linux_host_unsupported")
+		return protocol.Failure(request.RequestID, "linux_host_unsupported", "host_unsupported")
 	}
 	var staged profile.Staged
 	var err error

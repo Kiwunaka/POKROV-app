@@ -75,19 +75,21 @@ func (output *boundedOutput) Write(value []byte) (int, error) {
 	return written, nil
 }
 
-func NewSystemTransaction(recorder Recorder) (*Transaction, error) {
+func NewSystemTransaction(recorder Recorder, networkManager bool, sshPort uint16) (*Transaction, error) {
 	runner := systemCommandRunner{}
 	recovery, err := newRecoveryLog(recorder)
 	if err != nil {
 		return nil, err
 	}
-	transaction, err := NewTransaction(
-		recorder,
-		&networkManagerParticipant{runner: runner},
+	participants := []Participant{
 		&resolvedParticipant{runner: runner},
-		&nftablesParticipant{runner: runner, owner: recovery.state.Token},
+		&nftablesParticipant{runner: runner, owner: recovery.state.Token, sshPort: sshPort},
 		&routeParticipant{runner: runner},
-	)
+	}
+	if networkManager {
+		participants = append(participants, &networkManagerParticipant{runner: runner})
+	}
+	transaction, err := NewTransaction(recorder, participants...)
 	if err != nil {
 		return nil, err
 	}

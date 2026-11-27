@@ -2,7 +2,7 @@
 Description=POKROV Linux privileged runtime service
 Documentation=https://pokrov.space/help/
 Requires=pokrov-linuxd.socket
-After=NetworkManager.service systemd-resolved.service
+After=NetworkManager.service systemd-networkd.service systemd-resolved.service
 
 [Service]
 Type=simple

@@ -8,7 +8,7 @@
       "desktop": "exact_vm_session_proof_pending",
       "architecture": "amd64",
       "init": "systemd",
-      "network_manager": "NetworkManager",
+      "network_manager": "NetworkManager or systemd-networkd",
       "dns_manager": "systemd-resolved",
       "firewall": "nftables",
       "package": "deb",

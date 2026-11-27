@@ -115,13 +115,11 @@ type Transaction struct {
 	recovery     *recoveryLog
 }
 
-var (
-	checkpointOrder = []Subsystem{NetworkManager, Resolved, Nftables, Routes}
-)
+var requiredParticipants = []Subsystem{Resolved, Nftables, Routes}
 
 func NewTransaction(recorder Recorder, participants ...Participant) (*Transaction, error) {
 	if recorder.sink == nil || !journalIdentifiersValid(recorder) ||
-		len(participants) != len(checkpointOrder) {
+		len(participants) < len(requiredParticipants) || len(participants) > len(requiredParticipants)+1 {
 		return nil, ErrInvalidParticipants
 	}
 	bySubsystem := make(map[Subsystem]Participant, len(participants))
@@ -130,12 +128,17 @@ func NewTransaction(recorder Recorder, participants ...Participant) (*Transactio
 			return nil, ErrInvalidParticipants
 		}
 		subsystem := participant.Subsystem()
+		switch subsystem {
+		case NetworkManager, Resolved, Nftables, Routes:
+		default:
+			return nil, ErrInvalidParticipants
+		}
 		if _, exists := bySubsystem[subsystem]; exists {
 			return nil, ErrInvalidParticipants
 		}
 		bySubsystem[subsystem] = participant
 	}
-	for _, subsystem := range checkpointOrder {
+	for _, subsystem := range requiredParticipants {
 		if bySubsystem[subsystem] == nil {
 			return nil, ErrInvalidParticipants
 		}
@@ -196,7 +199,7 @@ func (transaction *Transaction) Execute(ctx context.Context, plan Plan, core Cor
 		return fail(ApplyStage, Routes)
 	}
 	// Both owners refer to the actual newly created TUN, never all host links.
-	if transaction.checkpoint(ctx, NetworkManager) != nil {
+	if transaction.participants[NetworkManager] != nil && transaction.checkpoint(ctx, NetworkManager) != nil {
 		return fail(CheckpointStage, NetworkManager)
 	}
 	if transaction.checkpoint(ctx, Resolved) != nil {
@@ -205,7 +208,7 @@ func (transaction *Transaction) Execute(ctx context.Context, plan Plan, core Cor
 	if transaction.apply(ctx, Resolved) != nil {
 		return fail(ApplyStage, Resolved)
 	}
-	if transaction.apply(ctx, NetworkManager) != nil {
+	if transaction.participants[NetworkManager] != nil && transaction.apply(ctx, NetworkManager) != nil {
 		return fail(ApplyStage, NetworkManager)
 	}
 	transaction.state = transactionActive
@@ -261,7 +264,7 @@ func (transaction *Transaction) rollback(ctx context.Context, plan Plan) bool {
 	// block and Core available if one needs a retry.
 	for _, subsystem := range []Subsystem{Resolved, NetworkManager} {
 		participant := transaction.participants[subsystem]
-		if !participant.PendingRollback() {
+		if participant == nil || !participant.PendingRollback() {
 			continue
 		}
 		if err := participant.Rollback(ctx, plan); err != nil {

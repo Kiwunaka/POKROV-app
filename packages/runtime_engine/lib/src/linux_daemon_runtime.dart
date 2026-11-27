@@ -847,7 +847,10 @@ String? _linuxHostSummary(Object? value) {
   }
   final labels = <String>[
     'systemd ${_runtimeBool(stack['systemd']) ? 'готов' : 'нет'}',
-    'NetworkManager ${_runtimeBool(stack['network_manager']) ? 'готов' : 'нет'}',
+    if (_runtimeBool(stack['networkd']) && !_runtimeBool(stack['network_manager']))
+      'systemd-networkd готов'
+    else
+      'NetworkManager ${_runtimeBool(stack['network_manager']) ? 'готов' : 'нет'}',
     'resolved ${_runtimeBool(stack['resolved']) ? 'готов' : 'нет'}',
     'nftables ${_runtimeBool(stack['nftables']) ? 'готов' : 'нет'}',
     'Core ${_runtimeBool(stack['core_artifact']) ? 'готов' : 'нет'}',

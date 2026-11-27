@@ -262,9 +262,10 @@ func (participant *resolvedParticipant) PendingRollback() bool {
 }
 
 type nftablesParticipant struct {
-	runner commandRunner
-	dirty  bool
-	owner  string
+	sshPort uint16
+	runner  commandRunner
+	dirty   bool
+	owner   string
 }
 
 func (participant *nftablesParticipant) Subsystem() Subsystem {
@@ -295,7 +296,7 @@ func (participant *nftablesParticipant) Apply(
 	if !ownerTokenPattern.MatchString(participant.owner) {
 		return errors.New("nftables owner unavailable")
 	}
-	rules := nftRules(plan, participant.owner)
+	rules := nftRules(plan, participant.owner, participant.sshPort)
 	if _, err := participant.runner.Run(
 		ctx,
 		"nft",
@@ -393,10 +394,21 @@ func containsPokrovTable(output []byte) (bool, error) {
 	return false, nil
 }
 
-func nftRules(plan Plan, owner string) []byte {
+func nftRules(plan Plan, owner string, sshPort uint16) []byte {
+	sshChain := ""
+	if sshPort != 0 {
+		// An SSH session may predate conntrack. The second rule also
+		// preserves ACKs from the root-owned SSH server socket.
+		sshChain = fmt.Sprintf(`  chain ssh_replies {
+    type route hook output priority -151; policy accept;
+    ct state established ct direction reply tcp sport %d meta mark set 0x%08x
+    tcp sport %d meta skuid 0 tcp flags & ack == ack meta mark set 0x%08x
+  }
+`, sshPort, plan.routingMark, sshPort, plan.routingMark)
+	}
 	return []byte(fmt.Sprintf(`table inet pokrov {
   comment "pokrov-linuxd:%s"
-  chain output {
+%s  chain output {
     type filter hook output priority -150; policy drop;
     oifname "lo" accept
     oifname "%s" accept
@@ -406,7 +418,7 @@ func nftRules(plan Plan, owner string) []byte {
     icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
   }
 }
-`, owner, plan.tunnelInterface, plan.routingMark))
+`, owner, sshChain, plan.tunnelInterface, plan.routingMark))
 }
 
 func (participant *nftablesParticipant) verifyOwner(ctx context.Context) error {

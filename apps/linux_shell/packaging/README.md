@@ -1,9 +1,11 @@
-# Ubuntu engineering package
+# Ubuntu packages
 
-The target is Ubuntu 24.04 amd64. Build the GTK host with the pinned Flutter SDK and lockfile. It uses the application ID `space.pokrov.linux`. Install the Flutter Linux build prerequisites plus `clang`, `lld-18`, `llvm-18` and `libsecret-1-dev`. Build `daemon/cmd/pokrov-linuxd` with the declared Go toolchain and use a matching Linux Core executable.
+The target is Ubuntu 24.04 amd64. Build `./cmd/pokrov-linuxd` and `./cmd/pokrov-cli` from the daemon module with its declared Go toolchain. Set the CLI version with `-ldflags '-X main.version=<version>'` and use the [matching Linux Core executable](../../../../POKROV-core/platform/linux/README.md).
 
-From the client root run [build-deb.py](build-deb.py) with the release bundle, daemon and Core paths, their checked source revisions, package revision and output folder. The assembler accepts amd64 ELF inputs and writes an unsigned package.
+To include the desktop app, build the GTK host with the project Flutter SDK and lockfile. Install the Flutter Linux build prerequisites plus `clang`, `lld-18`, `llvm-18` and `libsecret-1-dev`. Use `flutter build linux --release` with `POKROV_APP_VERSION` and `POKROV_BUILD_NUMBER` from the Linux pubspec.
 
-Use the reviewed [pinned public key](signing-key.v1.json) and [public key file](linux-packages-public.asc) to verify the detached package signature with `gpgv` before installing the unchanged deb with `apt`. This signer is separate from support signing.
+Run `python3 apps/linux_shell/packaging/build-deb.py --cli <cli> --daemon <daemon> --core <core> --package-revision <revision> --output <directory>` from the client root. Add `--bundle <release-bundle>` to build the desktop package in the same run.
 
-The package installs the UI under `/usr/lib/pokrov/ui`, the desktop launcher under `/usr/bin` and the daemon's systemd socket and service. Install enables socket activation and the sleep hook. Upgrade preserves the socket's enablement. Upgrade and removal stop the owned units and require recovery to have settled before replacing runtime files. Package hook sources use LF.
+The assembler produces unsigned QA packages. For distribution, verify the detached signature of each signed package with `gpgv` and the [pinned package signing key](linux-packages-public.asc) before installing with `apt`.
+
+Install the `pokrov-cli` deb by itself on Server. For the desktop app, pass both same-version debs to one `apt install` command. The CLI package owns the runtime and the systemd units. Install enables socket activation and the sleep hook. Upgrades preserve socket enablement. Upgrades and removal stop the owned units and wait for network restoration before replacing runtime files.
