@@ -5635,10 +5635,11 @@ void main() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
+    final experience = _CatalogPickerExperience(interfaceMode: PokrovInterfaceMode.simple);
     await tester.pumpWidget(MaterialApp(home: PokrovSeedShell(
       appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
       bootstrapper: bootstrapper, firstLaunchStore: _FirstLaunchStore(),
-      clientExperienceStore: _CatalogPickerExperience(interfaceMode: PokrovInterfaceMode.simple),
+      clientExperienceStore: experience,
       themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
     )));
     await tester.pumpAndSettle();
@@ -5650,8 +5651,21 @@ void main() {
     expect(bootstrapper.refreshedFeatures, isNotEmpty);
     expect(bootstrapper.refreshedFeatures.every((features) => features.contains(RuntimeTransportFeature.mtsVless)), isTrue);
     expect(find.text('МТС Доски'), findsOneWidget);
-    await tester.tap(find.byKey(ValueKey('whitelist-candidate-' + mts.candidateRef)));
+    final exit = find.byKey(ValueKey('whitelist-candidate-${mts.candidateRef}'));
+    final automatic = find.byKey(const ValueKey('whitelist-auto-mts_vless'));
+    expect(exit, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('whitelist-method-mts_vless')));
     await tester.pumpAndSettle();
+    expect(experience.saved.preferredCandidateRef, isEmpty);
+    await tester.tap(automatic);
+    await tester.pumpAndSettle();
+    expect(experience.saved.preferredCandidateRef, 'auto:mts_vless');
+    await tester.tap(find.byKey(const ValueKey('home-whitelist-action')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ui.ConnectionChoiceTile>(automatic).selected, isTrue);
+    await tester.tap(exit);
+    await tester.pumpAndSettle();
+    expect(experience.saved.preferredCandidateRef, mts.candidateRef);
     await tester.tap(find.byKey(const ValueKey('home-tile-country')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('locations-mts-bridge')), findsOneWidget);
@@ -5755,10 +5769,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('locations-select-connection')));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
-    expect(find.text('Швейцария · Naive HTTPS / H2 · порт 443'), findsOneWidget);
+    final automatic = find.byKey(const ValueKey('location-candidate-auto'));
+    final manual = find.byKey(ValueKey('location-candidate-${naive.candidateRef}'));
+    expect(tester.widget<ui.ConnectionChoiceTile>(automatic).selected, isTrue);
+    expect(tester.widget<ui.ConnectionChoiceTile>(manual).title, 'Naive HTTPS / H2');
+    expect(tester.widget<ui.ConnectionChoiceTile>(manual).subtitle, 'порт 443');
     expect(find.textContaining('AWG'), findsNothing, reason: 'manual choices follow the selected country');
     expect(find.text(naive.candidateRef), findsNothing, reason: 'connection references are not user-facing labels');
-    await tester.tap(find.byKey(ValueKey('location-candidate-${naive.candidateRef}')));
+    await tester.tap(manual);
     await tester.pumpAndSettle();
     expect(experience.saved.preferredCandidateRef, naive.candidateRef);
     expect(experience.saved.preferredCountryCode, isEmpty);
@@ -5773,8 +5791,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('locations-select-connection')));
     await tester.pumpAndSettle();
-    expect(find.text('Авто · Швейцария'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('location-candidate-auto')));
+    expect(tester.widget<ui.ConnectionPickerSheet>(find.byType(ui.ConnectionPickerSheet)).subtitle, 'Швейцария');
+    expect(tester.widget<ui.ConnectionChoiceTile>(manual).selected, isTrue);
+    expect(tester.widget<ui.ConnectionChoiceTile>(automatic).selected, isFalse);
+    await tester.tap(automatic);
     await tester.pumpAndSettle();
     expect(experience.saved.preferredCandidateRef, isEmpty);
     expect(experience.saved.preferredCountryCode, 'CH');

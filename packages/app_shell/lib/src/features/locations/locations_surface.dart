@@ -78,13 +78,23 @@ class _LocationsSectionState extends State<_LocationsSection> {
   String get _selectedCountryCode => _preferredCandidate?.nodeCountryCode(widget.transportCatalog!.candidates)
       ?? widget.preferredCountryCode;
 
-  String _candidateLocation(domain.TransportCandidate candidate) {
-    for (final country in widget.locationsCatalog?.countries ?? const <ClientLocationCountry>[]) {
-      for (final city in country.cities) {
-        if (city.code == candidate.nodeCode) return _locationCityDisplayName(city, country);
-      }
-    }
-    return _locationCountryDisplayName(candidate.countryCode, candidate.countryCode);
+  String _countryLabel(String code) =>
+      code == 'ZZ' ? 'Без привязки к стране' : _locationCountryDisplayName(code, code);
+
+  String? _candidateDetails(
+    domain.TransportCandidate candidate,
+    String protocol,
+    String? countryName,
+  ) {
+    final bridge = candidate.bridgeId;
+    final parts = candidate.displayName?.split(' · ') ?? [
+      _locationCandidateCity(candidate, widget.locationsCatalog) ?? _countryLabel(candidate.countryCode),
+      if (bridge != null) bridge.endsWith('-xhttp') ? 'Мост XHTTP' : 'Через мост',
+      if (candidate.warpMode == 'proxy_over_warp') 'Вход через WARP',
+      if (candidate.warpMode == 'warp_over_proxy') 'Выход через WARP',
+    ];
+    final details = parts.where((part) => part != protocol && part != countryName).join(' · ');
+    return details.isEmpty ? null : details;
   }
 
   Future<void> _selectConnection() async {
@@ -95,68 +105,84 @@ class _LocationsSectionState extends State<_LocationsSection> {
     }
     final catalog = widget.transportCatalog!;
     final countryCode = _selectedCountryCode;
+    final scoped = countryCode.isNotEmpty && countryCode != 'ZZ';
+    final countryName = scoped ? _countryLabel(countryCode) : null;
     final countries = <String, List<domain.TransportCandidate>>{};
     for (final candidate in catalog.candidates) {
+      if (candidate.usesWhitelistTransport) continue;
       final code = candidate.nodeCountryCode(catalog.candidates);
-      if (countryCode.isEmpty || code == countryCode) {
+      if (!scoped || code == countryCode) {
         (countries[code] ??= []).add(candidate);
       }
     }
-    final selected = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Выбрать соединение', style: Theme.of(context).textTheme.titleLarge),
-                ListTile(
-                  key: const ValueKey('location-candidate-auto'),
-                  leading: const Icon(Icons.bolt_rounded),
-                  title: Text(countryCode.isEmpty
-                      ? 'Авто · все страны' : 'Авто · ${_locationCountryDisplayName(countryCode, countryCode)}'),
-                  subtitle: Text(countryCode.isEmpty
-                      ? 'POKROV выберет страну и соединение'
-                      : 'POKROV подберёт соединение в выбранной стране'),
-                  onTap: () => Navigator.of(context).pop(''),
-                ),
-                for (final country in countries.entries) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12, bottom: 4),
-                    child: Text(_locationCountryDisplayName(country.key, country.key),
-                      style: Theme.of(context).textTheme.titleMedium),
-                  ),
-                  for (final candidate in country.value) ListTile(
-                    key: ValueKey('location-candidate-${candidate.candidateRef}'),
-                    title: Text(_locationCandidateLabel(candidate)),
-                    subtitle: candidate.displayName == null ? Text(_candidateLocation(candidate)) : null,
-                    trailing: candidate.candidateRef == widget.preferredCandidateRef
-                        ? const Icon(Icons.check_rounded) : null,
-                    onTap: () => Navigator.of(context).pop(candidate.candidateRef),
-                  ),
-                ],
-                if (countries.isEmpty) const Text('Для этой страны пока нет доступных соединений в каталоге.'),
-              ],
-            ),
+    final selected = await ui.showPokrovSheet<String>(
+      context,
+      (context) => ui.ConnectionPickerSheet(
+        title: 'Протокол',
+        subtitle: countryName ?? 'Все страны',
+        leading: scoped ? ui.FlagTile(code: countryCode) : null,
+        children: [
+          ui.ConnectionChoiceTile(
+            key: const ValueKey('location-candidate-auto'),
+            title: 'Авто',
+            subtitle: scoped
+                ? 'POKROV подберёт протокол в этой стране'
+                : 'POKROV подберёт страну и протокол',
+            leading: const ui.FlagTile(size: 40),
+            selected: widget.preferredCandidateRef.isEmpty && widget.preferredNodeCode.isEmpty,
+            onTap: () => Navigator.of(context).pop(''),
           ),
-        ),
+          if (countries.isEmpty) ...[
+            const SizedBox(height: 10),
+            const ui.ConnectionChoiceTile(
+              title: 'Нет протоколов для ручного выбора',
+              subtitle: 'Можно оставить «Авто» или выбрать другую страну.',
+              leading: ui.IconSquare(icon: Icons.info_outline_rounded, size: 40),
+            ),
+          ],
+          for (final country in countries.entries) ...[
+            ui.SectionLabel(scoped ? 'Выбрать вручную' : _countryLabel(country.key)),
+            for (final candidate in country.value)
+              _protocolOption(context, candidate, countryName),
+          ],
+        ],
       ),
     );
     if (selected == null || !mounted) return;
     if (selected.isEmpty) {
-      if (countryCode.isEmpty) {
-        widget.onAutomaticLocationSelected();
-      } else {
+      if (scoped) {
         widget.onPreferredCountrySelected(countryCode);
+      } else {
+        widget.onAutomaticLocationSelected();
       }
     } else {
       widget.onPreferredCandidateSelected(selected);
     }
+  }
+
+  Widget _protocolOption(
+    BuildContext context,
+    domain.TransportCandidate candidate,
+    String? countryName,
+  ) {
+    final protocol = _locationCandidateProtocol(candidate);
+    final icon = switch (candidate.protocol) {
+      'awg' => Icons.shield_outlined,
+      'hysteria2' => Icons.compare_arrows_rounded,
+      'naive' => Icons.language_rounded,
+      _ => Icons.route_outlined,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: ui.ConnectionChoiceTile(
+        key: ValueKey('location-candidate-${candidate.candidateRef}'),
+        title: protocol,
+        subtitle: _candidateDetails(candidate, protocol, countryName),
+        leading: ui.IconSquare(icon: icon, size: 40),
+        selected: candidate.candidateRef == widget.preferredCandidateRef,
+        onTap: () => Navigator.of(context).pop(candidate.candidateRef),
+      ),
+    );
   }
 
   @override
@@ -183,6 +209,10 @@ class _LocationsSectionState extends State<_LocationsSection> {
     }
     final automatic = widget.preferredCountryCode.isEmpty &&
         widget.preferredNodeCode.isEmpty && widget.preferredCandidateRef.isEmpty;
+    final preferredCandidate = _preferredCandidate;
+    final whitelist = whitelistProfile(widget.preferredCandidateRef);
+    final protocolAvailable = widget.transportCatalog?.candidates
+        .any((candidate) => !candidate.usesWhitelistTransport) ?? false;
     return ui.LocationsScreen(
       data: ui.LocationsViewData(
         selectedCode: automatic ? null : _selectedCountryCode,
@@ -199,11 +229,12 @@ class _LocationsSectionState extends State<_LocationsSection> {
       onSelect: widget.onPreferredCountrySelected,
       onRefresh: widget.onRefreshLocationsCatalog,
       refreshing: widget.locationsCatalogBusy,
-      onSelectConnection: (!pokrovPrivateClient || pokrovPrivateTools) &&
-          (widget.transportCatalog?.candidates.isNotEmpty ?? false) ? _selectConnection : null,
+      onSelectConnection: (!pokrovPrivateClient || pokrovPrivateTools) && protocolAvailable
+          ? _selectConnection : null,
       onBack: widget.onBack,
-      selectedConnectionLabel: _preferredCandidate == null ? null : _locationCandidateLabel(_preferredCandidate!),
-      onMtsBridge: const {'mts', 'vk'}.contains(_preferredCandidate?.transport) || widget.mtsBridgeRunning
+      selectedConnectionLabel: whitelist.isNotEmpty ? 'Обход БС · ${_whitelistMethod(whitelist).name}'
+          : preferredCandidate == null ? null : _locationCandidateProtocol(preferredCandidate),
+      onMtsBridge: const {'mts', 'vk'}.contains(preferredCandidate?.transport) || widget.mtsBridgeRunning
           ? widget.onMtsBridge : null,
       mtsBridgeRunning: widget.mtsBridgeRunning,
     );

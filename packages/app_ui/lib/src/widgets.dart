@@ -389,7 +389,7 @@ class IconSquare extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(color: pokrovColor(context, background), borderRadius: BorderRadius.circular(size * 0.32)),
-      child: Icon(icon, size: size * 0.5, color: color),
+      child: Icon(icon, size: size * 0.5, color: pokrovColor(context, color)),
     );
   }
 }

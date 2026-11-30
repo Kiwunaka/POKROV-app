@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'brand.dart';
 import 'connect_button.dart';
+import 'connection_picker.dart';
 import 'models.dart';
 import 'season.dart';
 import 'tokens.dart';
@@ -56,15 +57,18 @@ class HomeScreen extends StatelessWidget {
           ),
           SizedBox(height: 6),
           Center(child: _StatusPill(data: data, onTap: onOpenStatus)),
-          if (onOpenWhitelist != null)
-            Center(
-              child: TextButton.icon(
-                key: const ValueKey('home-whitelist-action'),
-                onPressed: onOpenWhitelist,
-                icon: const Icon(Icons.route_outlined, size: 18),
-                label: const Text('Обход БС'),
-              ),
+          if (onOpenWhitelist != null) ...[
+            const SizedBox(height: 12),
+            ConnectionChoiceTile(
+              key: const ValueKey('home-whitelist-action'),
+              title: 'Обход БС',
+              subtitle: data.whitelistSelection ?? 'Выключен',
+              leading: const IconSquare(icon: Icons.route_outlined, size: 40),
+              selected: data.whitelistSelection != null,
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: onOpenWhitelist,
             ),
+          ],
           SizedBox(height: 16),
           if (error) ...[
             WarnCard(

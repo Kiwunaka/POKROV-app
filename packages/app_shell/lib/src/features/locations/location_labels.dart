@@ -146,15 +146,23 @@ String _locationCacheLabel(String rawIso, {DateTime? now}) {
   return 'Сохранено ${age.inDays} дн назад.';
 }
 
-String _locationCandidateLabel(domain.TransportCandidate candidate) {
-  if (candidate.displayName != null) return candidate.displayName!;
-  final protocol = switch (candidate.protocol) {
+String? _locationCandidateCity(
+  domain.TransportCandidate candidate,
+  ClientLocationsCatalog? locations,
+) {
+  for (final country in locations?.countries ?? const <ClientLocationCountry>[]) {
+    for (final city in country.cities) {
+      if (city.code == candidate.nodeCode) return _locationCityDisplayName(city, country);
+    }
+  }
+  return null;
+}
+
+String _locationCandidateProtocol(domain.TransportCandidate candidate) {
+  if (candidate.warpMode == 'warp_direct') return 'WARP';
+  return switch (candidate.protocol) {
     'vless' => switch (candidate.transport) {
-        'mts' => 'МТС',
-        'vk' => 'Звонок VK',
-        'dnstt' => 'DNS-туннель (DNSTT)',
-        'slipstream' => 'DNS-туннель (Slipstream)',
-        'xhttp' => 'VLESS XHTTP',
+        'xhttp' => 'VLESS XHTTP ${candidate.protection.toUpperCase()}',
         'grpc' => 'VLESS gRPC',
         _ => candidate.protection == 'reality' ? 'VLESS REALITY' : 'VLESS TLS',
       },
@@ -163,8 +171,4 @@ String _locationCandidateLabel(domain.TransportCandidate candidate) {
     'naive' => 'Naive HTTPS / H2',
     _ => 'Соединение',
   };
-  final bridge = candidate.bridgeId;
-  final path = bridge == null ? '' : bridge.endsWith('-xhttp') ? ' · Через мост · XHTTP' : ' · Через мост';
-  final warp = candidate.warpMode == null ? '' : ' · WARP';
-  return '$protocol$path$warp';
 }

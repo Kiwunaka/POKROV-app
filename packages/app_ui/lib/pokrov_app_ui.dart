@@ -6,6 +6,7 @@ export 'src/access_screen.dart';
 export 'src/bonuses_screen.dart';
 export 'src/brand.dart';
 export 'src/connect_button.dart';
+export 'src/connection_picker.dart';
 export 'src/diagnostics_screen.dart';
 export 'src/help_screen.dart';
 export 'src/home_screen.dart';

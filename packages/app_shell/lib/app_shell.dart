@@ -95,6 +95,7 @@ part 'src/features/home/home_tiles.dart';
 part 'src/features/home/protection_center.dart';
 part 'src/features/locations/locations_surface.dart';
 part 'src/features/locations/location_labels.dart';
+part 'src/features/locations/whitelist_connections.dart';
 part 'src/features/profile/profile_surface.dart';
 part 'src/features/profile/profile_sheets.dart';
 part 'src/features/profile/access_labels.dart';

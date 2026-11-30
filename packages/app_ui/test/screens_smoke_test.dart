@@ -211,13 +211,16 @@ void main() {
     var back = 0;
     var manual = 0;
     var bridge = 0;
-    await _pump(tester, LocationsScreen(data: const LocationsViewData(countries: PokrovSampleData.countries),
+    await _pump(tester, LocationsScreen(data: const LocationsViewData(countries: PokrovSampleData.countries, selectedCode: 'DE'),
       onAuto: _noop, onSelect: (_) {}, onBack: () => back++, onSelectConnection: () => manual++,
       onMtsBridge: () => bridge++));
     expect(find.text('Германия'), findsOneWidget);
     expect(find.text('38 мс'), findsOneWidget, reason: 'a measured delay is shown as measured');
     await tester.tap(find.byIcon(Icons.arrow_back_rounded));
-    await tester.tap(find.text('Соединение вручную'));
+    final protocol = find.byKey(const ValueKey('locations-select-connection'));
+    final country = find.byKey(const ValueKey('locations-country-DE'));
+    expect(tester.getTopLeft(protocol).dy, tester.getBottomLeft(country).dy);
+    await tester.tap(protocol);
     await tester.ensureVisible(find.byKey(const ValueKey('locations-mts-bridge')));
     await tester.tap(find.byKey(const ValueKey('locations-mts-bridge')));
     expect((back, manual, bridge), (1, 1, 1));

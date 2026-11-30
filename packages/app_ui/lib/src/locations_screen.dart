@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'connection_picker.dart';
 import 'models.dart';
 import 'tokens.dart';
 import 'widgets.dart';
@@ -25,6 +26,15 @@ class LocationsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auto = data.selectedCode == null;
+    final hasCountryRow = data.countries.any((country) => country.code == data.selectedCode);
+    final protocolTile = onSelectConnection == null ? null : ConnectionChoiceTile(
+      key: const ValueKey('locations-select-connection'),
+      title: 'Протокол',
+      subtitle: selectedConnectionLabel ?? 'Авто',
+      leading: const IconSquare(icon: Icons.tune_rounded, size: 36),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: onSelectConnection,
+    );
     return SafeArea(
       bottom: false,
       child: ListView(
@@ -77,33 +87,34 @@ class LocationsScreen extends StatelessWidget {
               ),
             ),
           ),
+          if (protocolTile != null && !hasCountryRow)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: protocolTile,
+            ),
           SectionLabel('Или выбери страну'),
           if (data.notice != null) Padding(padding: EdgeInsets.only(bottom: 12), child: Text(data.notice!, style: pokrovTextStyle(context, PokrovText.caption))),
           PokrovCard(
             padding: EdgeInsets.symmetric(horizontal: 14, vertical: 2),
             child: Column(
               children: [
-                for (final (i, c) in data.countries.indexed)
+                for (final (i, c) in data.countries.indexed) ...[
                   _CountryRow(
                     country: c,
                     selected: c.code == data.selectedCode,
-                    divider: i < data.countries.length - 1,
+                    divider: i < data.countries.length - 1 &&
+                        (protocolTile == null || c.code != data.selectedCode),
                     onTap: () => onSelect(c.code),
                   ),
+                  if (protocolTile != null && c.code == data.selectedCode)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 14, bottom: 10),
+                      child: protocolTile,
+                    ),
+                ],
               ],
             ),
           ),
-          if (onSelectConnection != null) ...[
-            SizedBox(height: 12),
-            TextButton.icon(
-              key: ValueKey('locations-select-connection'),
-              onPressed: onSelectConnection,
-              icon: Icon(Icons.tune_rounded),
-              label: Text('Соединение вручную'),
-            ),
-            if (selectedConnectionLabel != null) Text('Выбрано: $selectedConnectionLabel',
-              textAlign: TextAlign.center, style: pokrovTextStyle(context, PokrovText.caption)),
-          ],
           if (onMtsBridge != null)
             TextButton.icon(
               key: const ValueKey('locations-mts-bridge'),

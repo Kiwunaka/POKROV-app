@@ -5,6 +5,7 @@ class _QuickConnectSection extends StatelessWidget {
     required this.tiles,
     required this.onEditTiles,
     required this.onOpenWhitelist,
+    required this.whitelistSelection,
     required this.actionRequired,
     required this.connectionFailureMessage,
     required this.retainsProtection,
@@ -30,6 +31,7 @@ class _QuickConnectSection extends StatelessWidget {
   final List<ui.HomeTile> tiles;
   final VoidCallback onEditTiles;
   final VoidCallback? onOpenWhitelist;
+  final String? whitelistSelection;
   final bool actionRequired;
   final String? connectionFailureMessage;
   final bool retainsProtection;
@@ -83,6 +85,7 @@ class _QuickConnectSection extends StatelessWidget {
         errorMessage: errorMessage?.isNotEmpty == true ? errorMessage : null,
         notificationsUnread: notificationsUnread,
         tiles: tiles,
+        whitelistSelection: whitelistSelection,
         tip: !pokrovPrivateClient && loginRecoveryRequired ? const ui.NextStepTip(title: 'Нужно восстановить вход',
           text: 'Войди по коду из Telegram или почты аккаунта.', icon: Icons.alternate_email_rounded)
           : showTip ? ui.NextStepTip(title: 'Подпишись на канал',
