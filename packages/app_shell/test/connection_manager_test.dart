@@ -434,7 +434,8 @@ class _QaProfileFailureBootstrapper extends AppFirstRuntimeBootstrapper {
     String preferredCandidateRef = '', Set<String> excludedNodeCodes = const {},
     String tcpFallbackFromRevision = '', Set<RuntimeTransportFeature> runtimeFeatures = const {},
     String? coreRelease, bool selectCandidate = true, String selectedCandidateRef = '',
-    bool cacheResult = true, bool waitForVpnNode = false, Duration? timeout, Future<void>? cancelled,
+    bool cacheResult = true, bool waitForVpnNode = false, bool whitelistPrefetch = false,
+    Duration? timeout, Future<void>? cancelled,
   }) => cached.resolveManagedProfile(hostPlatform: hostPlatform, routeMode: routeMode,
       timeout: timeout, cancelled: cancelled);
 
@@ -4094,6 +4095,134 @@ void main() {
         preferredCountryCode: 'DE'),
       runtimeFeatures: RuntimeTransportFeature.values.toSet(), coreRelease: '1.2.9'), isNull,
         reason: 'an explicit Advanced candidate pin is not migrated into country Auto');
+  });
+
+  test('whitelist choices survive a cold start and can be selected with both API origins down', () async {
+    final originalHttpOverrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    final originalStorage = FlutterSecureStoragePlatform.instance;
+    FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform(<String, String>{});
+    final directory = await Directory.systemTemp.createTemp('pokrov-offline-whitelist-');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() async {
+      await server.close(force: true);
+      await _deleteTestDirectory(directory);
+      FlutterSecureStoragePlatform.instance = originalStorage;
+      HttpOverrides.global = originalHttpOverrides;
+    });
+
+    const ordinary = ('de', 'legacy_reality_fallback', 'reality', 'tcp', 'reality', 'singbox_reality_v1');
+    const bitrix = ('de', 'bitrix_hy2', 'bitrix', 'bitrix', 'tls', 'singbox_hysteria2_v1');
+    const bitrixSecond = ('es', 'bitrix_hy2', 'bitrix', 'bitrix', 'tls', 'singbox_hysteria2_v1');
+    const mts = ('de', 'mts_vless', 'mts', 'mts', 'noise', 'mts_vless_v1');
+    const avito = ('de', 'avito_vless', 'avito', 'avito', 'openflux', 'avito_vless_v1');
+    const catalog = [ordinary, bitrix, bitrixSecond, mts, avito];
+    const fixtureUuid = '11111111-1111-4111-8111-111111111111';
+    String ref((String, String, String, String, String, String) entry) => '${entry.$1}:${entry.$2}';
+    Map<String, Object?> material(String kind) {
+      final avito = kind == 'avito';
+      final mts = kind == 'mts';
+      final bitrix = kind == 'bitrix';
+      return {'outbounds': [
+        if (bitrix)
+          {'type': 'hysteria2', 'tag': 'proxy', 'server': '192.0.2.4', 'server_port': 443,
+            'password': 'fixture', 'tls': {'enabled': true, 'server_name': 'fixture.invalid'}}
+        else
+          {'type': 'vless', 'tag': 'proxy', 'uuid': fixtureUuid,
+            'server': avito ? '192.0.2.5' : mts ? '127.0.0.1' : 'fixture.invalid',
+            'server_port': avito || mts ? 12543 : 443,
+            if (avito || mts) ...{'network': 'tcp', 'flow': '', 'detour': '$kind-tunnel'}
+            else 'tls': {'enabled': true, 'server_name': 'fixture.invalid'}},
+        if (mts) {'type': 'mts', 'tag': 'mts-tunnel', 'board_url': 'https://fixture.invalid/board',
+          'public_key': 'a' * 64, 'network': 'tcp'},
+        if (avito) {'type': 'avito', 'tag': 'avito-tunnel', 'server': '192.0.2.5', 'server_port': 12543,
+          'rooms': ['22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'],
+          'session_key': 'A' * 43, 'domain_resolver': {'server': 'dns-direct'}},
+      ], 'route': {'final': 'proxy'}};
+    }
+
+    final downloads = <String>[];
+    unawaited(() async {
+      await for (final request in server) {
+        await utf8.decoder.bind(request).join();
+        request.response.headers.contentType = ContentType.json;
+        var response = <String, Object?>{'ok': true};
+        if (request.uri.path == '/api/client/session/start-trial') {
+          response = {'session': {'session_token': 'fixture-session', 'account_id': 'fixture-account'},
+            'provisioning': {'status': 'ready', 'sync_ok': true}};
+        } else if (request.uri.path == '/api/client/profile/managed') {
+          final profile = request.uri.queryParameters['whitelist_profile']!;
+          downloads.add(profile);
+          final entries = catalog.where((entry) => entry.$2 ==
+              (profile == 'none' ? ordinary.$2 : profile)).toList();
+          final selected = entries.first;
+          response = {
+            'profile_revision': 'fixture-catalog', 'config_format': 'singbox-json',
+            'transport_profile': selected.$2, 'transport_kind': selected.$3,
+            'config_payload': material(selected.$3),
+            'provisioning': {'status': 'ready', 'sync_ok': true},
+            'access': {'access_state': 'paid_unlimited',
+              'expiry_at': DateTime.now().toUtc().add(const Duration(days: 10)).toIso8601String()},
+            'transport_catalog': {'schema_version': 'pokrov-transport-catalog-v1',
+              'revision': 'fixture-catalog', 'selected_candidate_ref': ref(selected),
+              'candidates': [for (final (index, entry) in catalog.indexed) {
+                'candidate_ref': ref(entry), 'profile_ref': entry.$2, 'node_code': entry.$1,
+                'country_code': entry.$1.toUpperCase(), 'protocol': entry.$3 == 'bitrix' ? 'hysteria2' : 'vless',
+                'transport': entry.$4, 'protection': entry.$5, 'priority': index,
+                'parameters': {'network': entry.$3 == 'bitrix' ? 'udp' : 'tcp', 'flow': ''},
+                'requirements': {'minimum_client_release': '2.1.7', 'minimum_core_release': null,
+                  'platforms': ['android'],
+                  'required_features': [entry.$6, if (entry.$3 != 'bitrix') 'singbox_vless_v1']},
+              }]},
+            'candidate_materials': [for (final entry in entries) {
+              'candidate_ref': ref(entry), 'transport_kind': entry.$3,
+              'config_format': 'singbox-json', 'config_payload': material(entry.$3),
+            }],
+          };
+        }
+        request.response.write(jsonEncode(response));
+        await request.response.close();
+      }
+    }());
+
+    AppFirstRuntimeBootstrapper bootstrapper({bool offline = false}) => AppFirstRuntimeBootstrapper(
+      apiBaseUrl: 'http://127.0.0.1:${server.port}', apiFallbackBaseUrls: ['http://localhost:${server.port}'],
+      managedCatalogClientRelease: '2.1.8+4310',
+      supportDirectoryResolver: () async => directory, maxRequestAttempts: 1,
+      httpClientFactory: () => HttpClient()..connectionFactory = offline
+          ? (uri, proxyHost, proxyPort) async => throw const SocketException('fixture API unavailable') : null,
+    );
+    const mode = RouteMode.fullTunnel;
+    final online = bootstrapper();
+    final features = RuntimeTransportFeature.values.toSet();
+    await online.resolveManagedProfile(hostPlatform: HostPlatform.android, routeMode: mode,
+        runtimeFeatures: features, selectCandidate: false);
+    final onlineManager = _manager(_Runtime()..supportsCandidates = true, online);
+    addTearDown(onlineManager.dispose);
+    onlineManager.selectRouteMode(mode);
+    await onlineManager.refresh();
+    expect(await onlineManager.refreshTransportCatalog(force: true), isTrue);
+    expect(downloads.where((profile) => profile != 'none'), unorderedEquals([bitrix.$2, mts.$2, avito.$2]));
+    await online.resolveManagedProfile(hostPlatform: HostPlatform.android, routeMode: mode,
+        preferredCountryCode: 'DE', runtimeFeatures: features, selectCandidate: false);
+
+    for (final (choice, expected) in [('auto:${bitrix.$2}', bitrix), (ref(bitrixSecond), bitrixSecond),
+      ('auto:${mts.$2}', mts), (ref(avito), avito)]) {
+      final runtime = _Runtime()..supportsCandidates = true;
+      final manager = _manager(runtime, bootstrapper(offline: true));
+      addTearDown(manager.dispose);
+      manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+          preferredCountryCode: 'ES', firstRouteScopeConfirmed: true, firstRouteScopeMode: mode), const {});
+      await manager.prepareWhitelistConnections();
+      expect(manager.whitelistCandidates.map((candidate) => candidate.candidateRef),
+          unorderedEquals(catalog.skip(1).map(ref)));
+      expect(runtime.connectCalls, 0);
+      await manager.setPreferredCandidate(choice, enableManual: true);
+      await manager.connect();
+      expect(manager.status.phase, ConnectionPhase.connected, reason: choice);
+      expect(runtime.stagedPayloads.single.materialCandidate?.candidateRef, ref(expected));
+      expect(manager.offlineState, ManagedProfileOfflineState.apiUnavailable);
+    }
   });
 
   test('API outage and failed node use an authorized cached other node through expiry grace', () async {

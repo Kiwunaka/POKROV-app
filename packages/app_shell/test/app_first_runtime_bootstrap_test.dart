@@ -2302,7 +2302,7 @@ void main() {
     const storage = FlutterSecureStorage();
     const cacheKey = 'pokrov-managed-profile-windows-v1';
     final stored = jsonDecode((await storage.read(key: cacheKey))!) as Map<String, dynamic>;
-    final cachedMaterial = stored['downloaded']['payload'] as Map;
+    final cachedMaterial = stored['whitelist_profiles']['dnstt_vless']['downloaded']['payload'] as Map;
     final altered = jsonDecode(cachedMaterial['config_payload'] as String) as Map;
     (altered['outbounds'] as List).cast<Map>().singleWhere((row) => row['type'] == 'vless').remove('detour');
     cachedMaterial['config_payload'] = jsonEncode(altered);

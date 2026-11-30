@@ -232,6 +232,16 @@ class ManagedProfileCacheInputs {
   final String preferredCountryCode;
   final String preferredCandidateRef;
 
+  String get whitelist => whitelistProfile(preferredCandidateRef);
+
+  ManagedProfileCacheInputs forWhitelist(String profile) => ManagedProfileCacheInputs(
+    hostPlatform: hostPlatform, routeMode: routeMode, selectedApps: selectedApps,
+    preferredCandidateRef: automaticWhitelistPreference(profile),
+  );
+
+  String storageBinding(String accountId, String installId) =>
+      (whitelist.isEmpty ? this : forWhitelist(whitelist)).binding(accountId, installId);
+
   String binding(String accountId, String installId) {
     final apps = selectedApps.map((app) => app.trim()).toSet().toList()..sort();
     final node = preferredNodeCode.trim().toLowerCase();
@@ -3486,7 +3496,8 @@ class AppFirstRuntimeBootstrapper
     if (state == null || !state.hasSession || state.accountId.isEmpty) return null;
     return _managedProfileCache.successfulCandidateRef(
       platform: inputs.hostPlatform.name,
-      binding: inputs.binding(state.accountId, state.installId),
+      binding: inputs.storageBinding(state.accountId, state.installId),
+      whitelist: inputs.whitelist,
       networkSelectionKey: networkSelectionKey,
     );
   }
@@ -3499,10 +3510,12 @@ class AppFirstRuntimeBootstrapper
     Set<RuntimeTransportFeature>? runtimeFeatures,
     String? coreRelease,
   }) async {
+    final ref = selectedCandidateRef.isEmpty && inputs.whitelist.isNotEmpty
+        ? pinnedCandidatePreference(inputs.preferredCandidateRef) : selectedCandidateRef;
     final profiles = await _loadCachedManagedProfiles(inputs,
-      candidateRefs: {selectedCandidateRef}, preferProven: preferProven,
+      candidateRefs: {ref}, preferProven: preferProven,
       runtimeFeatures: runtimeFeatures, coreRelease: coreRelease);
-    return profiles[selectedCandidateRef];
+    return profiles[ref];
   }
 
   @override
@@ -3530,7 +3543,9 @@ class AppFirstRuntimeBootstrapper
       final cacheGeneration = _managedProfileCache.generation(inputs.hostPlatform.name);
       final values = await _managedProfileCache.readProfiles(
         platform: inputs.hostPlatform.name,
-        binding: inputs.binding(state.accountId, state.installId),
+        binding: inputs.storageBinding(state.accountId, state.installId),
+        whitelist: inputs.whitelist,
+        legacyBinding: inputs.whitelist.isEmpty ? null : inputs.binding(state.accountId, state.installId),
         preferProven: preferProven,
         selectedCandidateRefs: candidateRefs,
       );
@@ -3568,10 +3583,11 @@ class AppFirstRuntimeBootstrapper
     final storedFeatures = (value['runtime_features'] is List ? value['runtime_features'] as List : const [])
         .map((name) => RuntimeTransportFeature.values.where((feature) => feature.wireName == name))
         .expand((features) => features).toSet();
+    final features = runtimeFeatures ?? storedFeatures;
     final catalog = value.containsKey('transport_catalog')
         ? decodeManagedTransportCatalog(value['transport_catalog'],
             platform: inputs.hostPlatform, clientRelease: _managedCatalogClientRelease,
-            runtimeFeatures: runtimeFeatures ?? storedFeatures,
+            runtimeFeatures: features,
             coreRelease: coreRelease ?? (runtimeFeatures == null ? _readText(value['core_release']) : null))
         : null;
     final materialRef = _readText(value['material_candidate_ref']);
@@ -3579,11 +3595,14 @@ class AppFirstRuntimeBootstrapper
         catalog?.candidates.any((candidate) => candidate.candidateRef == materialRef) != true) return null;
     final materialCandidate = materialRef.isEmpty ? catalog?.selected
         : catalog?.candidates.firstWhere((candidate) => candidate.candidateRef == materialRef);
-    _validateDnsttMaterial(config, materialCandidate, value['access'], runtimeFeatures ?? const {});
-    _validateMtsMaterial(config, materialCandidate, value['access'], runtimeFeatures ?? const {});
-    _validateVkMaterial(config, materialCandidate, value['access'], runtimeFeatures ?? const {});
-    _validateSlipstreamMaterial(config, materialCandidate, value['access'], runtimeFeatures ?? const {});
-    _validateNaiveMaterial(config, materialCandidate, value['access'], runtimeFeatures ?? const {});
+    if (inputs.whitelist.isNotEmpty && (materialCandidate == null ||
+        !usesSelectedWhitelistProfile(materialCandidate, inputs.preferredCandidateRef))) return null;
+    _validateDnsttMaterial(config, materialCandidate, value['access'], features);
+    _validateMtsMaterial(config, materialCandidate, value['access'], features);
+    _validateAvitoMaterial(config, materialCandidate, value['access'], features, kind: '');
+    _validateVkMaterial(config, materialCandidate, value['access'], features);
+    _validateSlipstreamMaterial(config, materialCandidate, value['access'], features);
+    _validateNaiveMaterial(config, materialCandidate, value['access'], features);
     final warpPolicy = WarpRuntimePolicy.tryParse(value['warp_policy']);
     return ManagedProfilePayload(
       cacheEntryId: _readText(value['cache_entry_id']),
@@ -3652,6 +3671,7 @@ class AppFirstRuntimeBootstrapper
     ManagedProfilePayload payload, {
     Future<void>? cancelled,
     bool candidateOnly = false,
+    bool rememberManifest = true,
   }) async {
     final record = _resolvedProfileCache[payload];
     if (record == null) throw const BootstrapFailure('Подготовка подключения отменена.',
@@ -3672,7 +3692,7 @@ class AppFirstRuntimeBootstrapper
           code: 'managed_profile_superseded', statusCode: 409, operation: 'managed_profile');
       }
       final manifest = record.manifest;
-      if (!candidateOnly) {
+      if (!candidateOnly && rememberManifest) {
         await _persistStateToFile(hostPlatform: inputs.hostPlatform, file: file, state: current.copyWith(
           profileRevision: manifest.profileRevision,
           managedManifestPath: manifest.managedManifestPath,
@@ -3681,7 +3701,9 @@ class AppFirstRuntimeBootstrapper
       requests.requireActive();
       final response = manifest.response;
       await _managedProfileCache.saveDownloaded(
-        platform: inputs.hostPlatform.name, binding: record.binding,
+        platform: inputs.hostPlatform.name,
+        binding: inputs.storageBinding(current.accountId, current.installId),
+        whitelist: inputs.whitelist,
         revision: manifest.profileRevision, verifiedAt: manifest.verifiedAt,
         expectedGeneration: record.generation,
         candidateOnly: candidateOnly,
@@ -3709,13 +3731,18 @@ class AppFirstRuntimeBootstrapper
       }
     });
     final bundled = payload.candidateMaterials;
-    if (!candidateOnly && bundled.isNotEmpty && pinnedCandidatePreference(inputs.preferredCandidateRef).isEmpty) {
-      final alternatives = SmartConnectCandidateSelector.cacheAlternatives(payload.materialCandidate!,
-          payload.transportCatalog!.candidates.where((candidate) =>
+    if (!candidateOnly && bundled.isNotEmpty) {
+      final catalog = payload.transportCatalog!;
+      final eligible = catalog.candidates.where((candidate) =>
               bundled.containsKey(candidate.candidateRef) &&
               usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef) &&
-              (inputs.preferredNodeCode.isEmpty || candidate.nodeCode == inputs.preferredNodeCode)),
-          countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: payload.transportCatalog!);
+              (inputs.preferredNodeCode.isEmpty || candidate.nodeCode == inputs.preferredNodeCode));
+      final alternatives = inputs.whitelist.isNotEmpty
+          ? eligible.where((candidate) => candidate.candidateRef != payload.materialCandidate!.candidateRef)
+          : pinnedCandidatePreference(inputs.preferredCandidateRef).isEmpty
+              ? SmartConnectCandidateSelector.cacheAlternatives(payload.materialCandidate!, eligible,
+                  countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog)
+              : const <TransportCandidate>[];
       for (final candidate in alternatives) {
         await cacheResolvedManagedProfile(inputs, bundled[candidate.candidateRef]!,
             cancelled: cancelled, candidateOnly: true);
@@ -3787,7 +3814,8 @@ class AppFirstRuntimeBootstrapper
           alternatives.take(2).every((alternate) => alternate.network == selected.materialCandidate!.network) &&
           !bundled.containsKey(candidate.candidateRef)) continue;
       final cached = await _managedProfileCache.read(platform: inputs.hostPlatform.name,
-          binding: inputs.binding(state.accountId, state.installId), selectedCandidateRef: candidate.candidateRef);
+          binding: inputs.storageBinding(state.accountId, state.installId),
+          whitelist: inputs.whitelist, selectedCandidateRef: candidate.candidateRef);
       await requireCurrent();
       final verifiedAt = DateTime.tryParse(_readText(cached?['cache_verified_at']));
       if (verifiedAt != null && DateTime.now().toUtc().difference(verifiedAt) < ManagedProfileCache.refreshInterval) continue;
@@ -3804,6 +3832,71 @@ class AppFirstRuntimeBootstrapper
     }
   }
 
+  Future<void> prefetchWhitelistProfiles(ManagedProfileCacheInputs inputs, TransportCandidateCatalog catalog, {
+    required Set<RuntimeTransportFeature> runtimeFeatures,
+    required String? coreRelease,
+    required Future<void> cancelled,
+  }) async {
+    final groups = <String, Set<String>>{};
+    for (final candidate in catalog.candidates.where((candidate) => candidate.usesWhitelistTransport)) {
+      groups.putIfAbsent(candidate.profileRef, () => {}).add(candidate.candidateRef);
+    }
+    if (groups.isEmpty) return;
+    final state = await _loadState(inputs.hostPlatform);
+    if (state == null || !state.hasSession) return;
+    final requests = _ManagedProfileRequests(cancelled);
+    await Future.wait(groups.entries.map((group) async {
+      final selection = inputs.forWhitelist(group.key);
+      final existing = await _managedProfileCache.readProfiles(platform: selection.hostPlatform.name,
+          binding: selection.storageBinding(state.accountId, state.installId), whitelist: group.key,
+          selectedCandidateRefs: group.value);
+      if (existing.length == group.value.length && existing.values.every((entry) {
+        final catalogData = _readMap(entry['transport_catalog']);
+        final verifiedAt = DateTime.tryParse(_readText(entry['cache_verified_at']));
+        return catalogData['revision'] == catalog.revision && verifiedAt != null &&
+            DateTime.now().toUtc().difference(verifiedAt) < ManagedProfileCache.refreshInterval;
+      })) return;
+      try {
+        requests.requireActive();
+        final payload = await resolveManagedProfile(hostPlatform: selection.hostPlatform,
+            routeMode: selection.routeMode, selectedApps: selection.selectedApps,
+            preferredCandidateRef: selection.preferredCandidateRef, runtimeFeatures: runtimeFeatures,
+            coreRelease: coreRelease, selectCandidate: false, cacheResult: false, whitelistPrefetch: true,
+            timeout: requestTimeout, cancelled: cancelled);
+        if (payload.materialCandidate?.profileRef != group.key) return;
+        await cacheResolvedManagedProfile(selection, payload, cancelled: cancelled, rememberManifest: false);
+      } on Object {
+        // Each route can be unavailable independently. Retain its last authorized download.
+      }
+    }));
+  }
+
+  Future<List<TransportCandidate>> loadCachedWhitelistCandidates(ManagedProfileCacheInputs inputs, {
+    Set<RuntimeTransportFeature>? runtimeFeatures,
+    String? coreRelease,
+  }) async {
+    final groups = await Future.wait(whitelistProfiles.map((profile) async {
+      final selection = inputs.forWhitelist(profile);
+      final cached = await loadCachedManagedProfile(selection,
+          runtimeFeatures: runtimeFeatures, coreRelease: coreRelease);
+      final catalog = cached?.transportCatalog;
+      if (catalog == null) {
+        if (inputs.whitelist != profile) return const <TransportCandidate>[];
+        final legacy = await loadCachedManagedProfile(inputs,
+            runtimeFeatures: runtimeFeatures, coreRelease: coreRelease);
+        final candidate = legacy?.materialCandidate;
+        return candidate == null ? const <TransportCandidate>[] : [candidate];
+      }
+      final candidates = catalog.candidates.where((candidate) =>
+          usesSelectedWhitelistProfile(candidate, selection.preferredCandidateRef));
+      final material = await loadCachedManagedCandidateProfiles(selection,
+          candidateRefs: candidates.map((candidate) => candidate.candidateRef).toSet(),
+          runtimeFeatures: runtimeFeatures, coreRelease: coreRelease);
+      return candidates.where((candidate) => material.containsKey(candidate.candidateRef)).toList();
+    }));
+    return groups.expand((group) => group).toList(growable: false);
+  }
+
   @override
   Future<ManagedProfileOfflineState> classifyManagedProfileFailure(
     ManagedProfileCacheInputs inputs, {
@@ -3816,7 +3909,8 @@ class AppFirstRuntimeBootstrapper
     if (state != null && state.hasSession) {
       final cached = await _managedProfileCache.readResult(
         platform: inputs.hostPlatform.name,
-        binding: inputs.binding(state.accountId, state.installId),
+        binding: inputs.storageBinding(state.accountId, state.installId),
+        whitelist: inputs.whitelist,
       );
       if (cached.accessEnded) return ManagedProfileOfflineState.accessEnded;
     }
@@ -3835,7 +3929,8 @@ class AppFirstRuntimeBootstrapper
       if (state == null || !state.hasSession || entryId.isEmpty) return;
       await _managedProfileCache.markProven(
         platform: inputs.hostPlatform.name,
-        binding: inputs.binding(state.accountId, state.installId),
+        binding: inputs.storageBinding(state.accountId, state.installId),
+        whitelist: inputs.whitelist,
         entryId: entryId,
         networkSelectionKey: networkSelectionKey,
         offlineNetworkSelectionKey: offlineNetworkSelectionKey,
@@ -3895,6 +3990,7 @@ class AppFirstRuntimeBootstrapper
     String selectedCandidateRef = '',
     bool cacheResult = true,
     bool waitForVpnNode = false,
+    bool whitelistPrefetch = false,
     Duration? timeout,
     Future<void>? cancelled,
   }) async {
@@ -3926,7 +4022,13 @@ class AppFirstRuntimeBootstrapper
       );
     }
     final preparationClock = Stopwatch()..start();
-    var state = await _loadOrCreateState(hostPlatform, timeout: timeout);
+    final initialState = whitelistPrefetch ? await _loadState(hostPlatform)
+        : await _loadOrCreateState(hostPlatform, timeout: timeout);
+    if (initialState == null || whitelistPrefetch && !initialState.hasSession) {
+      throw const BootstrapFailure('Подготовка подключения отменена.',
+        code: 'managed_profile_superseded', statusCode: 409, operation: 'managed_profile');
+    }
+    var state = initialState;
     requests.requireActive();
     final client = requests.attach(_createHttpClient(hostPlatform));
     var timedOut = false;
@@ -3990,15 +4092,18 @@ class AppFirstRuntimeBootstrapper
 
         try {
           requests.requireActive();
-          currentOperation = 'route_policy';
-          progress('route_policy', null);
-          await _syncRoutePolicy(
-            state: state,
-            hostPlatform: hostPlatform,
-            routeMode: routeMode,
-            client: client,
-            onProgress: (_, status) => progress('route_policy', status),
-          );
+          // The catalog refresh already synchronized routing for these inputs.
+          if (!whitelistPrefetch) {
+            currentOperation = 'route_policy';
+            progress('route_policy', null);
+            await _syncRoutePolicy(
+              state: state,
+              hostPlatform: hostPlatform,
+              routeMode: routeMode,
+              client: client,
+              onProgress: (_, status) => progress('route_policy', status),
+            );
+          }
           requests.requireActive();
           currentOperation = 'managed_fetch';
           preparationHttpStatus = null;
@@ -4216,6 +4321,7 @@ class AppFirstRuntimeBootstrapper
             }
           }
           requests.requireActive();
+          if (whitelistPrefetch) rethrow;
           if (attempt == 0 && error.statusCode == HttpStatus.unauthorized) {
             if (timedOut) throw ManagedProfileTimeout(deadlineOperation, preparation: deadlinePreparation);
             if (state.refreshToken.isNotEmpty && timeout != null && timeout < requestTimeout) {

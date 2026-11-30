@@ -64,6 +64,22 @@ class ManagedProfileCache {
     await _storage.write(key: _key(platform), value: raw);
   }
 
+  Map<String, dynamic> _profileSlot(Map<String, dynamic> value, String profile) {
+    if (profile.isEmpty) return value;
+    final slots = value['whitelist_profiles'] as Map<String, dynamic>?;
+    return slots?[profile] as Map<String, dynamic>? ?? {};
+  }
+
+  Future<void> _writeProfileSlot(String platform, Map<String, dynamic> value,
+      String profile, Map<String, dynamic> slot) {
+    if (profile.isNotEmpty) {
+      final slots = value.putIfAbsent('whitelist_profiles', () => <String, dynamic>{}) as Map<String, dynamic>;
+      slots[profile] = slot;
+      value['version'] = 1;
+    }
+    return _write(platform, value);
+  }
+
   Future<T> _serialize<T>(Future<T> Function() operation) {
     final next = _writes.then((_) => operation());
     _writes = next.then<void>((_) {}, onError: (Object _) {});
@@ -79,12 +95,14 @@ class ManagedProfileCache {
     int? expectedGeneration,
     bool Function()? isCurrent,
     bool candidateOnly = false,
+    String whitelist = '',
   }) =>
       _serialize(() async {
         bool current() => (expectedGeneration == null ||
             expectedGeneration == generation(platform)) && (isCurrent?.call() ?? true);
         if (!current()) return;
-        final value = await _load(platform);
+        final root = await _load(platform);
+        final value = _profileSlot(root, whitelist);
         final catalog = payload['transport_catalog'];
         final candidateRef = _candidateRef(payload);
         final candidates = Map<String, dynamic>.from(value['candidates'] is Map
@@ -137,7 +155,7 @@ class ManagedProfileCache {
           value.remove('successful_candidates');
           value.remove('offline_network_keys');
         }
-        if (current()) await _write(platform, value);
+        if (current()) await _writeProfileSlot(platform, root, whitelist, value);
       });
 
   Future<Map<String, dynamic>?> read({
@@ -145,19 +163,23 @@ class ManagedProfileCache {
     required String binding,
     bool preferProven = false,
     String selectedCandidateRef = '',
+    String whitelist = '',
   }) async => (await readResult(platform: platform, binding: binding,
-      preferProven: preferProven, selectedCandidateRef: selectedCandidateRef)).payload;
+      preferProven: preferProven, selectedCandidateRef: selectedCandidateRef, whitelist: whitelist)).payload;
 
   Future<ManagedProfileCacheRead> readResult({
     required String platform,
     required String binding,
     bool preferProven = false,
     String selectedCandidateRef = '',
+    String whitelist = '',
   }) => _serialize(() async {
     try {
-      return await _readLoadedResult(await _load(platform), platform: platform,
-          binding: binding, preferProven: preferProven,
-          selectedCandidateRef: selectedCandidateRef);
+      final root = await _load(platform);
+      final value = _profileSlot(root, whitelist);
+      return await _readLoadedResult(value, binding: binding, preferProven: preferProven,
+          selectedCandidateRef: selectedCandidateRef,
+          saveObservation: () => _writeProfileSlot(platform, root, whitelist, value));
     } on Object {
       return const ManagedProfileCacheRead();
     }
@@ -168,13 +190,19 @@ class ManagedProfileCache {
     required String binding,
     required Set<String> selectedCandidateRefs,
     bool preferProven = false,
+    String whitelist = '',
+    String? legacyBinding,
   }) => _serialize(() async {
     try {
-      final value = await _load(platform);
+      final root = await _load(platform);
+      final slot = _profileSlot(root, whitelist);
+      final legacy = slot.isEmpty && legacyBinding != null;
+      final value = legacy ? root : slot;
       final profiles = <String, Map<String, dynamic>>{};
       for (final ref in selectedCandidateRefs) {
-        final result = await _readLoadedResult(value, platform: platform,
-            binding: binding, preferProven: preferProven, selectedCandidateRef: ref);
+        final result = await _readLoadedResult(value, binding: legacy ? legacyBinding : binding,
+            preferProven: preferProven, selectedCandidateRef: ref,
+            saveObservation: () => _writeProfileSlot(platform, root, legacy ? '' : whitelist, value));
         if (result.payload case final payload?) profiles[ref] = payload;
       }
       return profiles;
@@ -185,10 +213,10 @@ class ManagedProfileCache {
 
   Future<ManagedProfileCacheRead> _readLoadedResult(
     Map<String, dynamic> value, {
-    required String platform,
     required String binding,
     required bool preferProven,
     required String selectedCandidateRef,
+    required Future<void> Function() saveObservation,
   }) async {
     try {
       if (value.isEmpty) return const ManagedProfileCacheRead();
@@ -208,7 +236,7 @@ class ManagedProfileCache {
         // Only an observed expiry needs a durable rollback fence. A normal
         // offline read must not encrypt and rewrite the entire profile block.
         value['last_observed_at'] = now.toIso8601String();
-        await _write(platform, value);
+        await saveObservation();
       }
       final latest = value['downloaded'];
       final latestPayload = latest is Map && latest['binding'] == binding ? latest['payload'] : null;
@@ -341,9 +369,11 @@ class ManagedProfileCache {
     required String entryId,
     String? networkSelectionKey,
     String? offlineNetworkSelectionKey,
+    String whitelist = '',
   }) =>
       _serialize(() async {
-        final value = await _load(platform);
+        final root = await _load(platform);
+        final value = _profileSlot(root, whitelist);
         var downloaded = value['downloaded'];
         if (downloaded is Map && downloaded['binding'] == binding &&
             downloaded['payload'] is Map && downloaded['payload']['cache_entry_id'] != entryId &&
@@ -389,16 +419,17 @@ class ManagedProfileCache {
             value['offline_network_keys'] = aliases;
           }
         }
-        await _write(platform, value);
+        await _writeProfileSlot(platform, root, whitelist, value);
       });
 
   Future<String?> successfulCandidateRef({
     required String platform,
     required String binding,
     required String networkSelectionKey,
+    String whitelist = '',
   }) => _serialize(() async {
     try {
-      final value = await _load(platform);
+      final value = _profileSlot(await _load(platform), whitelist);
       final downloaded = value['downloaded'];
       if (downloaded is! Map || downloaded['binding'] != binding) return null;
       final recent = value['successful_candidates'];

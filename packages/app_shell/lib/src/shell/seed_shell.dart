@@ -438,81 +438,83 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   Future<void> _openWhitelistConnections() async {
     PokrovHaptics.tap();
-    final loading = _prepareLocationsTransportCatalog().then((_) =>
-        _connectionManager.transportCatalog?.candidates
-            .where((candidate) => candidate.usesWhitelistTransport)
-            .toList(growable: false) ?? const <domain.TransportCandidate>[]);
+    final loading = _clientExperienceRestore.then((_) async {
+      if (mounted) await _connectionManager.prepareWhitelistConnections();
+    });
     final selected = await ui.showPokrovSheet<String>(
       context,
-      (sheetContext) => FutureBuilder<List<domain.TransportCandidate>>(
+      (sheetContext) => FutureBuilder<void>(
         future: loading,
-        builder: (context, state) {
-          final candidates = state.data ?? const <domain.TransportCandidate>[];
-          final profiles = <String, List<domain.TransportCandidate>>{};
-          for (final candidate in candidates) {
-            profiles.putIfAbsent(candidate.profileRef, () => []).add(candidate);
-          }
-          String transportName(domain.TransportCandidate candidate) => switch (candidate.transport) {
-            'bitrix' => 'Битрикс',
-            'mts' => 'МТС Доски',
-            'avito' => 'Avito Code',
-            'vk' => 'VK Звонки',
-            'dnstt' => 'DNS · DNSTT',
-            'slipstream' => 'DNS · Slipstream',
-            _ => _locationCandidateLabel(candidate),
-          };
-          return SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Обход БС', style: Theme.of(context).textTheme.titleLarge),
-                if (state.connectionState != ConnectionState.done)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Text('Загружаем доступные подключения…'),
-                  )
-                else if (candidates.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Text('Пока нет доступных подключений для белых списков.'),
-                  ),
-                if (whitelistProfile(_clientExperience.preferredCandidateRef).isNotEmpty)
-                  ListTile(
-                    key: const ValueKey('whitelist-off'),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Выключить обход БС'),
-                    onTap: () => Navigator.of(sheetContext).pop(''),
-                  ),
-                for (final entry in profiles.entries) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Text(transportName(entry.value.first),
-                        style: Theme.of(context).textTheme.titleSmall),
-                  ),
-                  ListTile(
-                    key: ValueKey('whitelist-auto-' + entry.key),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Авто'),
-                    trailing: automaticWhitelistPreference(entry.key) == _clientExperience.preferredCandidateRef
-                        ? const Icon(Icons.check_rounded) : null,
-                    onTap: () => Navigator.of(sheetContext).pop(automaticWhitelistPreference(entry.key)),
-                  ),
-                  for (final candidate in entry.value)
-                    ListTile(
-                      key: ValueKey('whitelist-candidate-' + candidate.candidateRef),
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(_locationCountryDisplayName(candidate.countryCode, candidate.countryCode)),
-                      trailing: candidate.candidateRef == _clientExperience.preferredCandidateRef
-                          ? const Icon(Icons.check_rounded) : null,
-                      onTap: () => Navigator.of(sheetContext).pop(candidate.candidateRef),
+        builder: (context, state) => ListenableBuilder(
+          listenable: _connectionManager,
+          builder: (context, _) {
+            final candidates = _connectionManager.whitelistCandidates;
+            final profiles = <String, List<domain.TransportCandidate>>{};
+            for (final candidate in candidates) {
+              profiles.putIfAbsent(candidate.profileRef, () => []).add(candidate);
+            }
+            String transportName(domain.TransportCandidate candidate) => switch (candidate.transport) {
+              'bitrix' => 'Битрикс',
+              'mts' => 'МТС Доски',
+              'avito' => 'Avito Code',
+              'vk' => 'VK Звонки',
+              'dnstt' => 'DNS · DNSTT',
+              'slipstream' => 'DNS · Slipstream',
+              _ => _locationCandidateLabel(candidate),
+            };
+            return SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Обход БС', style: Theme.of(context).textTheme.titleLarge),
+                  if (candidates.isEmpty && state.connectionState != ConnectionState.done)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Text('Загружаем доступные подключения…'),
+                    )
+                  else if (candidates.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Text('Пока нет доступных подключений для белых списков.'),
                     ),
+                  if (whitelistProfile(_clientExperience.preferredCandidateRef).isNotEmpty)
+                    ListTile(
+                      key: const ValueKey('whitelist-off'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Выключить обход БС'),
+                      onTap: () => Navigator.of(sheetContext).pop(''),
+                    ),
+                  for (final entry in profiles.entries) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(transportName(entry.value.first),
+                          style: Theme.of(context).textTheme.titleSmall),
+                    ),
+                    ListTile(
+                      key: ValueKey('whitelist-auto-' + entry.key),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Авто'),
+                      trailing: automaticWhitelistPreference(entry.key) == _clientExperience.preferredCandidateRef
+                          ? const Icon(Icons.check_rounded) : null,
+                      onTap: () => Navigator.of(sheetContext).pop(automaticWhitelistPreference(entry.key)),
+                    ),
+                    for (final candidate in entry.value)
+                      ListTile(
+                        key: ValueKey('whitelist-candidate-' + candidate.candidateRef),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(_locationCountryDisplayName(candidate.countryCode, candidate.countryCode)),
+                        trailing: candidate.candidateRef == _clientExperience.preferredCandidateRef
+                            ? const Icon(Icons.check_rounded) : null,
+                        onTap: () => Navigator.of(sheetContext).pop(candidate.candidateRef),
+                      ),
+                  ],
                 ],
-              ],
-            ),
-          );
-        },
+              ),
+            );
+          },
+        ),
       ),
     );
     if (!mounted || selected == null || selected == _clientExperience.preferredCandidateRef) return;

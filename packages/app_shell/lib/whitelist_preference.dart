@@ -1,6 +1,6 @@
 import 'package:pokrov_core_domain/core_domain.dart';
 
-const _whitelistProfiles = {
+const whitelistProfiles = {
   'mts_vless',
   'dnstt_vless',
   'slipstream_vless',
@@ -11,7 +11,7 @@ const _whitelistProfiles = {
 
 String whitelistProfile(String preference) {
   final parts = preference.split(':');
-  if (parts.length != 2 || !_whitelistProfiles.contains(parts[1])) return '';
+  if (parts.length != 2 || !whitelistProfiles.contains(parts[1])) return '';
   return parts[1];
 }
 

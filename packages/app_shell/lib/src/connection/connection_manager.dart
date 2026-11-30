@@ -129,6 +129,7 @@ class ConnectionManager extends ChangeNotifier {
     _managedProfileDirty = true;
     _confirmedCandidate = null;
     _transportCatalog = null;
+    _cachedWhitelistCandidates = const [];
     _candidateRef = null;
     _stagedCacheInputs = null;
     _stagedProfileCacheEntryId = '';
@@ -189,6 +190,7 @@ class ConnectionManager extends ChangeNotifier {
 
   void markUserProfileChange() {
     _smartAccessRouteProfile = null;
+    _cachedWhitelistCandidates = const [];
     _managedProfileDirty = true;
     _cachedProfileFallbackGate.markUserChange();
   }
@@ -257,6 +259,21 @@ class ConnectionManager extends ChangeNotifier {
     return refreshTransportCatalog(force: true);
   }
 
+  Future<void> prepareWhitelistConnections() async {
+    final service = _bootstrapper;
+    if (service is AppFirstRuntimeBootstrapper) {
+      final inputs = _managedProfileCacheInputs;
+      final revision = _managedProfileRevision;
+      final features = _runtimeSnapshot?.availableTransportFeatures;
+      final cached = await service.loadCachedWhitelistCandidates(inputs,
+          runtimeFeatures: features == null || features.isEmpty ? null : features,
+          coreRelease: _runtimeSnapshot?.coreVersion);
+      if (_disposed || revision != _managedProfileRevision) return;
+      _update(() => _cachedWhitelistCandidates = cached);
+    }
+    await prepareLocationsTransportCatalog();
+  }
+
   Future<bool> _refreshManagedProfileCache({bool alternativesOnly = false}) async {
     final generation = _connectionCoordinator.operationGeneration;
     if (alternativesOnly && _cacheRefreshInFlight) await _cacheRefreshCompletion?.future;
@@ -305,9 +322,14 @@ class ConnectionManager extends ChangeNotifier {
         if (!current()) return false;
         final refreshed = await (service as CachedManagedProfileBootstrapper).loadCachedManagedProfile(inputs,
             selectedCandidateRef: selectedCandidateRef, runtimeFeatures: features, coreRelease: coreRelease);
-        if (!current() || refreshed?.transportCatalog == null) return false;
-        _update(() => _transportCatalog = refreshed!.transportCatalog);
-        return true;
+        final catalog = refreshed?.transportCatalog;
+        if (!current() || catalog == null) return false;
+        _update(() => _transportCatalog = catalog);
+        if (service is AppFirstRuntimeBootstrapper) {
+          await service.prefetchWhitelistProfiles(inputs, catalog, runtimeFeatures: features,
+              coreRelease: coreRelease, cancelled: cancelled);
+        }
+        return current();
       }().timeout(_actionTimeout);
     } on Object {
       // A metadata refresh never interrupts a working connection.
@@ -663,6 +685,12 @@ class ConnectionManager extends ChangeNotifier {
   bool get retainsProtection =>
       _protectedHandoffActive || _runtimeSnapshot?.protectionRetained == true;
   TransportCandidateCatalog? get transportCatalog => _transportCatalog;
+  Iterable<domain.TransportCandidate> get whitelistCandidates =>
+      _cachedProfileFallbackGate.authorizationDenied ? const <domain.TransportCandidate>[] : {
+        for (final candidate in _cachedWhitelistCandidates) candidate.candidateRef: candidate,
+        for (final candidate in _transportCatalog?.candidates ?? const <domain.TransportCandidate>[])
+          if (candidate.usesWhitelistTransport) candidate.candidateRef: candidate,
+      }.values;
   domain.TransportCandidate? get materialCandidate {
     final catalog = _transportCatalog;
     if (catalog == null) return null;
@@ -698,6 +726,7 @@ class ConnectionManager extends ChangeNotifier {
   String get attemptedTransportForDiagnostics => _candidateTransport(_reportedCandidate(_candidateRef));
   ({int generation, String digest, domain.TransportCandidate candidate})? _confirmedCandidate;
   TransportCandidateCatalog? _transportCatalog;
+  List<domain.TransportCandidate> _cachedWhitelistCandidates = const [];
   final _candidateSelector = SmartConnectCandidateSelector();
   Future<void>? _candidateRankerReady;
   bool _candidateRankerLoadFailed = false;
@@ -6777,9 +6806,9 @@ class ConnectionManager extends ChangeNotifier {
     final profile = whitelistProfile(candidateRef);
     if (profile.isNotEmpty && !enableManual) return;
     final automatic = isAutomaticWhitelistPreference(candidateRef);
-    if (!(_transportCatalog?.candidates.any((candidate) => automatic
-        ? candidate.usesWhitelistTransport && candidate.profileRef == profile
-        : candidate.candidateRef == candidateRef) ?? false)) return;
+    final candidates = enableManual ? whitelistCandidates : _transportCatalog?.candidates ?? const [];
+    if (!candidates.any((candidate) => automatic
+        ? candidate.profileRef == profile : candidate.candidateRef == candidateRef)) return;
     await _saveConnectionPreference(_clientExperience.copyWith(
       interfaceMode: PokrovInterfaceMode.advanced,
       preferredCountryCode: '', preferredNodeCode: '',
