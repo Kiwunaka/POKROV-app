@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Launcher master canvas color (assets/branding/pokrov-mark.png). -->
-    <color name="ic_launcher_background">#F4F0E7</color>
+    <color name="pokrov_launch_background">#F5F7F6</color>
+    <color name="pokrov_mark">#0B4832</color>
+    <color name="ic_launcher_background">#DCF2E5</color>
 </resources>

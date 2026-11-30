@@ -852,11 +852,12 @@ Type: files; Name: "{app}\pokrov_activation_protocol_test.exe"
 [Files]
 Source: "$stagedBundleDirectory\*"; Excludes: "\$($windowsReleaseConfig.runtime.service_binary),\local-dpi\WinDivert64.sys"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 $localDpiDriverEntry
+Source: "$setupIconPath"; DestDir: "{app}"; DestName: "pokrov-shortcut.ico"; Flags: ignoreversion; Tasks: desktopicon
 Source: "$stagedBundleDirectory\$($windowsReleaseConfig.runtime.service_binary)"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: InstallAndStartService
 
 [Icons]
 Name: "{group}\POKROV"; Filename: "{app}\$($windowsReleaseConfig.binary_name)"; WorkingDir: "{app}"
-Name: "{autodesktop}\POKROV"; Filename: "{app}\$($windowsReleaseConfig.binary_name)"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\POKROV"; Filename: "{app}\$($windowsReleaseConfig.binary_name)"; WorkingDir: "{app}"; IconFilename: "{app}\pokrov-shortcut.ico"; Tasks: desktopicon
 
 [Registry]
 Root: HKLM64; Subkey: "Software\space.pokrov\POKROV\Service"; ValueType: string; ValueName: "InstallOwnerSid"; ValueData: "{code:GetInstallOwnerSid}"; Flags: uninsdeletekey
