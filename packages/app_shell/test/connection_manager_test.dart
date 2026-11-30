@@ -4344,7 +4344,7 @@ void main() {
     expect(manager.status.phase, ConnectionPhase.connected);
   });
 
-  test('Auto retains both DNS reserves and probes them only after ordinary candidates settle', () async {
+  test('ordinary Auto does not probe whitelist transports after ordinary candidates fail', () async {
     final ordinary = [_candidates.first, _CachedBootstrapper.alternatives[1]];
     final dns = TransportCandidate(candidateRef: 'de:dnstt_vless', profileRef: 'dnstt_vless',
       nodeCode: 'de', countryCode: 'DE', protocol: 'vless', transport: 'dnstt', protection: 'noise',
@@ -4376,13 +4376,11 @@ void main() {
     runtime.probeRelease.complete();
     await connection;
     expect(runtime.activeProbes, isEmpty);
-    expect(runtime.stagedProfile, slipstream.candidateRef);
+    expect(runtime.stagedProfile, isNull);
     expect(runtime.probedPayloads.map((row) => row.materialCandidate?.candidateRef),
-      [...ordinary.map((row) => row.candidateRef), dns.candidateRef, slipstream.candidateRef]);
-    expect(runtime.probeTimeouts.last.inMilliseconds, inInclusiveRange(29000, 30000),
-      reason: 'the unchanged TLS/204/64KiB proof receives a separate bounded DNS budget');
-    expect(bootstrapper.resolutions, hasLength(1), reason: 'the authorized bundled reserve needs no extra fetch');
-    expect(manager.status.phase, ConnectionPhase.connected);
+      ordinary.map((row) => row.candidateRef));
+    expect(bootstrapper.resolutions, hasLength(1));
+    expect(manager.status.phase, isNot(ConnectionPhase.connected));
   });
 
   test('Auto omits Slipstream from profile discovery when the host CLI is unavailable', () async {
@@ -5358,6 +5356,98 @@ void main() {
     await tester.pumpAndSettle();
     expect(disconnects, 1);
   });
+
+  for (final failure in ['probe', 'catalog', 'egress']) {
+    test('Android rolls back a failed whitelist pin only after alternate VPN proof ($failure)', () async {
+      final dnstt = TransportCandidate(
+        candidateRef: 'de:dnstt_vless', profileRef: 'dnstt_vless', nodeCode: 'de',
+        countryCode: 'DE', protocol: 'vless', transport: 'dnstt', protection: 'noise',
+        priority: 1, network: 'udp', flow: '', minimumClientRelease: '2.1.3',
+        minimumCoreRelease: null, platforms: {HostPlatform.android}, requiredFeatures: {},
+      );
+      final ordinary = _candidates.first;
+      final bootstrapper = _Bootstrapper(catalog: true, bundle: true)
+        ..candidates = [ordinary, dnstt];
+      if (failure == 'catalog') {
+        bootstrapper.exactProfileFailure = const BootstrapFailure(
+          'Transport candidate unavailable', statusCode: 409,
+          operation: 'GET /api/client/profile/managed',
+        );
+      }
+      final runtime = _Runtime(heldOperation: 'connect')
+        ..supportsCandidates = true
+        ..failFirstActivation = failure == 'egress';
+      if (failure == 'probe') runtime.failedProbeProfiles.add(dnstt.candidateRef);
+      final store = _ExperienceStore()
+        ..saved = const PokrovClientExperienceState.empty().copyWith(
+          interfaceMode: PokrovInterfaceMode.advanced,
+          preferredCandidateRef: dnstt.candidateRef,
+        );
+      final manager = _manager(runtime, bootstrapper, experienceStore: store);
+      addTearDown(() {
+        if (!runtime.releaseOperation.isCompleted) runtime.releaseOperation.complete();
+        manager.dispose();
+      });
+      manager.updateExperience(store.saved);
+      final connecting = manager.connect();
+      await runtime.operationEntered.future.timeout(const Duration(seconds: 3));
+      expect(store.saved.preferredCandidateRef, dnstt.candidateRef);
+      runtime.releaseOperation.complete();
+      await connecting;
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while ((manager.busy || store.saved.preferredCandidateRef.isNotEmpty) &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(manager.status.phase, ConnectionPhase.connected);
+      expect(manager.materialCandidate?.candidateRef, ordinary.candidateRef);
+      expect(runtime.probedPayloads.map((payload) => payload.profileName), [
+        if (failure != 'catalog') dnstt.candidateRef, ordinary.candidateRef,
+      ]);
+      expect(store.saved.preferredCandidateRef, isEmpty);
+    });
+  }
+
+  for (final choice in ['auto:bitrix_hy2', 'de:bitrix_hy2']) {
+    test('Android refreshes the relay for the selected Bitrix route ($choice)', () async {
+      final bitrix = TransportCandidate(
+        candidateRef: 'de:bitrix_hy2', profileRef: 'bitrix_hy2', nodeCode: 'de',
+        countryCode: 'DE', protocol: 'hysteria2', transport: 'bitrix', protection: 'tls',
+        priority: 1, network: 'udp', flow: '', minimumClientRelease: '2.1.7',
+        minimumCoreRelease: null, platforms: {HostPlatform.android}, requiredFeatures: {},
+      );
+      final bootstrapper = _CachedBootstrapper(bundle: true)
+        ..candidates = [_candidates.first, bitrix]
+        ..cacheAvailable = false;
+      final runtime = _Runtime()..supportsCandidates = true;
+      final store = _ExperienceStore()
+        ..saved = const PokrovClientExperienceState.empty().copyWith(
+          interfaceMode: PokrovInterfaceMode.advanced, preferredCandidateRef: choice,
+        );
+      final manager = _manager(runtime, bootstrapper, experienceStore: store);
+      addTearDown(manager.dispose);
+      manager.updateExperience(store.saved);
+      await manager.connect();
+      expect(manager.materialCandidate?.candidateRef, bitrix.candidateRef);
+
+      bootstrapper
+        ..cacheAvailable = true
+        ..cachedCatalog = TransportCandidateCatalog(revision: 'old-relay',
+            selectedCandidateRef: bitrix.candidateRef, candidates: [bitrix]);
+      bootstrapper.resolutions.clear();
+      runtime.warpEgressFailure = true;
+      await manager.readSnapshot();
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while ((runtime.handoffCalls == 0 || manager.busy) && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      expect(bootstrapper.resolutions, isNotEmpty);
+      expect(runtime.handoffProfiles, [bitrix.candidateRef]);
+      expect(manager.status.phase, ConnectionPhase.connected);
+      expect(store.saved.preferredCandidateRef, choice);
+    });
+  }
 
   testWidgets('fresh Android selects MTS from Обход БС without starting VPN', (tester) async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
@@ -6496,10 +6586,12 @@ void main() {
     expect(manager.retainsProtection, isFalse);
   });
 
-  test('Windows keeps the verified active tunnel when an alternate is prepared', () async {
-    final runtime = _Runtime(hostPlatform: HostPlatform.windows)
+  for (final platform in [HostPlatform.android, HostPlatform.windows]) {
+  test('${platform.name} keeps the verified active tunnel when an alternate is prepared', () async {
+    final runtime = _Runtime(hostPlatform: platform)
       ..supportsCandidates = true
-      ..guardPeriodicEgressFailure = true
+      ..guardPeriodicEgressFailure = platform == HostPlatform.windows
+      ..omitUnverifiedEffectiveDigest = platform == HostPlatform.android
       ..profileDigest = 'a' * 64
       ..proofObservedAt = DateTime.utc(2026, 10, 8)
       ..profileSource = const RuntimeProfileSource(revision: 'current-owner',
@@ -6507,6 +6599,10 @@ void main() {
     final bootstrapper = _CatalogFailureBootstrapper()..catalogFailure = null;
     final manager = _manager(runtime, bootstrapper,
         authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+    if (platform == HostPlatform.android) {
+      manager.updateExperience(const PokrovClientExperienceState.empty().copyWith(
+        routingPreferences: const PokrovRoutingPreferences.defaults().copyWith(autoConnectOnUntrustedWifi: true)));
+    }
     addTearDown(manager.dispose);
     await manager.connect();
     expect(manager.status.phase, ConnectionPhase.connected);
@@ -6535,6 +6631,7 @@ void main() {
     expect(runtime.handoffCalls, 0);
     expect(runtime.calls, isNot(contains('disconnect')));
   });
+  }
 
   for (final platform in [HostPlatform.android, HostPlatform.windows]) {
   test('fresh ${platform.name} native proof retires a preparation-only session rejection', () async {

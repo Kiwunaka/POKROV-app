@@ -523,8 +523,15 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
   int nativeSmartAccessLeaseVersion = 0,
   List<String> defaultRuAppPackageIds = const <String>[],
 }) {
+  // The DNS resolver attached to the whitelist profile follows its VPN exit.
   final ownedDns = hostPlatform == HostPlatform.windows &&
-      windowsOwnedDnsConfigured;
+      windowsOwnedDnsConfigured && payload.materialCandidate?.usesWhitelistTransport != true;
+  if (payload.materialCandidate?.usesWhitelistTransport == true) {
+    preferences = preferences.copyWith(
+      dnsPreset: PokrovDnsPreset.automatic,
+      dnsTransport: PokrovDnsTransport.vpn,
+    );
+  }
   if (ownedDns) {
     preferences = preferences.copyWith(
       dnsPreset: PokrovDnsPreset.automatic,
@@ -716,6 +723,7 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
 }
 
 ManagedProfilePayload applyWindowsOwnedDns(ManagedProfilePayload payload) {
+  if (payload.materialCandidate?.usesWhitelistTransport == true) return payload;
   final config = _routingMap(jsonDecode(payload.configPayload));
   final outbounds = _routingListOfMaps(config['outbounds']);
   final endpoints = _routingListOfMaps(config['endpoints']);

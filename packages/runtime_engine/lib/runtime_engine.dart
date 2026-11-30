@@ -3111,7 +3111,7 @@ String _materializePokrovCoreConfig(
       if (telegramWs.isNotEmpty) 'telegram_ws': telegramWs,
     };
   }
-  _pinDnsHijackBeforeBypasses(config);
+  _pinDnsHijackBeforeBypasses(config, androidTun: preserveAndroidHostMetadata);
   if (!policy.canEnableRuntime) {
     final experimental =
         Map<String, Object?>.from(_runtimeObjectMap(config['experimental']));
@@ -3393,6 +3393,7 @@ void _validateHy2TransportContract(Map<String, Object?> config) {
           _runtimeText(obfs['password']).length <= 128);
   final route = _runtimeObjectMap(config['route']);
   final domainResolver = outbound?['domain_resolver'];
+  final disablePathMtuDiscovery = outbound?['disable_path_mtu_discovery'];
   final domainResolverValid = domainResolver == null ||
       (domainResolver is String && domainResolver.isNotEmpty &&
           _runtimeMapList(_runtimeObjectMap(config['dns'])['servers']).any(
@@ -3409,6 +3410,7 @@ void _validateHy2TransportContract(Map<String, Object?> config) {
     'obfs',
     'tls',
     'domain_resolver',
+    'disable_path_mtu_discovery',
   };
   final contractIsCurrent = outbound != null &&
       _runtimeText(contract['id']) == _pokrovHy2ContractId &&
@@ -3421,6 +3423,7 @@ void _validateHy2TransportContract(Map<String, Object?> config) {
       ) &&
       outbound.keys.toSet().difference(allowedOutboundFields).isEmpty &&
       domainResolverValid &&
+      (disablePathMtuDiscovery == null || disablePathMtuDiscovery is bool) &&
       tag.isNotEmpty &&
       (route['final'] == tag || _runtimeMapList(route['rules']).any(
         (rule) => _runtimeText(rule['outbound']) == tag,
@@ -3453,7 +3456,10 @@ void _validateHy2TransportContract(Map<String, Object?> config) {
   }
 }
 
-void _pinDnsHijackBeforeBypasses(Map<String, Object?> config) {
+void _pinDnsHijackBeforeBypasses(
+  Map<String, Object?> config, {
+  required bool androidTun,
+}) {
   final route = Map<String, Object?>.from(_runtimeObjectMap(config['route']));
   final rules = _runtimeMapList(route['rules']);
   final hijackRules = rules.where(_isRuntimeDnsHijackRule).toList();
@@ -3461,7 +3467,15 @@ void _pinDnsHijackBeforeBypasses(Map<String, Object?> config) {
     return;
   }
   rules.removeWhere(_isRuntimeDnsHijackRule);
-  rules.insert(0, hijackRules.first);
+  final hijack = hijackRules.first;
+  // Android's TUN receives DNS before the router has sniffed its protocol.
+  // Match the ordinary DNS port while retaining explicitly scoped rules.
+  if (androidTun && hijack.length == 2) {
+    hijack
+      ..remove('protocol')
+      ..['port'] = 53;
+  }
+  rules.insert(0, hijack);
   route['rules'] = rules;
   config['route'] = route;
 }
