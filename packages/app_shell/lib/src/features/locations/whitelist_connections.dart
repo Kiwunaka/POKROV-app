@@ -2,18 +2,12 @@ part of pokrov_app_shell;
 
 ({String name, IconData icon}) _whitelistMethod(String profile) =>
     switch (profile) {
-      'bitrix_hy2' => (name: 'Битрикс', icon: Icons.work_outline_rounded),
-      'mts_vless' => (name: 'МТС Доски', icon: Icons.dashboard_outlined),
-      'avito_vless' => (
-          name: 'Avito Code',
-          icon: Icons.chat_bubble_outline_rounded
-        ),
-      'vk_vless' => (name: 'VK Звонки', icon: Icons.call_outlined),
-      'dnstt_vless' => (name: 'DNS · DNSTT', icon: Icons.dns_outlined),
-      'slipstream_vless' => (
-          name: 'DNS · Slipstream',
-          icon: Icons.dns_outlined
-        ),
+      'mts_vless' => (name: 'Тип 1', icon: Icons.dashboard_outlined),
+      'dnstt_vless' => (name: 'Тип 2', icon: Icons.dns_outlined),
+      'slipstream_vless' => (name: 'Тип 3', icon: Icons.dns_outlined),
+      'vk_vless' => (name: 'Тип 4', icon: Icons.call_outlined),
+      'avito_vless' => (name: 'Тип 5', icon: Icons.chat_bubble_outline_rounded),
+      'bitrix_hy2' => (name: 'Тип 6', icon: Icons.work_outline_rounded),
       _ => (name: 'Обход БС', icon: Icons.route_outlined),
     };
 
@@ -52,9 +46,13 @@ class _WhitelistConnectionsSheetState
             (profiles[candidate.profileRef] ??= []).add(candidate);
           }
           final selectedExits = profiles.remove(profile);
+          final remainingMethods = profiles.entries.toList()
+            ..sort((left, right) => _whitelistMethod(left.key)
+                .name
+                .compareTo(_whitelistMethod(right.key).name));
           final methods = [
             if (selectedExits != null) MapEntry(profile, selectedExits),
-            ...profiles.entries,
+            ...remainingMethods,
           ];
           return ui.ConnectionPickerSheet(
             title: 'Обход БС',

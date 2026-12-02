@@ -5650,7 +5650,7 @@ void main() {
     expect(nativeMutations, ['runtimeEngine.initialize']);
     expect(bootstrapper.refreshedFeatures, isNotEmpty);
     expect(bootstrapper.refreshedFeatures.every((features) => features.contains(RuntimeTransportFeature.mtsVless)), isTrue);
-    expect(find.text('МТС Доски'), findsOneWidget);
+    expect(find.text('Тип 1'), findsOneWidget);
     final exit = find.byKey(ValueKey('whitelist-candidate-${mts.candidateRef}'));
     final automatic = find.byKey(const ValueKey('whitelist-auto-mts_vless'));
     expect(exit, findsNothing);
@@ -5660,7 +5660,9 @@ void main() {
     await tester.tap(automatic);
     await tester.pumpAndSettle();
     expect(experience.saved.preferredCandidateRef, 'auto:mts_vless');
-    await tester.tap(find.byKey(const ValueKey('home-whitelist-action')));
+    final whitelistAction = find.byKey(const ValueKey('home-whitelist-action'));
+    expect(tester.widget<ui.ConnectionChoiceTile>(whitelistAction).subtitle, 'Тип 1');
+    await tester.tap(whitelistAction);
     await tester.pumpAndSettle();
     expect(tester.widget<ui.ConnectionChoiceTile>(automatic).selected, isTrue);
     await tester.tap(exit);
