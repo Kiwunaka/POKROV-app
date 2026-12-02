@@ -3649,7 +3649,8 @@ class ConnectionManager extends ChangeNotifier {
             payload.routeMode == RouteMode.excludedApps);
     final optionalCatalog = payload.routeMode != RouteMode.selectiveServices &&
         !catalogAppScopeRequired;
-    final canUseBaseRuRules = _appContext.hostPlatform == HostPlatform.windows &&
+    final canUseBaseRuRules = const {HostPlatform.android, HostPlatform.windows}
+            .contains(_appContext.hostPlatform) &&
         payload.routeMode == RouteMode.allExceptRu &&
         localSmartAccessState == null && _pendingFirstProviderQaAdmissionId == null;
     final cancelled = _connectionCoordinator.actionInFlight

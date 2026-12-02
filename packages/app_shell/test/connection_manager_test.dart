@@ -3820,8 +3820,10 @@ void main() {
     final catalogRuntime = _Runtime();
     final catalogManager = _manager(catalogRuntime, catalog);
     addTearDown(catalogManager.dispose);
+    catalogManager.selectRouteMode(RouteMode.fullTunnel);
     await catalogManager.connect();
     final catalogReport = catalog.actualReports.singleWhere((value) => value['runtime_phase'] == 'failed');
+    expect(catalogReport['error_code'], 'API-008');
     expect(catalogReport['failure_operation'], 'routing_catalog',
         reason: 'a local RoutingCatalogFailure keeps its owning operation after the BootstrapFailure wrapper');
     expect(catalogManager.status.phase, ConnectionPhase.actionRequired);
@@ -7427,8 +7429,8 @@ void main() {
     expect(manager.status.phase, ConnectionPhase.actionRequired);
   });
 
-  test('Windows Russia Direct tolerates a broken optional catalog and retains RU rules',
-      () async {
+  Future<void> checkRussiaDirectCatalogFailure(HostPlatform platform) async {
+    final isWindows = platform == HostPlatform.windows;
     final originalHttpOverrides = HttpOverrides.current;
     HttpOverrides.global = null;
     addTearDown(() => HttpOverrides.global = originalHttpOverrides);
@@ -7452,8 +7454,8 @@ void main() {
     // Alphabetical keys match the existing canonical catalog encoding.
     final signedPayload = {
       'audience': 'production', 'evidence': <Object>[],
-      'expires_at': catalogNow.add(const Duration(hours: 1)).toIso8601String(),
-      'issued_at': catalogNow.subtract(const Duration(minutes: 1)).toIso8601String(),
+      'expires_at': _smartDnsTime(catalogNow.add(const Duration(hours: 1))),
+      'issued_at': _smartDnsTime(catalogNow.subtract(const Duration(minutes: 1))),
       'revision': 1, 'schema_version': 'pokrov-routing-catalog-v1', 'security_revision': 1,
       'services': [<String, Object>{}], 'sources': [<String, Object>{}],
     };
@@ -7476,7 +7478,7 @@ void main() {
           failedManagedRequests++;
           request.response.statusCode = HttpStatus.serviceUnavailable;
           request.response.write('{"detail":"temporarily unavailable"}');
-        } else if (request.uri.path == '/api/client/profile/managed' && ++managedProfileRequests == 1) {
+        } else if (request.uri.path == '/api/client/profile/managed' && ++managedProfileRequests == 1 && isWindows) {
           const warpRef = 'warp:warp_free:warp_direct';
           request.response.write(jsonEncode({
             'profile_revision': 'synthetic-warp', 'config_format': 'singbox-json',
@@ -7517,7 +7519,7 @@ void main() {
                 'transport': 'tcp', 'protection': 'reality', 'priority': 0,
                 'parameters': {'network': 'tcp', 'flow': ''},
                 'requirements': {'minimum_client_release': '1.2.0', 'minimum_core_release': null,
-                  'platforms': ['windows'],
+                  'platforms': [platform.name],
                   'required_features': ['singbox_reality_v1', 'singbox_tls_v1', 'singbox_utls_v1', 'singbox_vless_v1']},
               }],
             },
@@ -7564,7 +7566,7 @@ void main() {
       delayScheduler: (delay) async => preparationWaits.add(delay),
       maxRequestAttempts: 1,
     );
-    final runtime = _Runtime(hostPlatform: HostPlatform.windows)..supportsCandidates = true;
+    final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true;
     final manager = _manager(runtime, bootstrapper,
         authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
     addTearDown(manager.dispose);
@@ -7584,11 +7586,13 @@ void main() {
     expect(manager.status.routes.ipv6, isNull);
     expect(manager.status.dns.ready, isTrue);
     expect(manager.status.egress.validated, isTrue);
-    expect(managedProfileRequests, 2);
-    expect(preparationWaits, [const Duration(seconds: 2)]);
+    expect(managedProfileRequests, isWindows ? 2 : 1);
+    expect(preparationWaits, isWindows ? [const Duration(seconds: 2)] : isEmpty);
     expect(catalogRequests, greaterThan(0));
     expect(runtime.probedProtocols, ['vless']);
-    final config = jsonDecode(runtime.stagedPayloads.single.configPayload) as Map;
+    final staged = runtime.stagedPayloads.single;
+    expect(staged.routeMode, RouteMode.allExceptRu);
+    final config = jsonDecode(staged.configPayload) as Map;
     final route = config['route'] as Map;
     final ruleSets = (route['rule_set'] as List).cast<Map>();
     final rules = (route['rules'] as List).cast<Map>();
@@ -7600,7 +7604,11 @@ void main() {
       expect(rules.any((rule) => rule['outbound'] == 'direct' &&
           ((rule['rule_set'] as List?)?.contains(tag) ?? false)), isTrue);
     }
-    expect(route['final'], isNot('direct'));
+    expect(route['final'], 'proxy');
+    if (!isWindows) {
+      expect(rules, contains(allOf(containsPair('domain_suffix', '.ru'),
+          containsPair('outbound', 'direct'))));
+    }
     await manager.disconnect();
     expect(manager.status.phase, ConnectionPhase.disconnected);
     expect(manager.busy, isFalse);
@@ -7622,12 +7630,19 @@ void main() {
     await manager.disconnect();
     managedApiUnavailable = false;
     invalidCatalogSignature = true;
+    await expectLater(bootstrapper.fetchRoutingCatalog(hostPlatform: platform),
+      throwsA(isA<RoutingCatalogFailure>().having((error) => error.code, 'code', 'catalog_signature_invalid')));
     await manager.connect();
     expect(catalogRequests, greaterThan(catalogRequestsBeforeCache));
     expect(manager.status.phase, ConnectionPhase.actionRequired);
     expect(manager.presentation.isVerified, isFalse);
     expect(runtime.connectCalls, 3, reason: 'signature failure cannot fall through to the VPN cache');
-  });
+  }
+
+  test('Windows Russia Direct tolerates a broken optional catalog and retains RU rules',
+      () => checkRussiaDirectCatalogFailure(HostPlatform.windows));
+  test('Android Russia Direct tolerates a broken optional catalog and retains RU rules',
+      () => checkRussiaDirectCatalogFailure(HostPlatform.android));
 
   test('ordinary SmartDNS delivery reads signed resolver pins and scopes 403 denials', () async {
     final originalHttpOverrides = HttpOverrides.current;
