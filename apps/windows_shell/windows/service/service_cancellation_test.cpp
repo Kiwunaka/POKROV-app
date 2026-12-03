@@ -129,6 +129,9 @@ class FakeCore final : public CoreRuntime {
   std::string SecureFile(const std::wstring&) override { return ""; }
   std::string Start(const std::wstring&, bool) override { ++starts; return ""; }
   std::string Stop() override { ++stops; return ""; }
+  int SmartAccessRuntimeControlVersion() const override { return 1; }
+  std::string ReadSmartAccessRestrictions() override { return R"({"entries":[]})"; }
+  std::string ReadSmartAccessLeases() override { return R"({"lease_ids":[]})"; }
   std::atomic<int> starts{0}, stops{0};
 };
 class BlockingProbe final : public RuntimeEgressProbe {
@@ -180,6 +183,35 @@ class CommitBarrier final : public ServiceEventSink {
   bool RecordIpcResponse(Command, Status, const Identifier&) override { return true; }
   std::atomic<bool> pause{false}, entered{false}, resume{false};
 };
+
+void TestRecoveryReadsDuringEgress(const std::wstring& root) {
+  auto probe = std::make_unique<BlockingProbe>();
+  auto* check = probe.get();
+  check->released = 1;
+  RuntimeHost runtime(std::make_unique<FakeCore>(), std::move(probe),
+                      std::make_unique<FakeRecovery>(), root, false);
+  const std::string profile = "0\n{\"inbounds\":[{\"type\":\"tun\"}]}";
+  const auto digest = ProfileDigest(profile);
+  Expect(runtime.Initialize().status == Status::kOk && runtime.StageProfile(profile).status == Status::kOk &&
+             runtime.Connect(digest).status == Status::kOk, "recovery read fixture did not connect");
+  RuntimeDispatcher dispatcher(&runtime, {}, {}, 20);
+  int generation = 1;
+  for (const auto command : {Command::kReadSmartAccessRestrictions, Command::kReadSmartAccessLeases}) {
+    check->WaitFor(++generation);
+    const bool journal = command == Command::kReadSmartAccessRestrictions;
+    const Frame read{FrameKind::kRequest, command, Status::kNone, NewId(), NewId(), NewId(),
+                     Now() + 3000, 0, journal ? "" : digest};
+    std::thread finish_probe([check, generation] {
+      ::Sleep(80);
+      check->released = generation;
+    });
+    const auto response = dispatcher.Execute(read, nullptr, ::GetTickCount64() + 3000, nullptr);
+    Expect(check->released == generation && response.status == Status::kOk &&
+               response.body == (journal ? R"({"entries":[]})" : R"({"lease_ids":[]})"),
+           "recovery read cancelled the active egress proof or lost its result to runtime_busy");
+    finish_probe.join();
+  }
+}
 
 void TestStopDuringLocalDpiProof(const std::wstring& root) {
   auto core = std::make_unique<FakeCore>();
@@ -266,8 +298,10 @@ int main(int argc, char** argv) {
     return 1;
   }
   const std::wstring root(root_path);
-  if (argc == 2 && std::string(argv[1]) == "--local-dpi-stop") {
-    TestStopDuringLocalDpiProof(root);
+  const bool local_dpi = argc == 2 && std::string(argv[1]) == "--local-dpi-stop";
+  if (!local_dpi) TestRecoveryReadsDuringEgress(root);
+  if (local_dpi || (argc == 2 && std::string(argv[1]) == "--recovery-read")) {
+    if (local_dpi) TestStopDuringLocalDpiProof(root);
     ::DeleteFileW((root + L"\\working\\configs\\managed-profile.json").c_str());
     for (const auto* suffix : {L"\\working\\configs", L"\\working\\data", L"\\working", L"\\data", L"\\temp", L""}) {
       ::RemoveDirectoryW((root + suffix).c_str());

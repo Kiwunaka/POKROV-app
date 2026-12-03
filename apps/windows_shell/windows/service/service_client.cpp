@@ -28,6 +28,9 @@ constexpr DWORD kStandardConnectIpcWaitMs = 90000;
 // Bound control configures Core before its synchronous, bounded 3000 ms QA
 // probe. Keep the existing 3000 ms setup allowance separate from that probe.
 constexpr DWORD kBoundRuntimeControlIpcWaitMs = 6000;
+// An owned-DNS health check can use 3s plus a 6s confirmation while holding
+// the runtime. Allow the usual 3s control exchange after it finishes.
+constexpr DWORD kRecoveryReadIpcWaitMs = 12000;
 // The service rejects frame deadlines more than five minutes ahead.
 constexpr std::uint64_t kMaximumBoundIpcWaitMs = 299000;
 
@@ -354,14 +357,16 @@ ExchangeResult Exchange(Command command, const std::string& body,
     ::CloseHandle(pipe);
     return result;
   }
-  const bool short_control = command == Command::kCancel || command == Command::kCancelCandidateProbe ||
+  const bool recovery_read = command == Command::kReadSmartAccessRestrictions ||
+                             command == Command::kReadSmartAccessLeases;
+  const bool short_control = recovery_read || command == Command::kCancel || command == Command::kCancelCandidateProbe ||
       command == Command::kReadCandidateNetwork || command == Command::kReadBootClock ||
       command == Command::kReadTransportNetworkContext ||
       command == Command::kDiagnosticState || command == Command::kRevokeSmartAccessLease ||
       command == Command::kRevokeRoutingCatalog || command == Command::kRevokeSmartAccessPolicy ||
       command == Command::kRevokeRoutingCatalogService || command == Command::kRenewSmartAccessLease ||
-      command == Command::kConfigureSmartAccessRuntimeControl || command == Command::kReadSmartAccessRestrictions ||
-      command == Command::kAcknowledgeSmartAccessRestrictions || command == Command::kReadSmartAccessLeases ||
+      command == Command::kConfigureSmartAccessRuntimeControl ||
+      command == Command::kAcknowledgeSmartAccessRestrictions ||
       command == Command::kConfigureSmartAccessRenewal ||
       command == Command::kPromoteTransportLease || command == Command::kRevokeTransportLease;
   const auto bound_wait_ms = command == Command::kConnectWithIdentity
@@ -371,6 +376,7 @@ ExchangeResult Exchange(Command command, const std::string& body,
     return result;
   }
   const DWORD ipc_wait_ms = command == Command::kConfigureBoundSmartAccessRuntimeControl ? kBoundRuntimeControlIpcWaitMs
+      : recovery_read ? kRecoveryReadIpcWaitMs
       : command == Command::kObserveNetworkContext ? 7000 : short_control ? 3000
       : (command == Command::kConnect || command == Command::kReplaceManagedProfile) ? kStandardConnectIpcWaitMs
       : bound_wait_ms.value_or(30000);

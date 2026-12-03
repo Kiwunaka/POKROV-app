@@ -279,6 +279,7 @@ void RuntimeDispatcher::CheckRunningEgress() {
     snapshot_ = runtime_->Snapshot();
   }
   egress_check_cancelled_.reset();
+  watch_changed_.notify_all();
 }
 
 RuntimeResult RuntimeDispatcher::Cancel(const std::string& body) {
@@ -399,9 +400,23 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
     }
   }
   std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
-  if (!execution.owns_lock() &&
-      request.command != Command::kReadSmartAccessRestrictions &&
-      request.command != Command::kReadSmartAccessLeases) {
+  const bool control_read = request.command == Command::kReadSmartAccessRestrictions ||
+                            request.command == Command::kReadSmartAccessLeases;
+  if (!execution.owns_lock() && control_read) {
+    std::unique_lock<std::mutex> state(state_lock_);
+    const auto check = egress_check_cancelled_;
+    const auto now = ::GetTickCount64();
+    if (check && now < deadline) {
+      // Protected replacement needs the current restriction journal and leases.
+      // Let the active health check finish; never queue these reads behind another mutation.
+      watch_changed_.wait_for(state, std::chrono::milliseconds(deadline - now), [&] {
+        return closing_ || egress_check_cancelled_ != check;
+      });
+    }
+    if (!closing_ && (!check || !check->load()) && !egress_check_cancelled_ && ::GetTickCount64() < deadline) {
+      (void)execution.try_lock();
+    }
+  } else if (!execution.owns_lock()) {
     bool checking_egress = false;
     bool stopping_dpi_maintenance = false;
     {
@@ -423,8 +438,7 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
     if (bound) stopped_connect_ = CancellationTarget{request.session_token, request.operation_nonce};
     return ProjectBoundState(WithFailure(snapshot_, Status::kNotReady, "runtime_busy"));
   }
-  if (request.command != Command::kReadSmartAccessRestrictions &&
-      request.command != Command::kReadSmartAccessLeases) egress_schedule_.Reset();
+  if (!control_read) egress_schedule_.Reset();
   std::optional<std::uint64_t> network_revision;
   std::optional<CandidateNetworkContext> local_dpi_network;
   const bool requests_dpi = IsConnectCommand(request.command) &&
