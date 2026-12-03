@@ -1143,7 +1143,7 @@ abstract interface class AppFirstSmartAccessService {
 
 String? portalFailureUserMessage(PortalFailureReason? reason) => switch (reason) {
   PortalFailureReason.deviceLimitReached || PortalFailureReason.deviceLimitExceeded =>
-    'Лимит устройств исчерпан. Открой кабинет и отвяжи старое устройство.',
+    'Все места для устройств заняты. Чтобы перенести доступ, напиши в поддержку POKROV.',
   PortalFailureReason.pairingNotFound || PortalFailureReason.pairingCodeInvalid =>
     'Код входа не найден или введён неверно. Проверь восемь символов или получи новый код в Telegram либо кабинете.',
   PortalFailureReason.pairingCodeExpired =>
