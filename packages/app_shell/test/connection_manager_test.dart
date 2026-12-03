@@ -435,6 +435,7 @@ class _QaProfileFailureBootstrapper extends AppFirstRuntimeBootstrapper {
     String tcpFallbackFromRevision = '', Set<RuntimeTransportFeature> runtimeFeatures = const {},
     String? coreRelease, bool selectCandidate = true, String selectedCandidateRef = '',
     bool cacheResult = true, bool waitForVpnNode = false, bool whitelistPrefetch = false,
+    bool includeCandidateReserves = false,
     Duration? timeout, Future<void>? cancelled,
   }) => cached.resolveManagedProfile(hostPlatform: hostPlatform, routeMode: routeMode,
       timeout: timeout, cancelled: cancelled);
@@ -786,6 +787,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
   final handoffProfiles = <String>[];
   final stagedPayloads = <ManagedProfilePayload>[];
   String? failedHandoffProfile;
+  String? failedHandoffProtocol;
   bool declineNextHandoff = false;
   bool failFirstActivation = false;
   String activationFailureKind = 'core_egress_timeout';
@@ -920,7 +922,9 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
     expect(activeProbes, isEmpty);
     if (!handoffStarted.isCompleted) handoffStarted.complete();
     await handoffRelease?.future;
-    warpEgressFailure = failHandoff || failedHandoffProfile == payload.profileName || cancelled.contains(_request);
+    warpEgressFailure = failHandoff || failedHandoffProfile == payload.profileName ||
+        (failedHandoffProtocol != null && failedHandoffProtocol == payload.source?.protocol) ||
+        cancelled.contains(_request);
     if (!warpEgressFailure) restoredHandoffGuard = false;
     if (pendingHandoffEgress) pendingFirstEgress = true;
     phase = hostPlatform == HostPlatform.windows && warpEgressFailure && !failedHandoffKeepsRunning
@@ -7018,6 +7022,34 @@ void main() {
     await manager.refresh();
     expect(bootstrapper.actualReports.last['selected_node_code'], 'ch',
         reason: 'a pending proof cannot replace the last active display node');
+  });
+
+  test('Windows Auto reaches a healthy UDP tunnel after VLESS system egress fails', () async {
+    final udp = TransportCandidate(candidateRef: 'de:awg31_lab', profileRef: 'awg31_lab',
+        nodeCode: 'de', countryCode: 'DE', protocol: 'awg', transport: 'udp', protection: 'awg31',
+        priority: _candidates.length, network: 'udp', flow: '', minimumClientRelease: '1.2.0',
+        minimumCoreRelease: null, platforms: {HostPlatform.windows}, requiredFeatures: const {});
+    final bootstrapper = _Bootstrapper(catalog: true, bundle: true)..candidates = [..._candidates, udp];
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows)..supportsCandidates = true;
+    final manager = _manager(runtime, bootstrapper,
+        authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+    addTearDown(manager.dispose);
+    await manager.connect();
+    expect(manager.status.phase, ConnectionPhase.connected);
+    expect(runtime.stagedProfile, _candidates.first.candidateRef);
+    runtime
+      ..failedHandoffProtocol = 'vless'
+      ..nativeHandoffFailureKind = 'core_egress_response_timeout'
+      ..periodicFailureKind = 'core_egress_response_timeout'
+      ..warpEgressFailure = true;
+    await runtime.handoffStarted.future.timeout(const Duration(seconds: 5));
+    while (manager.busy) { await Future<void>.delayed(Duration.zero); }
+    expect(runtime.handoffProfiles, contains(udp.candidateRef),
+        reason: 'successful preflight on other VLESS profiles must not spend all three tunnel activations');
+    expect(runtime.stagedProfile, udp.candidateRef);
+    expect(manager.status.phase, ConnectionPhase.connected);
+    expect(runtime.connectCalls, 1);
+    expect(runtime.calls, isNot(contains('disconnect')));
   });
 
   test('successful probe followed by activation failure advances without disconnect', () async {

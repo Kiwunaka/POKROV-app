@@ -3763,7 +3763,7 @@ class AppFirstRuntimeBootstrapper
     if (state == null || !state.hasSession) return;
     final generation = _managedProfileCache.generation(inputs.hostPlatform.name);
     final requests = _ManagedProfileRequests(cancelled);
-    Future<ManagedProfilePayload> resolve(String candidateRef) => resolveManagedProfile(
+    Future<ManagedProfilePayload> resolve(String candidateRef, {bool includeReserves = false}) => resolveManagedProfile(
       hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode,
       selectedApps: inputs.selectedApps, preferredNodeCode: inputs.preferredNodeCode,
       preferredVariantId: inputs.preferredVariantId,
@@ -3771,6 +3771,7 @@ class AppFirstRuntimeBootstrapper
       preferredCandidateRef: inputs.preferredCandidateRef,
       runtimeFeatures: runtimeFeatures, coreRelease: coreRelease,
       selectCandidate: false, selectedCandidateRef: candidateRef, cacheResult: false,
+      includeCandidateReserves: includeReserves,
       timeout: requestTimeout, cancelled: cancelled,
     );
     Future<void> requireCurrent() async {
@@ -3795,7 +3796,8 @@ class AppFirstRuntimeBootstrapper
     }
     // An exact refresh discovers credentials acknowledged after initial device
     // provisioning, without choosing another profile or claiming a new proof.
-    final selected = await resolve(currentCandidateRef);
+    final selected = await resolve(currentCandidateRef, includeReserves: alternativesOnly &&
+        inputs.hostPlatform == HostPlatform.windows && pinnedCandidate.isEmpty);
     await requireCurrent();
     await cacheResolvedManagedProfile(inputs, selected, cancelled: cancelled);
     final catalog = selected.transportCatalog;
@@ -3993,6 +3995,7 @@ class AppFirstRuntimeBootstrapper
     bool whitelistPrefetch = false,
     Duration? timeout,
     Future<void>? cancelled,
+    bool includeCandidateReserves = false,
   }) async {
     final requests = _ManagedProfileRequests(cancelled);
     var cacheGeneration = _managedProfileCache.generation(hostPlatform.name);
@@ -4113,7 +4116,7 @@ class AppFirstRuntimeBootstrapper
             selectedCandidateRef: selectedCandidateRef,
             manualWhitelistProfile: whitelistProfile(preferredCandidateRef),
             waitForVpnNode: waitForVpnNode,
-            includePlayerReserves: preferredCandidateRef.isNotEmpty &&
+            includeReserves: includeCandidateReserves || preferredCandidateRef.isNotEmpty &&
                 preferredCandidateRef == selectedCandidateRef &&
                 runtimeFeatures.contains(RuntimeTransportFeature.youtubeFailover),
             tcpFallbackFromRevision: tcpFallbackFromRevision,
@@ -7542,6 +7545,7 @@ class AppFirstRuntimeBootstrapper
         'install_id': effectiveState.installId,
         'device_name': await _deviceName(hostPlatform),
         'platform': hostPlatform.name,
+        if (hostPlatform == HostPlatform.windows && !transportManifestEnabled) 'prepare_awg31': true,
         'os_version': _trim(Platform.operatingSystemVersion, 64),
         'app_version': pokrovClientVersion,
         'locale': _trim(Platform.localeName, 32),
@@ -7913,7 +7917,7 @@ class AppFirstRuntimeBootstrapper
     String? coreRelease,
     String selectedCandidateRef = '',
     String manualWhitelistProfile = '',
-    bool includePlayerReserves = false,
+    bool includeReserves = false,
     bool waitForVpnNode = false,
     String preferredCountryCode = '',
     Duration? profileTimeout,
@@ -7942,7 +7946,7 @@ class AppFirstRuntimeBootstrapper
     if (!transportManifestEnabled && runtimeFeatures.isNotEmpty && preferredVariantId == 'direct') {
       final query = <String, String>{
         'catalog_version': '1', 'client_platform': hostPlatform.name,
-        'candidate_material_limit': selectedCandidateRef.isNotEmpty && !includePlayerReserves ? '1'
+        'candidate_material_limit': selectedCandidateRef.isNotEmpty && !includeReserves ? '1'
             : '${6 + runtimeFeatures.intersection(_additionalCatalogFeatures).length}',
         'client_release': _managedCatalogClientRelease,
         'runtime_features': (runtimeFeatures.map((feature) => feature.wireName).toList()..sort()).join(','),

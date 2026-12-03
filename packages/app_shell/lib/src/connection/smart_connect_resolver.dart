@@ -167,6 +167,7 @@ class SmartConnectCandidateSelector {
     String? networkClass,
     String? contextGeneration,
     Set<String> excludedCandidateRefs = const {},
+    bool diversifyFailedHandoffs = false,
     Duration probeTimeout = const Duration(seconds: 4),
     Duration selectionTimeout = const Duration(seconds: 12),
     Duration probeSettlementTimeout = Duration.zero,
@@ -274,6 +275,22 @@ class SmartConnectCandidateSelector {
       final refs = candidates.map((candidate) => candidate.candidateRef).toSet();
       ipv6Siblings.removeWhere((ref, sibling) =>
           !refs.contains(ref) || !refs.contains(sibling.candidateRef));
+    }
+    // Two tunnels of the same kind can pass the isolated probes and still
+    // fail after activation. Give another admitted kind the next activation.
+    if (diversifyFailedHandoffs && recoveryCandidateRef.isNotEmpty && excludedCandidateRefs.length >= 2) {
+      final failed = ordered.where((item) => excludedCandidateRefs.contains(item.candidateRef)).toList();
+      if (failed.length >= 2 && failed.every((item) =>
+          item.network == failed.first.network && item.protocol == failed.first.protocol)) {
+        final reserve = candidates.where((item) => item.network != failed.first.network).firstOrNull ??
+            candidates.where((item) => item.protocol != failed.first.protocol).firstOrNull;
+        if (reserve != null) {
+          candidates.remove(reserve);
+          candidates.insert(0, reserve);
+          priorityGroups[reserve.candidateRef] = -1;
+          ipv6Siblings.remove(reserve.candidateRef);
+        }
+      }
     }
     final familyStarted = <String, Completer<void>>{
       for (final sibling in ipv6Siblings.values)

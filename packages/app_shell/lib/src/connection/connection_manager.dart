@@ -15,6 +15,10 @@ enum ConnectionPhase {
 
 const _windowsServiceProfileIdentityOrigin = 'windows_service_stage_request_sha256';
 
+bool _isWindowsAutoRoute(ManagedProfileCacheInputs inputs) =>
+    inputs.hostPlatform == HostPlatform.windows && inputs.preferredNodeCode.isEmpty &&
+    inputs.preferredCountryCode.isEmpty && inputs.preferredCandidateRef.isEmpty;
+
 enum _NativeRecoveryBlockReason {
   phaseMismatch, actionInFlight, accessDenied, boundTransport, proofUnavailable,
   pendingOwnerMissing, commandChanged, profileInputsChanged, candidateMismatch,
@@ -3203,6 +3207,7 @@ class ConnectionManager extends ChangeNotifier {
             cancelled: cancelled,
             recoveryCandidateRef: recoveryCandidateRef,
             excludedCandidateRefs: excludedCandidateRefs,
+            diversifyFailedHandoffs: _isWindowsAutoRoute(inputs) && identical(group, ordinaryCandidates),
             probeTimeout: alternateHelper || manualWhitelistProfile.isNotEmpty
                 ? selectionTimeout
                 : identical(group, ordinaryCandidates)
@@ -3497,6 +3502,7 @@ class ConnectionManager extends ChangeNotifier {
               contextGeneration: context,
               cancelled: _connectionCoordinator.whenOperationEnds(generation),
               recoveryCandidateRef: recoveryCandidateRef, excludedCandidateRefs: excludedCandidateRefs,
+              diversifyFailedHandoffs: _isWindowsAutoRoute(inputs) && identical(group, ordinaryCandidates),
               selectionTimeout: _withinConnectBudget(alternateHelper ? helperTimeout : manualWhitelistProfile.isNotEmpty
                   ? _dnsCandidateTimeoutFor(inputs)
                   : identical(group, directWarpCandidates)

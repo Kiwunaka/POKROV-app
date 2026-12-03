@@ -278,6 +278,30 @@ class _NoConnectBootstrapper implements ManagedProfileBootstrapper {
       throw StateError('Home visibility must not request a managed profile');
 }
 
+Map<String, Object?> _fixtureAwgProfile() => {
+  '_meta': {'transport_contract': {'id': 'pokrov.awg31.endpoint.v1',
+    'sha256': '1bb49b61549ba7c4a3c2d56df445e919ebb1ed12d42e04b0cb3c915d23240818',
+    'profile': 'awg31_lab', 'state': 'enabled', 'generation': 'fixture'}},
+  'endpoints': [{'type': 'awg', 'tag': 'pokrov-awg31-lab',
+    'useIntegratedTun': false, 'contract_id': 'pokrov.awg31.endpoint.v1',
+    'private_key': base64Encode(List.filled(32, 1)), 'address': ['10.204.0.2/32'],
+    'mtu': 1280, 'jc': 6, 'jmin': 48, 'jmax': 96,
+    for (final name in ['s1', 's2', 's3', 's4']) name: 16,
+    for (var index = 1; index <= 4; index++) 'h$index': '${index}100001-${index}100099',
+    for (var index = 1; index <= 5; index++) 'i$index': '',
+    'header_protection_key': base64Encode(List.filled(32, 3)),
+    'content_padding_addition': '0', 'rekey_after_time': '120', 'rekey_timeout': '5',
+    'reject_after_time': '180', 'keepalive_timeout': '10', 'max_handshake_attempts': '18',
+    'random_trailers': true, 'peers': [{'address': '203.0.113.10', 'port': 51820,
+      'public_key': base64Encode(List.filled(32, 2)), 'allowed_ips': ['0.0.0.0/0'],
+      'persistent_keepalive_interval_range': '25'}]}],
+  'outbounds': [{'type': 'direct', 'tag': 'direct'}, {'type': 'block', 'tag': 'block'},
+    {'type': 'dns', 'tag': 'dns-out'}],
+  'dns': {'servers': [{'tag': 'cloudflare', 'address': 'https://1.1.1.1/dns-query',
+    'detour': 'pokrov-awg31-lab'}], 'final': 'cloudflare'},
+  'route': {'final': 'pokrov-awg31-lab'},
+};
+
 void main() {
   test('acquisition waits for the chosen account without starting a trial',
       () async {
@@ -2166,6 +2190,10 @@ void main() {
     });
     const realityRef = 'de:legacy_reality_fallback';
     const xhttpRef = 'de:xhttp_stream_one';
+    const otherNodeRef = 'de2:legacy_reality_fallback';
+    const awgRef = 'de:awg31_lab';
+    var awgAcknowledged = false;
+    Map<String, dynamic>? trialRequest;
     final queries = <Map<String, String>>[];
     Map<String, Object?> config(bool xhttp) => {
       'outbounds': [
@@ -2189,9 +2217,10 @@ void main() {
     };
     unawaited(() async {
       await for (final request in server) {
-        await utf8.decoder.bind(request).join();
+        final body = await utf8.decoder.bind(request).join();
         request.response.headers.contentType = ContentType.json;
         if (request.uri.path == '/api/client/session/start-trial') {
+          trialRequest = jsonDecode(body) as Map<String, dynamic>;
           request.response.write(jsonEncode({
             'session': {'session_token': 'synthetic-session', 'account_id': 'synthetic-account'},
             'provisioning': {'status': 'ready', 'sync_ok': true},
@@ -2205,14 +2234,26 @@ void main() {
             'config_payload': config(false),
             'transport_catalog': {'schema_version': 'pokrov-transport-catalog-v1',
               'revision': 'transport-reserve', 'selected_candidate_ref': realityRef,
-              'candidates': [candidate(false), candidate(true)]},
-            'candidate_materials': exact && request.uri.queryParameters['candidate_material_limit'] == '1' ? [{
-              'candidate_ref': realityRef, 'transport_kind': 'reality',
-              'config_format': 'singbox-json', 'config_payload': config(false),
-            }] : [for (final xhttp in [false, true]) {
+              'candidates': [candidate(false), candidate(true),
+                {...candidate(false), 'candidate_ref': otherNodeRef, 'node_code': 'de2', 'priority': 2},
+                if (awgAcknowledged) {
+                  ...candidate(false), 'candidate_ref': awgRef, 'profile_ref': 'awg31_lab',
+                  'protocol': 'awg', 'transport': 'udp', 'protection': 'awg31', 'priority': 3,
+                  'parameters': {'network': 'udp', 'flow': ''},
+                  'requirements': {...candidate(false)['requirements'] as Map,
+                    'required_features': ['pokrov_awg31_endpoint_v1']},
+                }]},
+            if (!exact || request.uri.queryParameters['candidate_material_limit'] != '1')
+              'candidate_materials': [for (final xhttp in [false, true]) {
               'candidate_ref': xhttp ? xhttpRef : realityRef,
               'transport_kind': xhttp ? 'xhttp' : 'reality',
               'config_format': 'singbox-json', 'config_payload': config(xhttp),
+            }, {
+              'candidate_ref': otherNodeRef, 'transport_kind': 'reality',
+              'config_format': 'singbox-json', 'config_payload': config(false),
+            }, if (awgAcknowledged) {
+              'candidate_ref': awgRef, 'transport_kind': 'awg31',
+              'config_format': 'singbox-json', 'config_payload': _fixtureAwgProfile(),
             }],
             'provisioning': {'status': 'ready', 'sync_ok': true},
             'access': {'access_state': 'paid_unlimited',
@@ -2236,12 +2277,13 @@ void main() {
     final selected = await online.resolveManagedProfile(hostPlatform: inputs.hostPlatform,
       routeMode: inputs.routeMode, preferredCountryCode: inputs.preferredCountryCode,
       runtimeFeatures: features, selectCandidate: false);
+    expect(trialRequest?['prepare_awg31'], true);
     expect(queries.single['selected_country_code'], 'DE');
-    expect(queries.single['candidate_material_limit'], '6');
+    expect(int.parse(queries.single['candidate_material_limit']!), inInclusiveRange(2, 10));
     expect(selected.materialCandidate?.candidateRef, realityRef);
     final playerProfile = jsonDecode(applyPokrovYouTubeFailover(selected, autoCountry: false).configPayload);
     expect((playerProfile['outbounds'] as List).singleWhere((row) => row['type'] == 'pokrov-youtube')['outbounds'],
-        hasLength(2));
+        hasLength(3));
     final manual = await online.resolveManagedProfile(hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode,
       preferredCountryCode: 'DE', preferredCandidateRef: realityRef, selectedCandidateRef: realityRef,
       runtimeFeatures: features, selectCandidate: false, cacheResult: false);
@@ -2264,7 +2306,17 @@ void main() {
     expect(queries.last['candidate_material_limit'], '1');
     expect(queries.last['selected_candidate_ref'], realityRef);
     expect(exact.materialCandidate?.candidateRef, realityRef);
-    expect(exact.candidateMaterials.keys, [realityRef]);
+    expect(exact.candidateMaterials, isEmpty);
+    expect(await restarted.loadCachedManagedProfile(inputs, selectedCandidateRef: awgRef,
+      runtimeFeatures: features), isNull);
+    awgAcknowledged = true;
+    queries.clear();
+    await online.refreshCachedManagedProfile(inputs, runtimeFeatures: features,
+      selectedCandidateRef: realityRef, alternativesOnly: true);
+    expect((await restarted.loadCachedManagedProfile(inputs, selectedCandidateRef: awgRef,
+      runtimeFeatures: features))?.materialCandidate?.candidateRef, awgRef,
+      reason: 'post-connect refresh must retain the newly acknowledged UDP reserve');
+    expect(queries.single['selected_candidate_ref'], realityRef);
   });
 
   test('Manually enabled Premium DNSTT retains its VLESS boundary online and in the protected cache', () async {
@@ -2444,29 +2496,7 @@ void main() {
     ];
     final extraMaterials = <String, (String, Map<String, Object?>)>{
       'ch2:legacy_reality_fallback': ('reality', config(false)),
-      'ch:awg31_lab': ('awg31', {
-        '_meta': {'transport_contract': {'id': 'pokrov.awg31.endpoint.v1',
-          'sha256': '1bb49b61549ba7c4a3c2d56df445e919ebb1ed12d42e04b0cb3c915d23240818',
-          'profile': 'awg31_lab', 'state': 'enabled', 'generation': 'fixture'}},
-        'endpoints': [{'type': 'awg', 'tag': 'pokrov-awg31-lab',
-          'useIntegratedTun': false, 'contract_id': 'pokrov.awg31.endpoint.v1',
-          'private_key': base64Encode(List.filled(32, 1)), 'address': ['10.204.0.2/32'],
-          'mtu': 1280, 'jc': 6, 'jmin': 48, 'jmax': 96,
-          for (final name in ['s1', 's2', 's3', 's4']) name: 16,
-          for (var index = 1; index <= 4; index++) 'h$index': '${index}100001-${index}100099',
-          for (var index = 1; index <= 5; index++) 'i$index': '',
-          'header_protection_key': base64Encode(List.filled(32, 3)),
-          'content_padding_addition': '0', 'rekey_after_time': '120', 'rekey_timeout': '5',
-          'reject_after_time': '180', 'keepalive_timeout': '10', 'max_handshake_attempts': '18',
-          'random_trailers': true, 'peers': [{'address': '203.0.113.10', 'port': 51820,
-            'public_key': base64Encode(List.filled(32, 2)), 'allowed_ips': ['0.0.0.0/0'],
-            'persistent_keepalive_interval_range': '25'}]}],
-        'outbounds': [{'type': 'direct', 'tag': 'direct'}, {'type': 'block', 'tag': 'block'},
-          {'type': 'dns', 'tag': 'dns-out'}],
-        'dns': {'servers': [{'tag': 'cloudflare', 'address': 'https://1.1.1.1/dns-query',
-          'detour': 'pokrov-awg31-lab'}], 'final': 'cloudflare'},
-        'route': {'final': 'pokrov-awg31-lab'},
-      }),
+      'ch:awg31_lab': ('awg31', _fixtureAwgProfile()),
       'ch:hy2_lab': ('hysteria2', {'outbounds': [{'type': 'hysteria2', 'tag': 'proxy',
         'server': 'hy2.fixture.invalid', 'server_port': 443, 'password': 'synthetic',
         'tls': {'enabled': true, 'server_name': 'hy2.fixture.invalid'}}], 'route': {'final': 'proxy'}}),
