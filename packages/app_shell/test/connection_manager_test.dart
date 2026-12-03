@@ -7478,7 +7478,7 @@ void main() {
           failedManagedRequests++;
           request.response.statusCode = HttpStatus.serviceUnavailable;
           request.response.write('{"detail":"temporarily unavailable"}');
-        } else if (request.uri.path == '/api/client/profile/managed' && ++managedProfileRequests == 1 && isWindows) {
+        } else if (request.uri.path == '/api/client/profile/managed' && ++managedProfileRequests == 1) {
           const warpRef = 'warp:warp_free:warp_direct';
           request.response.write(jsonEncode({
             'profile_revision': 'synthetic-warp', 'config_format': 'singbox-json',
@@ -7492,7 +7492,7 @@ void main() {
                 'transport': 'udp', 'protection': 'warp', 'priority': 0,
                 'parameters': {'network': 'udp', 'flow': ''},
                 'requirements': {'minimum_client_release': '1.2.0', 'minimum_core_release': null,
-                  'platforms': ['windows'], 'required_features': <String>[]},
+                  'platforms': [platform.name], 'required_features': <String>[]},
               }],
             },
             'provisioning': {'status': 'ready', 'sync_ok': false, 'readiness_source': 'client_local_warp'},
@@ -7586,8 +7586,8 @@ void main() {
     expect(manager.status.routes.ipv6, isNull);
     expect(manager.status.dns.ready, isTrue);
     expect(manager.status.egress.validated, isTrue);
-    expect(managedProfileRequests, isWindows ? 2 : 1);
-    expect(preparationWaits, isWindows ? [const Duration(seconds: 2)] : isEmpty);
+    expect(managedProfileRequests, 2);
+    expect(preparationWaits, [const Duration(seconds: 2)]);
     expect(catalogRequests, greaterThan(0));
     expect(runtime.probedProtocols, ['vless']);
     final staged = runtime.stagedPayloads.single;

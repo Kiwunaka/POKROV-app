@@ -3064,7 +3064,6 @@ class ConnectionManager extends ChangeNotifier {
       excludedNodeCodes: inputs.preferredNodeCode.trim().isEmpty ? _activeAutomaticNodeExclusions() : const <String>{},
       selectCandidate: select, selectedCandidateRef: candidateRef, cacheResult: cache,
       waitForVpnNode: initialProfilePreparation && candidateRef.isEmpty &&
-          inputs.hostPlatform == HostPlatform.windows &&
           inputs.routeMode == RouteMode.allExceptRu && _explicitWarpRuntimeConsent != true,
     );
     if (_bootstrapper is AppFirstRuntimeBootstrapper) {
