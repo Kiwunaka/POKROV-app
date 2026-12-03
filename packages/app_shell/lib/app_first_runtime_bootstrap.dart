@@ -7545,7 +7545,10 @@ class AppFirstRuntimeBootstrapper
         'install_id': effectiveState.installId,
         'device_name': await _deviceName(hostPlatform),
         'platform': hostPlatform.name,
-        if (hostPlatform == HostPlatform.windows && !transportManifestEnabled) 'prepare_awg31': true,
+        if (hostPlatform == HostPlatform.windows && !transportManifestEnabled) ...{
+          'prepare_awg31': true,
+          'prepare_hy2': true,
+        },
         'os_version': _trim(Platform.operatingSystemVersion, 64),
         'app_version': pokrovClientVersion,
         'locale': _trim(Platform.localeName, 32),
