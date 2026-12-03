@@ -6106,9 +6106,17 @@ class ConnectionManager extends ChangeNotifier {
       for (var activation = 0; activation < 3; activation++) {
       _connectionDiagnostic?.enter(ConnectionDiagnosticStage.profile);
       final refreshBitrixEndpoint = refreshBitrix && activation == 0;
+      // On a fresh account the first acknowledged node can supply only one
+      // transport. After two failed tunnels, check the live pool once for
+      // newly acknowledged alternatives before activating that kind again.
+      final refreshLimitedCatalog = activation == 1 && confirmedFailure &&
+          failedActivations.length >= 2 && _isWindowsAutoRoute(cacheInputs) &&
+          _transportCatalog?.candidates.where((candidate) =>
+              candidate.warpMode == null && usesSelectedWhitelistProfile(candidate, ''))
+              .map((candidate) => (candidate.network, candidate.protocol)).toSet().length == 1;
       var usedCachedProfile = false;
       ManagedProfilePayload? payload;
-      if (!refreshBitrixEndpoint && (confirmedFailure || preferCachedProfile)) {
+      if (!refreshBitrixEndpoint && !refreshLimitedCatalog && (confirmedFailure || preferCachedProfile)) {
         try {
           // Network movement can make the API unreachable. Probe authorized saved
           // material first; only a confirmed failure excludes the current route.

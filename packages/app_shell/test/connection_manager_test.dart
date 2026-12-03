@@ -7024,12 +7024,16 @@ void main() {
         reason: 'a pending proof cannot replace the last active display node');
   });
 
-  test('Windows Auto reaches a healthy UDP tunnel after VLESS system egress fails', () async {
+  Future<void> checkWindowsUdpRecovery({required bool staleCache}) async {
     final udp = TransportCandidate(candidateRef: 'de:awg31_lab', profileRef: 'awg31_lab',
         nodeCode: 'de', countryCode: 'DE', protocol: 'awg', transport: 'udp', protection: 'awg31',
         priority: _candidates.length, network: 'udp', flow: '', minimumClientRelease: '1.2.0',
         minimumCoreRelease: null, platforms: {HostPlatform.windows}, requiredFeatures: const {});
-    final bootstrapper = _Bootstrapper(catalog: true, bundle: true)..candidates = [..._candidates, udp];
+    final bootstrapper = staleCache
+        ? (_CachedBootstrapper(bundle: true)..cachedCatalog = TransportCandidateCatalog(
+            revision: 'vless-only', selectedCandidateRef: _candidates.first.candidateRef, candidates: _candidates))
+        : _Bootstrapper(catalog: true, bundle: true);
+    bootstrapper.candidates = staleCache ? _candidates : [..._candidates, udp];
     final runtime = _Runtime(hostPlatform: HostPlatform.windows)..supportsCandidates = true;
     final manager = _manager(runtime, bootstrapper,
         authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
@@ -7037,6 +7041,8 @@ void main() {
     await manager.connect();
     expect(manager.status.phase, ConnectionPhase.connected);
     expect(runtime.stagedProfile, _candidates.first.candidateRef);
+    bootstrapper.candidates = [..._candidates, udp];
+    final beforeRecovery = bootstrapper.resolutions.length;
     runtime
       ..failedHandoffProtocol = 'vless'
       ..nativeHandoffFailureKind = 'core_egress_response_timeout'
@@ -7044,13 +7050,22 @@ void main() {
       ..warpEgressFailure = true;
     await runtime.handoffStarted.future.timeout(const Duration(seconds: 5));
     while (manager.busy) { await Future<void>.delayed(Duration.zero); }
+    if (staleCache) {
+      final freshCatalogs = bootstrapper.resolutions.skip(beforeRecovery).where((call) => call.selected.isEmpty);
+      expect(freshCatalogs, hasLength(1));
+    }
     expect(runtime.handoffProfiles, contains(udp.candidateRef),
         reason: 'successful preflight on other VLESS profiles must not spend all three tunnel activations');
     expect(runtime.stagedProfile, udp.candidateRef);
     expect(manager.status.phase, ConnectionPhase.connected);
     expect(runtime.connectCalls, 1);
     expect(runtime.calls, isNot(contains('disconnect')));
-  });
+  }
+
+  test('Windows Auto reaches a healthy UDP tunnel after VLESS system egress fails',
+      () => checkWindowsUdpRecovery(staleCache: false));
+  test('Windows Auto refreshes a VLESS-only cache to activate a newly available UDP route',
+      () => checkWindowsUdpRecovery(staleCache: true));
 
   test('successful probe followed by activation failure advances without disconnect', () async {
     final runtime = _Runtime(hostPlatform: HostPlatform.windows)..supportsCandidates = true;
