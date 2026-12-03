@@ -65,6 +65,23 @@ class _PairingActions implements ManagedProfileBootstrapper, AppFirstAccountActi
   }
 }
 
+class _AcquisitionActions extends _PairingActions
+    implements AppFirstAcquisitionService, AppFirstClientDataService {
+  final claimsAtConsumption = <int>[];
+
+  @override
+  Future<ClientSubscriptionInfo> fetchClientSubscription({
+    required HostPlatform hostPlatform, Duration? requestTimeout, Future<void>? cancelled,
+  }) async => ClientSubscriptionInfo.fromJson({'lane': claims == 0 ? 'trialPremium' : 'paid'});
+
+  @override
+  Future<void> consumeAcquisitionHandoff({
+    required HostPlatform hostPlatform, required String handle, required String purpose,
+  }) async {
+    claimsAtConsumption.add(claims);
+  }
+}
+
 class _MemoryFirstLaunchStore implements PokrovFirstLaunchStore {
   _MemoryFirstLaunchStore({this.completed = false, this.fail = false});
 
@@ -88,6 +105,14 @@ class _MemoryFirstLaunchStore implements PokrovFirstLaunchStore {
     }
     completed = true;
   }
+}
+
+class _MemoryExperience implements PokrovClientExperienceStore {
+  @override
+  Future<PokrovClientExperienceState> read() async => const PokrovClientExperienceState.empty();
+
+  @override
+  Future<void> write(PokrovClientExperienceState state) async {}
 }
 
 void main() {
@@ -242,6 +267,40 @@ void main() {
     expect(actions.claims, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final platform in [HostPlatform.android, HostPlatform.windows]) {
+    testWidgets('cold acquisition waits for the selected account on ${platform.name}', (tester) async {
+      final actions = _AcquisitionActions()..reuseCurrentDevice = true;
+      final store = _MemoryFirstLaunchStore();
+      final purpose = '${platform.name}_install';
+      final link = Uri.parse('pokrov://acquisition/continue?handle=site-attribution-fixture-for-a-cold-launch&purpose=$purpose');
+      await tester.pumpWidget(PokrovSeedApp(
+        appContext: buildSeedAppContext(hostPlatform: platform),
+        bootstrapper: actions, firstLaunchStore: store,
+        clientExperienceStore: _MemoryExperience(), initialAcquisitionUri: link,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(actions.claimsAtConsumption, isEmpty);
+      if (platform == HostPlatform.android) {
+        await tester.tap(find.text('Начать бесплатно'));
+      } else {
+        await tester.tap(find.text('У меня есть код'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(actions.claimsAtConsumption, isEmpty);
+        await tester.enterText(find.byKey(const ValueKey('first-launch-restore-code-field')), 'ABCD-9XYZ');
+        final submit = find.byKey(const ValueKey('first-launch-restore-redeem'));
+        await tester.ensureVisible(submit);
+        await tester.tap(submit);
+      }
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(store.completed, isTrue);
+      expect(actions.claimsAtConsumption, [platform == HostPlatform.android ? 0 : 1]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('cold and running pairing links wait for explicit code submission', (tester) async {
     final actions = _PairingActions();

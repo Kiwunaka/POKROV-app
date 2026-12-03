@@ -279,6 +279,69 @@ class _NoConnectBootstrapper implements ManagedProfileBootstrapper {
 }
 
 void main() {
+  test('acquisition waits for the chosen account without starting a trial',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('pokrov-acquisition-');
+    addTearDown(() => directory.delete(recursive: true));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final paths = <String>[];
+    final handoffBearers = <String?>[];
+    const handle = 'synthetic-handoff-for-installation-test';
+    server.listen((request) async {
+      final path = request.uri.path;
+      paths.add(path);
+      final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+      request.response.headers.contentType = ContentType.json;
+      if (path == '/api/client/device-pairing/claim') {
+        request.response.write(jsonEncode({
+          'ok': true,
+          'access_token': 'paired-access', 'refresh_token': 'paired-refresh',
+          'canonical_account_id': 'paired-account',
+          'session': {'session_id': 'paired-session', 'account_id': 'paired-account'},
+        }));
+      } else if (path == '/api/acquisition/handoffs/consume') {
+        handoffBearers.add(request.headers.value(HttpHeaders.authorizationHeader));
+        expect(body, {'handle': handle, 'purpose': 'windows_install'});
+        if (handoffBearers.length == 1) {
+          request.response.statusCode = HttpStatus.unauthorized;
+          request.response.write('{"detail":"expired"}');
+        } else {
+          request.response.write('{"ok":true}');
+        }
+      } else if (path == '/api/client/session/refresh') {
+        expect(body['refresh_token'], 'paired-refresh');
+        request.response.write(jsonEncode({
+          'ok': true, 'canonical_account_id': 'paired-account',
+          'access_token': 'renewed-access', 'refresh_token': 'renewed-refresh',
+        }));
+      } else {
+        request.response.statusCode = HttpStatus.badRequest;
+        request.response.write('{"detail":"unexpected request"}');
+      }
+      await request.response.close();
+    });
+    final bootstrapper = AppFirstRuntimeBootstrapper(
+      apiBaseUrl: 'http://127.0.0.1:${server.port}/',
+      supportDirectoryResolver: () async => directory,
+      sessionSecretStore: MemoryAppFirstSessionSecretStore(),
+    );
+    Future<void> consume() => bootstrapper.consumeAcquisitionHandoff(
+      hostPlatform: HostPlatform.windows, handle: handle, purpose: 'windows_install',
+    );
+    await expectLater(consume(), throwsA(isA<BootstrapFailure>()));
+    expect(paths, isEmpty);
+    await bootstrapper.claimDevicePairingCode(
+      hostPlatform: HostPlatform.windows, code: 'ABCD-9XYZ',
+    );
+    await consume();
+    expect(paths, [
+      '/api/client/device-pairing/claim', '/api/acquisition/handoffs/consume',
+      '/api/client/session/refresh', '/api/acquisition/handoffs/consume',
+    ]);
+    expect(handoffBearers, ['Bearer paired-access', 'Bearer renewed-access']);
+  });
+
   test('provisioned session uses secure storage and preserves a rotated session on restart', () async {
     final directory = await Directory.systemTemp.createTemp('pokrov-private-session-');
     addTearDown(() => directory.delete(recursive: true));

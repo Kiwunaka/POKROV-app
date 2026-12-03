@@ -597,6 +597,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   late final AppFirstBonusActionService? _bonusActionService;
   late final AppFirstReleaseActionService? _releaseActionService;
   late final AppFirstAcquisitionService? _acquisitionService;
+  PokrovAcquisitionHandoff? _pendingAcquisition;
   late final AppFirstQuestEventService? _questEventService;
   late final AppFirstPromoEventService? _promoEventService;
   late final AppFirstClientDataService? _clientDataService;
@@ -848,6 +849,18 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       }
       return;
     }
+    _pendingAcquisition = handoff;
+    await _consumePendingAcquisition();
+  }
+
+  Future<void> _consumePendingAcquisition() async {
+    final handoff = _pendingAcquisition;
+    final service = _acquisitionService;
+    if (handoff == null || service == null || !_firstSessionCoordinator.isReady ||
+        _accountSessionChanging || _subscriptionInfo == null) {
+      return;
+    }
+    _pendingAcquisition = null;
     if (!_firstSessionCoordinator.beginAcquisition(handoff.handle)) {
       return;
     }
@@ -1348,6 +1361,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           _telegramBonusError = null;
         }
       });
+      unawaited(_consumePendingAcquisition());
       _scheduleNotificationsRefresh();
       if (info.lane == 'expiredOrBlocked') {
         await _connectionManager.denyAccess();
@@ -3457,6 +3471,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       }
     });
     if (ok) {
+      unawaited(_consumePendingAcquisition());
       unawaited(
         _reportEstablishedFirstSession(
           eventName: 'existing_access_selected',

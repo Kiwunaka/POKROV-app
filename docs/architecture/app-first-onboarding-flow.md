@@ -7,6 +7,6 @@ The Platform [API contracts](../../../VPN/docs/architecture/api-contracts.md) ow
 - Android opens owned cabinet and help pages with visible origin inside the app. Payment providers, Telegram and downloads are external handoffs. Desktop uses the OS browser. The app rechecks access on return and never treats a payment return URL as payment confirmation.
 - A purchase or renewal opens the hosted checkout with the selected plan and the account handoff. The marketing entry starts with checkout. The existing account is resolved by the server, and the authenticated status controls whether access can be used.
 - Linking Telegram, claiming a reward and entering a promo are explicit account actions. The app displays the server's balance, eligibility and claim result. It does not create access from a local reward state.
-- Acquisition and support handoffs send only their approved bounded context. App store and direct-download links are supplied by the platform download contract.
+- Android and Windows keep the site's continuation link in memory until the user chooses access and the app loads the selected account's subscription. The app binds the visit to that account. Support handoffs send only their approved context. The platform download contract supplies app store and direct-download links.
 
 See [client product behavior](../product/client-product-contract.md) for the screens and [bootstrap](bootstrap-workflow.md) for the connection path.

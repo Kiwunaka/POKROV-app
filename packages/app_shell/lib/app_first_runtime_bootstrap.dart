@@ -5297,10 +5297,8 @@ class AppFirstRuntimeBootstrapper
       hostPlatform: hostPlatform,
       method: 'POST',
       path: '/api/acquisition/handoffs/consume',
-      body: <String, Object?>{
-        'handle': safeHandle,
-        'purpose': safePurpose,
-      },
+      allowInitialTrial: false,
+      body: <String, Object?>{'handle': safeHandle, 'purpose': safePurpose},
     );
   }
 
@@ -6245,9 +6243,16 @@ class AppFirstRuntimeBootstrapper
     Duration? requestTimeoutOverride,
     Future<void>? cancelled,
     _RuntimeStatsBinding? requiredBinding,
+    bool allowInitialTrial = true,
   }) async {
     final requests = _ManagedProfileRequests(cancelled);
-    var state = await _loadOrCreateState(hostPlatform, timeout: requestTimeoutOverride);
+    final initial = allowInitialTrial
+        ? await _loadOrCreateState(hostPlatform, timeout: requestTimeoutOverride)
+        : await _loadState(hostPlatform);
+    if (initial == null || (!allowInitialTrial && !initial.hasSession)) {
+      throw const BootstrapFailure('Чтобы продолжить по ссылке, выбери способ входа.');
+    }
+    var state = initial;
     requests.requireActive();
     final client = requests.attach(_createHttpClient(hostPlatform));
     try {
@@ -6291,11 +6296,9 @@ class AppFirstRuntimeBootstrapper
         } on BootstrapFailure catch (error) {
           requests.requireActive();
           if (attempt == 0 && _isSessionFailure(error.statusCode)) {
-            state = await requests.wait(_startTrial(
-              state: state,
-              hostPlatform: hostPlatform,
-              client: client,
-            ));
+            state = await requests.wait(allowInitialTrial
+                ? _startTrial(state: state, hostPlatform: hostPlatform, client: client)
+                : _refreshSession(state: state, hostPlatform: hostPlatform));
             requests.requireActive();
             continue;
           }
