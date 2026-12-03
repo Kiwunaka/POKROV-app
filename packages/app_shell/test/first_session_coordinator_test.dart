@@ -302,6 +302,44 @@ void main() {
     });
   }
 
+  testWidgets('first launch redeems a non-pairing code only after explicit account creation', (tester) async {
+    final actions = _PairingActions();
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      bootstrapper: actions, firstLaunchStore: _MemoryFirstLaunchStore(),
+      clientExperienceStore: _MemoryExperience(),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('У меня есть код'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final field = find.byKey(const ValueKey('first-launch-restore-code-field'));
+    final submit = find.byKey(const ValueKey('first-launch-restore-redeem'));
+    await tester.enterText(field, 'ABC');
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(actions.redeems, 0);
+    expect(actions.claims, 0);
+    await tester.tap(find.text('Исправить код'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.widget<TextField>(field).controller?.text, 'ABC');
+    expect(actions.redeems, 0);
+    await tester.ensureVisible(submit);
+    await tester.tap(submit);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Создать аккаунт и активировать'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(actions.redeems, 1);
+    expect(actions.claims, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('cold and running pairing links wait for explicit code submission', (tester) async {
     final actions = _PairingActions();
     final links = StreamController<Uri>.broadcast();
@@ -357,6 +395,10 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('profile-redeem-submit')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Создать аккаунт и активировать'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     final redeemReport = actions.reports.lastWhere((args) => args[#errorCode] == 'redeem_failed');
     expect(actions.redeems, 1);
     expect(redeemReport[#failureOperation], 'redeem');

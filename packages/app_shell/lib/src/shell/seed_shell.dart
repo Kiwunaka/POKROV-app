@@ -2261,6 +2261,29 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       return false;
     }
     final isPairingCode = _looksLikeDevicePairingCode(code);
+    if (!isPairingCode && !_firstSessionCoordinator.isReady) {
+      final activate = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Активировать ключ или промокод?'),
+          content: const Text(
+            'Для входа в существующий аккаунт нужен код устройства из 8 букв и цифр. '
+            'Если ты вводишь ключ или промокод, POKROV создаст аккаунт и начнётся пробный период.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Исправить код'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Создать аккаунт и активировать'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || activate != true) return false;
+    }
 
     final accountActions = _accountActionService;
     if (accountActions == null) {
