@@ -123,15 +123,12 @@ class Session {
 bool Has(const std::optional<Frame>& frame, Status status, const char* body = "") {
   return frame && frame->status == status && frame->body.find(body) != std::string::npos;
 }
-class FakeCore final : public CoreRuntime {
+class FakeCore : public CoreRuntime {
  public:
   std::string Initialize(const RuntimeDirectories&) override { return ""; }
   std::string SecureFile(const std::wstring&) override { return ""; }
   std::string Start(const std::wstring&, bool) override { ++starts; return ""; }
   std::string Stop() override { ++stops; return ""; }
-  int SmartAccessRuntimeControlVersion() const override { return 1; }
-  std::string ReadSmartAccessRestrictions() override { return R"({"entries":[]})"; }
-  std::string ReadSmartAccessLeases() override { return R"({"lease_ids":[]})"; }
   std::atomic<int> starts{0}, stops{0};
 };
 class BlockingProbe final : public RuntimeEgressProbe {
@@ -185,10 +182,15 @@ class CommitBarrier final : public ServiceEventSink {
 };
 
 void TestRecoveryReadsDuringEgress(const std::wstring& root) {
+  struct RecoveryReadCore final : FakeCore {
+    int SmartAccessRuntimeControlVersion() const override { return 1; }
+    std::string ReadSmartAccessRestrictions() override { return R"({"entries":[]})"; }
+    std::string ReadSmartAccessLeases() override { return R"({"lease_ids":[]})"; }
+  };
   auto probe = std::make_unique<BlockingProbe>();
   auto* check = probe.get();
   check->released = 1;
-  RuntimeHost runtime(std::make_unique<FakeCore>(), std::move(probe),
+  RuntimeHost runtime(std::make_unique<RecoveryReadCore>(), std::move(probe),
                       std::make_unique<FakeRecovery>(), root, false);
   const std::string profile = "0\n{\"inbounds\":[{\"type\":\"tun\"}]}";
   const auto digest = ProfileDigest(profile);
