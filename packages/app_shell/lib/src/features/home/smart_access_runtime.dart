@@ -146,6 +146,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
 
   Future<List<NativeSmartAccessRestriction>> _recoverNativeSmartAccessRestrictions(RuntimeSnapshot native,
       {required bool forStage, required bool Function() current,
+      bool retryBusyAcknowledgement = false,
       TransportRuntimeControl? transportControl,
       required Future<T> Function<T>(Future<T> operation) waitFor}) async {
     final engine = _runtimeEngine;
@@ -158,6 +159,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
     // Android, so its worker must settle within this same action budget.
     var attempt = 0;
     var stopRequested = false;
+    var retriedBusyAcknowledgement = false;
     while (attempt < 2) {
       if (!current()) throw const ConnectionOperationSuperseded();
       final encoded = await waitFor(backgroundEngine.readSmartAccessRestrictions());
@@ -195,7 +197,19 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
         await waitFor(Future<void>.delayed(const Duration(milliseconds: 100)));
         continue;
       }
-      final acknowledged = await waitFor(backgroundEngine.acknowledgeSmartAccessRestrictions(retained.snapshotSha256));
+      Future<bool> acknowledge() => waitFor(backgroundEngine.acknowledgeSmartAccessRestrictions(retained.snapshotSha256));
+      bool acknowledged;
+      try {
+        acknowledged = await acknowledge();
+      } on PlatformException catch (error) {
+        if (!retryBusyAcknowledgement || retriedBusyAcknowledgement ||
+            error.code != 'smart_access_restriction_ack_unconfirmed' || error.details != 'runtime_busy') rethrow;
+        // The Windows service rejected the receipt before Core saw it. Allow one watchdog tick.
+        retriedBusyAcknowledgement = true;
+        await waitFor(Future<void>.delayed(const Duration(milliseconds: 100)));
+        if (!current()) throw const ConnectionOperationSuperseded();
+        acknowledged = await acknowledge();
+      }
       if (!current()) throw const ConnectionOperationSuperseded();
       if (acknowledged) return retained.restrictions;
       attempt++;
@@ -247,6 +261,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
             throw const RoutingCatalogFailure('smart_access_qa_core_changed');
           }
           await _recoverNativeSmartAccessRestrictions(native, forStage: true, current: current,
+            retryBusyAcknowledgement: replaceProtected && _appContext.hostPlatform == HostPlatform.windows,
             waitFor: <T>(Future<T> operation) => operation.timeout(_actionTimeout - elapsed.elapsed));
           if (!current()) throw const ConnectionOperationSuperseded();
           final digest = await smartAccessProfileSha256(identityInput);
