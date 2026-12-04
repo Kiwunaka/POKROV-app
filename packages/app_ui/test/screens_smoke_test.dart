@@ -89,6 +89,14 @@ void main() {
     expect(find.text('Подключаемся'), findsNothing);
   });
 
+  testWidgets('connected button stops requesting frames after its pulses', (tester) async {
+    await _pump(tester, const PokrovConnectButton(phase: ConnectionPhase.on, onPressed: _noop));
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    await tester.pump(const Duration(seconds: 7));
+    expect(tester.binding.transientCallbackCount, 0);
+    expect(find.text('Защищено'), findsOneWidget);
+  });
+
   testWidgets('home shows the observed failure and the available action', (tester) async {
     var actions = 0;
     await _pump(tester, HomeScreen(

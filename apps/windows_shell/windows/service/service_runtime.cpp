@@ -663,6 +663,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
     smart_access_probe_version_ = 0;
     probe_selected_outbound_ = nullptr;
     probe_runtime_egress_ = nullptr;
+    connection_speed_test_ = nullptr;
     routing_catalog_control_version_ = 0;
     const auto directory = CurrentExecutableDirectory();
     const auto library_path = AppendPath(directory, L"pokrov-core.dll");
@@ -693,6 +694,8 @@ class InstalledCoreRuntime final : public CoreRuntime {
         ::GetProcAddress(module_, "pokrovCoreStartInterruptibleV1"));
     probe_candidate_ = reinterpret_cast<ProbeCandidateFunction>(
         ::GetProcAddress(module_, "pokrovCoreProbeCandidateV1"));
+    connection_speed_test_ = reinterpret_cast<ConnectionSpeedTestFunction>(
+        ::GetProcAddress(module_, "pokrovCoreConnectionSpeedTestV1"));
     stop_ = reinterpret_cast<StopFunction>(::GetProcAddress(module_, "stop"));
     confirm_ats_lease_ = reinterpret_cast<ConfirmATSLeaseFunction>(
         ::GetProcAddress(module_, "pokrovCoreConfirmATSLease"));
@@ -968,6 +971,18 @@ class InstalledCoreRuntime final : public CoreRuntime {
     return result;
   }
 
+  ConnectionSpeedTest PrepareConnectionSpeedTest() override {
+    if (connection_speed_test_ == nullptr || free_string_ == nullptr) return {};
+    // The verified Core module stays loaded for the life of this process.
+    return [test = connection_speed_test_, release = free_string_](const CheckInterruption& stop) {
+      char* value = test(CheckCoreInterruption, const_cast<CheckInterruption*>(&stop));
+      if (value == nullptr) return std::string{};
+      std::string result(value);
+      release(value);
+      return result;
+    };
+  }
+
   std::string StartInterruptible(const std::wstring& config_path,
                                 bool disable_memory_limit,
                                 const CheckInterruption& interrupted) override {
@@ -1028,6 +1043,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
                                                  const char*, InterruptionCallback, void*);
   using ProbeSelectedOutboundFunction = char*(__cdecl*)(const char*);
   using ProbeRuntimeEgressFunction = char*(__cdecl*)(const char*, int, InterruptionCallback, void*);
+  using ConnectionSpeedTestFunction = char*(__cdecl*)(InterruptionCallback, void*);
   using StopFunction = char*(__cdecl*)();
   using FreeStringFunction = void(__cdecl*)(char*);
 
@@ -1150,6 +1166,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
   ProbeCandidateFunction probe_candidate_ = nullptr;
   ProbeSelectedOutboundFunction probe_selected_outbound_ = nullptr;
   ProbeRuntimeEgressFunction probe_runtime_egress_ = nullptr;
+  ConnectionSpeedTestFunction connection_speed_test_ = nullptr;
   StopFunction stop_ = nullptr;
   FreeStringFunction free_string_ = nullptr;
   ServiceEventSink* events_ = nullptr;

@@ -85,6 +85,8 @@ part 'src/shared/system_network_controls.dart';
 part 'src/features/onboarding/onboarding_flow.dart';
 part 'src/observability/client_observability.dart';
 part 'src/features/home/connection_experience.dart';
+part 'src/features/home/connection_path.dart';
+part 'src/features/home/connection_speed.dart';
 part 'src/features/home/transport_selection.dart';
 part 'src/features/home/transport_proof.dart';
 part 'src/features/home/transport_runtime_control.dart';

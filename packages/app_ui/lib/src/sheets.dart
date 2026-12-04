@@ -130,12 +130,13 @@ class _ChoiceCard extends StatelessWidget {
 /// «Состояние защиты» in plain words. Technical evidence lives behind
 /// [onDetails] (the diagnostics screen).
 class StatusSheet extends StatelessWidget {
-  const StatusSheet({super.key, required this.data, required this.onPrimary, required this.onDetails, this.onDisconnect});
+  const StatusSheet({super.key, required this.data, required this.onPrimary, required this.onDetails, this.onDisconnect, this.connectionPath});
 
   final StatusViewData data;
   final VoidCallback? onPrimary;
   final VoidCallback onDetails;
   final VoidCallback? onDisconnect;
+  final Widget? connectionPath;
 
   @override
   Widget build(BuildContext context) {
@@ -169,6 +170,10 @@ class StatusSheet extends StatelessWidget {
             SizedBox(height: 4),
             Text(data.subtitle, textAlign: TextAlign.center, style: pokrovTextStyle(context, PokrovText.body)),
             SizedBox(height: 20),
+            if (connectionPath case final path?) ...[
+              path,
+              const SizedBox(height: 12),
+            ],
             PokrovCard(
               color: pokrovColor(context, PokrovColors.canvas),
               borderColor: Colors.transparent,

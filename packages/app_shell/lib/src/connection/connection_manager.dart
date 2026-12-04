@@ -1315,8 +1315,16 @@ class ConnectionManager extends ChangeNotifier {
   bool? _explicitWarpRuntimeConsent;
   bool _warpRuntimeRetryPending = false;
   bool _warpPolicyBusy = false;
-  bool _stagedProfileUsesWarp = false;
-  bool _activeConnectUsedWarp = false;
+  ({String mode, WarpRuntimeTransport transport})? _stagedHelperPath;
+  ({String mode, WarpRuntimeTransport transport})? _activeHelperPath;
+  bool get _stagedProfileUsesWarp => _stagedHelperPath != null;
+  bool get _activeConnectUsedWarp => _activeHelperPath != null;
+
+  void _rememberStagedHelper(WarpRuntimePolicy policy) {
+    _stagedHelperPath = policy.canEnableRuntime
+        ? (mode: policy.mode, transport: policy.transport)
+        : null;
+  }
   OfflineInvitationManagedProfile? _invitationAuthority;
   int? _invitationAuthorityGeneration;
   bool _accessDenialPending = false;
@@ -2162,7 +2170,7 @@ class ConnectionManager extends ChangeNotifier {
         );
       }
       _managedProfileDirty = false;
-      _stagedProfileUsesWarp = managedProfile.warpPolicy.canEnableRuntime;
+      _rememberStagedHelper(managedProfile.warpPolicy);
       _stagedTcpFallbackFromRevision = managedProfile.tcpFallbackFromRevision;
       _stagedNodeCode = _resolvedProfileNodeCode;
       _stagedVariantId = _resolvedProfileVariantId;
@@ -4621,7 +4629,7 @@ class ConnectionManager extends ChangeNotifier {
             detail: 'Ты отключил соединение.',
             tone: PokrovProtectionEventTone.neutral,
           );
-          _activeConnectUsedWarp = false;
+          _activeHelperPath = null;
           return;
         }
         snapshot = current;
@@ -4937,8 +4945,7 @@ class ConnectionManager extends ChangeNotifier {
             _runtimeSnapshot = current;
             _runtimeHeadline = null;
             _managedProfileDirty = false;
-            _stagedProfileUsesWarp =
-                resolvedProfile.warpPolicy.canEnableRuntime;
+            _rememberStagedHelper(resolvedProfile.warpPolicy);
             _stagedTcpFallbackFromRevision =
                 resolvedProfile.tcpFallbackFromRevision;
             _stagedNodeCode = _resolvedProfileNodeCode;
@@ -4977,7 +4984,7 @@ class ConnectionManager extends ChangeNotifier {
         }
         final warpRuntimeAttempted =
             _warpRuntimeConsent && _stagedProfileUsesWarp;
-        _activeConnectUsedWarp = warpRuntimeAttempted;
+        _activeHelperPath = warpRuntimeAttempted ? _stagedHelperPath : null;
         failureOperation = 'core_connect';
         failureStage = ConnectionStage.coreStart;
         diagnostic?.enter(ConnectionDiagnosticStage.core);
@@ -5079,9 +5086,9 @@ class ConnectionManager extends ChangeNotifier {
             }
           }
           if (baselineReady) {
-            _activeConnectUsedWarp = false;
+            _activeHelperPath = null;
             _update(() {
-              _stagedProfileUsesWarp = false;
+              _stagedHelperPath = null;
               _managedWarpPolicy = _managedWarpPolicy.copyWith(
                 state: 'fallback',
                 userConsented: true,
@@ -5735,7 +5742,7 @@ class ConnectionManager extends ChangeNotifier {
       var baselineReady = fallback.applied;
       var fallbackReported = false;
       if (baselineReady) {
-        _stagedProfileUsesWarp = false;
+        _stagedHelperPath = null;
       }
       if (!baselineReady) {
         // A process restart can preserve the host's reusable profile while the
@@ -5761,7 +5768,7 @@ class ConnectionManager extends ChangeNotifier {
         _update(() {
           _runtimeSnapshot = staged;
           _managedProfileDirty = !baselineReady;
-          _stagedProfileUsesWarp = false;
+          _stagedHelperPath = null;
           _stagedTcpFallbackFromRevision =
               baselineReady ? baselineProfile.tcpFallbackFromRevision : '';
           _stagedNodeCode = baselineReady ? _resolvedProfileNodeCode : '';
@@ -5792,7 +5799,7 @@ class ConnectionManager extends ChangeNotifier {
         return;
       }
 
-      _activeConnectUsedWarp = false;
+      _activeHelperPath = null;
       if (!fallbackReported) {
         unawaited(_reportWarpRuntimeFallback(warpFailure));
       }
@@ -6242,8 +6249,8 @@ class ConnectionManager extends ChangeNotifier {
                 _candidateRef != null && prepared.materialCandidate?.candidateRef == _candidateRef
             ? (command: _commandNumber, profileRevision: profileRevision, candidateRef: _candidateRef!,
                 failedAt: DateTime.now().toUtc(), replaced: true, snapshot: current) : null;
-        _stagedProfileUsesWarp = prepared.warpPolicy.canEnableRuntime;
-        _activeConnectUsedWarp = _stagedProfileUsesWarp;
+        _rememberStagedHelper(prepared.warpPolicy);
+        _activeHelperPath = _stagedHelperPath;
         if (restoredAutomaticSelection) {
           _clientExperience = _clientExperience.copyWith(preferredCandidateRef: '');
         }

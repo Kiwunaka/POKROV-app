@@ -493,6 +493,18 @@ enum RuntimeTrafficCounterState {
   }
 }
 
+class RuntimeConnectionSpeed {
+  const RuntimeConnectionSpeed({
+    required this.latencyMs,
+    required this.downloadMbps,
+    required this.uploadMbps,
+  });
+
+  final double latencyMs;
+  final double downloadMbps;
+  final double uploadMbps;
+}
+
 class RuntimeLiveStats {
   const RuntimeLiveStats({
     required this.available,
@@ -4468,6 +4480,35 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     return response == null
         ? const RuntimeLiveStats.unavailable()
         : RuntimeLiveStats.fromMap(response);
+  }
+
+  Future<RuntimeConnectionSpeed?> measureConnectionSpeed(String profileDigest) async {
+    if (hostPlatform != HostPlatform.android && hostPlatform != HostPlatform.windows) return null;
+    try {
+      final response = await _runtimeChannel.invokeMethod<String>(
+        'runtimeEngine.connectionSpeedTest',
+        {'profileDigest': profileDigest},
+      );
+      if (response == null || response.isEmpty) return null;
+      final result = jsonDecode(response);
+      if (result case {
+        'latency_ms': final num latency,
+        'download_mbps': final num download,
+        'upload_mbps': final num upload,
+      }) {
+        if ([latency, download, upload].every((value) => value.isFinite && value > 0)) {
+          return RuntimeConnectionSpeed(latencyMs: latency.toDouble(),
+              downloadMbps: download.toDouble(), uploadMbps: upload.toDouble());
+        }
+      }
+      return null;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    } on FormatException {
+      return null;
+    }
   }
 
   @override

@@ -298,11 +298,13 @@ class _ProtectionRepairFailed implements Exception {
 class _PokrovSeedShellState extends State<PokrovSeedShell>
     with WidgetsBindingObserver {
   late final ConnectionManager _connectionManager;
+  late final _ConnectionSpeedController _connectionSpeed = _ConnectionSpeedController(_speedTestRoute);
   bool _mtsBridgeRunning = false;
   bool _mtsBridgeBusy = false;
   String? _mtsBridgeLink;
   void _onConnectionChanged() {
     if (!mounted) return;
+    _connectionSpeed.syncRoute();
     setState(() {});
     widget.shellController?.refresh();
   }
@@ -1687,6 +1689,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     _notificationsRefreshTimer?.cancel();
     _notificationsRefreshTimer = null;
     _connectionManager.removeListener(_onConnectionChanged);
+    _connectionSpeed.dispose();
     _connectionManager.dispose();
     unawaited(_acquisitionUriSubscription?.cancel());
     _acquisitionUriSubscription = null;
@@ -2994,6 +2997,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         },
         runtimeSnapshot: _protectionRuntimeSnapshot,
         retainsProtection: () => _connectionManager.retainsProtection,
+        connectionPath: () => _currentConnectionPath,
+        connectionSpeed: _connectionSpeed,
         dnsOnly: () => _connectionManager._smartAccessRouteProfile?.policy.vpnAvailable == false &&
             _runtimeSnapshot?.effectiveProfileDigest == _connectionManager._smartAccessRouteProfile?.digest,
         confirmedLocationLabel: () =>
@@ -4045,6 +4050,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             loginRecoveryRequired: _accountSessionCoordinator.loginRecoveryRequired,
             protectionState: protectionState,
             protectionIntents: protectionIntents,
+             connectionPath: _currentConnectionPath,
             revealHold: _firstLaunchStep != _FirstLaunchStep.ready,
             bonusSummary: _bonusSummary,
             subscriptionInfo: _subscriptionInfo,

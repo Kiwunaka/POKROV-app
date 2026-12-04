@@ -64,8 +64,11 @@ void main() {
     await settle(tester);
     Navigator.of(tester.element(find.byKey(const ValueKey('home-tiles-sheet')))).pop();
     await settle(tester);
-    expect(find.byKey(const ValueKey('home-tile-help')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('home-tile-help')));
+    final help = find.byKey(const ValueKey('home-tile-help'));
+    expect(help, findsOneWidget);
+    await tester.ensureVisible(help);
+    await tester.pump();
+    await tester.tap(help);
     await settle(tester);
     expect(find.text('Позвать человека'), findsOneWidget, reason: 'the Help widget opens the Help tab');
     await tester.pumpWidget(const SizedBox.shrink());

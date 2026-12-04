@@ -176,6 +176,7 @@ bool IsKnownCommand(Command command) {
     case Command::kCancelCandidateProbe:
     case Command::kReplaceManagedProfile:
     case Command::kObserveNetworkContext:
+    case Command::kConnectionSpeedTest:
       return true;
   }
   return false;
@@ -232,7 +233,8 @@ bool IsValidFrame(const Frame& frame) {
                   ? DecodeBoundConnect(frame.body).has_value()
                   : (frame.command == Command::kStageProfile || frame.command == Command::kStageBoundProfile || frame.command == Command::kReplaceManagedProfile)
                   ? IsBoundedProfile(frame.body)
-                  : (frame.command == Command::kConnect || frame.command == Command::kRevokeRoutingCatalog ||
+                   : (frame.command == Command::kConnect || frame.command == Command::kConnectionSpeedTest ||
+                          frame.command == Command::kRevokeRoutingCatalog ||
                          frame.command == Command::kAcknowledgeSmartAccessRestrictions || frame.command == Command::kReadSmartAccessLeases
                          ? IsProfileDigest(frame.body)
                          : (frame.command == Command::kCancel || frame.command == Command::kCancelConnectAndConfirm

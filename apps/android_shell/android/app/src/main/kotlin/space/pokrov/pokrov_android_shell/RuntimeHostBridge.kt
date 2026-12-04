@@ -253,6 +253,10 @@ class RuntimeHostBridge(
             METHOD_DISCONNECT -> result.success(disconnect())
             METHOD_APPLY_WARP -> result.success(applyWarp(call))
             METHOD_LIVE_STATS -> result.success(AndroidRuntimeState.liveStats())
+            "runtimeEngine.connectionSpeedTest" -> executeHostTask(result, "") {
+                val profile = call.argument<String>("profileDigest").orEmpty()
+                PokrovRuntimeVpnService.connectionSpeedTest(profile, hostTaskScope::isActive).orEmpty()
+            }
             METHOD_PUSH_TOKEN -> result.success(pushToken())
             METHOD_DEVICE_NAME -> result.success(deviceName())
             "runtimeEngine.previousExits" -> result.success(previousExits())

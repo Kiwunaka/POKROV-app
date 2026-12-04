@@ -436,7 +436,8 @@ bool FlutterWindow::QueueRuntime(pokrov::service::Command command, std::string b
       (pokrov::service::IsConnectCommand(command) || command == Command::kStageProfile ||
        command == Command::kStageBoundProfile ||
        command == Command::kInvalidateProfile || command == Command::kInitialize)) return false;
-  const bool diagnostic = command == Command::kDiagnosticState || command == Command::kObserveNetworkContext;
+  const bool diagnostic = command == Command::kDiagnosticState || command == Command::kObserveNetworkContext ||
+                          command == Command::kConnectionSpeedTest;
   if (diagnostic && !diagnostic_tasks_) {
     const HWND window = GetHandle();
     diagnostic_tasks_ = std::make_unique<RuntimeTaskRunner>([window] {
@@ -1379,6 +1380,21 @@ bool FlutterWindow::OnCreate() {
           } else {
             expected_profile_digest_ = expected;
           }
+          return;
+        }
+        if (call.method_name() == "runtimeEngine.connectionSpeedTest") {
+          const auto* profile = StringArgument(MapArguments(call), "profileDigest");
+          if (profile == nullptr || !pokrov::service::IsProfileDigest(*profile)) {
+            reply->Error("speed_test_unavailable", "A current tunnel profile is required.");
+            return;
+          }
+          if (!QueueRuntime(Command::kConnectionSpeedTest, *profile, [reply](auto snapshot) {
+                if (snapshot.connection_speed_json.empty()) {
+                  reply->Error("speed_test_incomplete", "Connection speed was not measured.");
+                } else {
+                  reply->Success(flutter::EncodableValue(snapshot.connection_speed_json));
+                }
+              })) reply->Error("runtime_busy", "Diagnostic request queue is full.");
           return;
         }
         if (call.method_name() == "runtimeEngine.liveStats") {

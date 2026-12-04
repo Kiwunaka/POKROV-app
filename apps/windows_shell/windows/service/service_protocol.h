@@ -175,6 +175,7 @@ enum class Command : std::uint16_t {
   kCancelCandidateProbe = 30,
   kReplaceManagedProfile = 31,
   kObserveNetworkContext = 32,
+  kConnectionSpeedTest = 33,
 };
 
 bool IsConnectCommand(Command command);

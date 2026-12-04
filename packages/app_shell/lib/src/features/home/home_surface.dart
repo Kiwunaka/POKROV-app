@@ -15,6 +15,7 @@ class _QuickConnectSection extends StatelessWidget {
     required this.loginRecoveryRequired,
     required this.protectionState,
     required this.protectionIntents,
+    required this.connectionPath,
     required this.revealHold,
     required this.bonusSummary,
     required this.subscriptionInfo,
@@ -40,6 +41,7 @@ class _QuickConnectSection extends StatelessWidget {
   final bool loginRecoveryRequired;
   final ProtectionViewState protectionState;
   final ProtectionIntents protectionIntents;
+  final _ConnectionPath? connectionPath;
 
   /// Welcome Handover: true while the first-launch gate covers the shell,
   /// so the staged reveal waits for the handover instead of burning at boot.
@@ -95,6 +97,15 @@ class _QuickConnectSection extends StatelessWidget {
       onToggle: presentation.primaryActionEnabled
           ? () => unawaited(protectionIntents.activatePrimaryAction(presentation)) : null,
       onOpenStatus: pokrovPrivateClient && !pokrovPrivateTools ? null : protectionIntents.openConnectionDetails,
+      connectionPath: pokrovPrivateClient && !pokrovPrivateTools || connectionPath == null ? null :
+          ui.ConnectionChoiceTile(
+            key: const ValueKey('home-connection-path'),
+            title: 'Как идёт трафик',
+            subtitle: connectionPath!.summary,
+            leading: const ui.IconSquare(icon: Icons.alt_route_rounded, size: 40),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: protectionIntents.openConnectionDetails,
+          ),
       onOpenWhitelist: onOpenWhitelist,
       onOpenAccess: pokrovPrivateClient ? null : onOpenProfile,
       onNotifications: pokrovPrivateClient ? null : onOpenNotifications,

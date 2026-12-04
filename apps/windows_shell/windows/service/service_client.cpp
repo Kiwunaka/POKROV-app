@@ -936,6 +936,12 @@ ServiceRuntimeSnapshot InvokeService(Command command, const std::string& body,
   }
   result.status = exchange.response->status;
   result.command_accepted = result.status == Status::kOk;
+  if (command == Command::kConnectionSpeedTest) {
+    if (result.command_accepted && exchange.response->body.size() <= 256) {
+      result.connection_speed_json = exchange.response->body;
+    }
+    return result;
+  }
   if (command == Command::kProbeCandidate) {
     if (result.command_accepted && !exchange.response->body.empty() && exchange.response->body.size() <= kMaxCandidateProbeResultBodySize) {
       result.candidate_probe_json = exchange.response->body;

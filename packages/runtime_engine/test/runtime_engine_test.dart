@@ -113,6 +113,27 @@ RuntimeSnapshot _runningSnapshot({
 }
 
 void main() {
+  test('speed test accepts only complete positive measurements from the active native profile', () async {
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final engine = MobileArtifactRuntimeEngine(hostPlatform: HostPlatform.android);
+    final profile = List.filled(64, 'a').join();
+    var response = '{"latency_ms":23.5,"download_mbps":12,"upload_mbps":5}';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'runtimeEngine.connectionSpeedTest');
+      expect(call.arguments, {'profileDigest': profile});
+      return response;
+    });
+    final result = await engine.measureConnectionSpeed(profile);
+    expect(result?.latencyMs, 23.5);
+    expect(result?.downloadMbps, 12);
+    expect(result?.uploadMbps, 5);
+
+    response = '{"latency_ms":23.5,"download_mbps":12}';
+    expect(await engine.measureConnectionSpeed(profile), isNull);
+  });
+
   for (final (transport, mode) in [
     (WarpRuntimeTransport.psiphon, 'proxy_over_warp'),
     (WarpRuntimeTransport.masqueH2, 'proxy_over_warp'),

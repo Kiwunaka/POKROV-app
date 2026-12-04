@@ -58,7 +58,7 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
       _spin.stop();
     }
     if (widget.phase == ConnectionPhase.on && !calm) {
-      if (!_waves.isAnimating) _waves.repeat();
+      if (_waves.status == AnimationStatus.dismissed) _waves.repeat(count: 2);
     } else {
       _waves.stop();
       _waves.value = 0;
@@ -235,14 +235,16 @@ class _RingPainter extends CustomPainter {
         final start = spin.value * 2 * math.pi - math.pi / 2;
         canvas.drawArc(Rect.fromCircle(center: center, radius: outer), start, math.pi * 0.55, false, arc);
       case ConnectionPhase.on:
-        for (final offset in const [0.0, 0.5]) {
-          final t = (waves.value + offset) % 1.0;
-          final radius = innerRadius + (outer + 6 - innerRadius) * t;
-          final wave = Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2
-            ..color = accent.withValues(alpha: 0.45 * (1 - t));
-          if (waves.value > 0 || offset == 0) canvas.drawCircle(center, radius, wave);
+        if (waves.status == AnimationStatus.forward) {
+          for (final offset in const [0.0, 0.5]) {
+            final t = (waves.value + offset) % 1.0;
+            final radius = innerRadius + (outer + 6 - innerRadius) * t;
+            final wave = Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2
+              ..color = accent.withValues(alpha: 0.45 * (1 - t));
+            if (waves.value > 0 || offset == 0) canvas.drawCircle(center, radius, wave);
+          }
         }
         stroke
           ..color = accent.withValues(alpha: 0.3)

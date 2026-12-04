@@ -97,6 +97,8 @@ class _ProtectionCenterSheet extends StatefulWidget {
     required this.retainsProtection,
     required this.dnsOnly,
     required this.confirmedLocationLabel,
+    required this.connectionPath,
+    required this.connectionSpeed,
     required this.onDisconnect,
     required this.initialData,
     required this.onRefresh,
@@ -114,6 +116,8 @@ class _ProtectionCenterSheet extends StatefulWidget {
   final bool Function() retainsProtection;
   final bool Function() dnsOnly;
   final String Function() confirmedLocationLabel;
+  final _ConnectionPath? Function() connectionPath;
+  final _ConnectionSpeedController connectionSpeed;
   final Future<void> Function() onDisconnect;
   final Future<_ProtectionCenterData> Function() onRefresh;
   final Future<_ProtectionCenterData> Function(
@@ -458,6 +462,7 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
     final data = _controller.data;
     final healthy = data.snapshot?.isCleanlyHealthy == true;
     final checks = _protectionChecks(data);
+    final path = widget.connectionPath();
     return SingleChildScrollView(child: ui.StatusSheet(
       data: ui.StatusViewData(
         phase: healthy ? ui.ConnectionPhase.on : ui.ConnectionPhase.off,
@@ -471,6 +476,11 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
           ok: check.tone == _ProtectionCheckTone.success,
         )],
       ),
+      connectionPath: path == null && widget.connectionSpeed.lastTest == null &&
+          !widget.connectionSpeed.running ? null : Column(children: [
+        if (path != null) _ConnectionPathCard(path: path),
+        _ConnectionSpeedCard(controller: widget.connectionSpeed),
+      ]),
       onPrimary: _controller.refreshing || _controller.repairing ? null
           : healthy ? _controller.refresh : _confirmRepair,
       onDetails: widget.onDetails,
@@ -484,6 +494,7 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
     final retainsProtection = widget.retainsProtection();
     final summary = _protectionSummary(data, checks,
         retainsProtection: retainsProtection);
+    final path = widget.connectionPath();
     return SafeArea(
       top: false,
       child: FractionallySizedBox(
@@ -526,6 +537,11 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
               ),
               const SizedBox(height: 16),
               _ProtectionSummaryCard(summary: summary),
+              if (path != null) ...[
+                const SizedBox(height: 12),
+                _ConnectionPathCard(path: path),
+              ],
+              _ConnectionSpeedCard(controller: widget.connectionSpeed),
               if (retainsProtection) ...[
                 const SizedBox(height: 10),
                 OutlinedButton.icon(

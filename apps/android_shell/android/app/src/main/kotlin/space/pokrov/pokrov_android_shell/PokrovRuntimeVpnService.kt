@@ -2401,6 +2401,33 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
 
     companion object {
         @Volatile private var runtimeOwner: PokrovRuntimeVpnService? = null
+        private val speedTestRunning = AtomicBoolean(false)
+
+        internal fun connectionSpeedTest(profile: String, hostActive: () -> Boolean): String? {
+            val owner = runtimeOwner ?: return null
+            val server = owner.commandServer ?: return null
+            val session = owner.activeRuntimeSession ?: return null
+            val generation = owner.activeServiceCommandGeneration
+            val network = AndroidDefaultNetworkMonitor.contextGeneration()
+            val cancelled = object : RuntimeProbeCancellation {
+                override fun isCancelled(): Boolean = !hostActive() || runtimeOwner !== owner ||
+                    owner.activeRuntimeSession !== session || !owner.ownsServiceCommand(generation) ||
+                    AndroidDefaultNetworkMonitor.contextGeneration() != network ||
+                    owner.activeStartupProfileDigest != profile || !owner.activeStartupCommitted ||
+                    owner.commandServer !== server || owner.activeTun == null
+            }
+            if (cancelled.isCancelled() || !speedTestRunning.compareAndSet(false, true)) return null
+            return try {
+                val measured = CommandServer::class.java
+                    .getMethod("connectionSpeedTest", RuntimeProbeCancellation::class.java)
+                    .invoke(server, cancelled) as? String
+                measured?.takeUnless { cancelled.isCancelled() }
+            } catch (_: ReflectiveOperationException) {
+                null
+            } finally {
+                speedTestRunning.set(false)
+            }
+        }
 
         internal fun protectCandidateSocket(fd: Int) {
             val owner = runtimeOwner ?: return

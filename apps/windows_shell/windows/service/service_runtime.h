@@ -31,6 +31,7 @@ struct RuntimeDirectories {
 
 enum class OperationInterruption { kNone, kCancelled, kDeadlineExceeded };
 using CheckInterruption = std::function<OperationInterruption()>;
+using ConnectionSpeedTest = std::function<std::string(const CheckInterruption&)>;
 
 class CoreRuntime {
  public:
@@ -52,6 +53,7 @@ class CoreRuntime {
                                     const CheckInterruption& interrupted) {
     return "";
   }
+  virtual ConnectionSpeedTest PrepareConnectionSpeedTest() { return {}; }
   virtual void SetOperationalEventSink(ServiceEventSink* events) {}
   virtual FirstOwnedDnsState FirstOwnedDnsObservation() const {
     return FirstOwnedDnsState::kUnknown;
@@ -194,6 +196,11 @@ class RuntimeHost {
   RuntimeResult ReadSmartAccessLeases(const std::string& profile_digest);
   // Available after Initialize; probes never read/write the TUN lifecycle state.
   CoreRuntime* CandidateProbeCore() { return initialized_ ? core_.get() : nullptr; }
+  ConnectionSpeedTest PrepareConnectionSpeedTest(const std::string& profile) {
+    if (phase_ != Phase::kRunning || !core_egress_validated_ ||
+        effective_profile_digest_ != profile || TransitionGuardArmed()) return {};
+    return core_->PrepareConnectionSpeedTest();
+  }
   bool TransitionGuardArmed() const { return transition_guard_ && transition_guard_->IsArmed(); }
   RuntimeResult AcknowledgeSmartAccessRestrictions(const std::string& digest);
   void Shutdown();

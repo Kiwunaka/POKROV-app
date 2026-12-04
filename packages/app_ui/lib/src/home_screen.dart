@@ -22,6 +22,7 @@ class HomeScreen extends StatelessWidget {
     this.onEditTiles,
     this.onTip,
     this.onHelp,
+    this.connectionPath,
     this.adSlot,
   });
 
@@ -34,6 +35,7 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback? onEditTiles;
   final VoidCallback? onTip;
   final VoidCallback? onHelp;
+  final Widget? connectionPath;
   final Widget? adSlot;
 
   @override
@@ -57,6 +59,10 @@ class HomeScreen extends StatelessWidget {
           ),
           SizedBox(height: 6),
           Center(child: _StatusPill(data: data, onTap: onOpenStatus)),
+          if (connectionPath case final path? when !error) ...[
+            const SizedBox(height: 12),
+            path,
+          ],
           if (onOpenWhitelist != null) ...[
             const SizedBox(height: 12),
             ConnectionChoiceTile(
@@ -80,6 +86,10 @@ class HomeScreen extends StatelessWidget {
                 if (onHelp != null) _SmallButton(label: 'Помощь', onTap: onHelp),
               ],
             ),
+            if (connectionPath case final path?) ...[
+              const SizedBox(height: 12),
+              path,
+            ],
             SizedBox(height: 10),
           ],
           _TileGrid(tiles: data.tiles),

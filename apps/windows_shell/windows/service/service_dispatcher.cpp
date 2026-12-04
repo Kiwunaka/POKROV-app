@@ -334,6 +334,31 @@ RuntimeResult RuntimeDispatcher::CancelAndConfirm(const std::string& body) {
 
 RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event,
                                          ULONGLONG deadline, HANDLE client_pipe) {
+  if (request.command == Command::kConnectionSpeedTest) {
+    std::unique_lock<std::mutex> speed_test(speed_test_lock_, std::try_to_lock);
+    if (!speed_test.owns_lock()) return {Status::kNotReady, "speed_test_busy"};
+    ConnectionSpeedTest test;
+    {
+      std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
+      if (execution.owns_lock()) test = runtime_->PrepareConnectionSpeedTest(request.body);
+    }
+    if (!test) return {Status::kNotReady, "speed_test_unavailable"};
+    const auto network = candidate_network_();
+    const CheckInterruption interrupted = [&] {
+      DWORD available = 0;
+      if (::WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0 ||
+          (network && !candidate_current_(network->network.revision)) ||
+          (client_pipe != nullptr && !::PeekNamedPipe(client_pipe, nullptr, 0, nullptr, &available, nullptr))) {
+        return OperationInterruption::kCancelled;
+      }
+      return ::GetTickCount64() >= deadline ? OperationInterruption::kDeadlineExceeded : OperationInterruption::kNone;
+    };
+    auto result = test(interrupted);
+    std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
+    if (result.empty() || !execution.owns_lock() || interrupted() != OperationInterruption::kNone ||
+        !runtime_->PrepareConnectionSpeedTest(request.body)) return {Status::kNotReady, "speed_test_incomplete"};
+    return {Status::kOk, std::move(result)};
+  }
   if (request.command == Command::kProbeCandidate) return ProbeCandidate(request, stop_event, deadline, client_pipe);
   if (request.command == Command::kCancelCandidateProbe) return CancelCandidateProbe(request.body);
   if (request.command == Command::kObserveNetworkContext) {

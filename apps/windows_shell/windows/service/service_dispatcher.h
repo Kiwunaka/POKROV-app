@@ -108,6 +108,7 @@ class RuntimeDispatcher {
   std::function<std::optional<CandidateNetworkContext>()> candidate_network_;
   std::function<bool(std::uint64_t)> candidate_current_;
   std::mutex execution_lock_;
+  std::mutex speed_test_lock_;
   std::mutex state_lock_;
   RuntimeResult snapshot_;
   std::shared_ptr<ActiveConnect> active_connect_;
