@@ -6,9 +6,9 @@
   },
   "release_truth": {
     "development_target": {
-      "product_version": "2.1.11",
-      "platform_build": 4313,
-      "package_version": "2.1.11+4313"
+      "product_version": "2.1.12",
+      "platform_build": 4314,
+      "package_version": "2.1.12+4314"
     }
   }
 }
