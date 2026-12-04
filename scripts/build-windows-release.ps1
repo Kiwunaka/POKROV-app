@@ -591,14 +591,13 @@ if (-not $SkipBuild) {
   }
   Sync-FlutterWindowsCppClientWrapper -AppDirectory $appDirectory
 
-  $windowsNativeAssetsDirectory = Join-Path $appDirectory `
-    "build\\native_assets\\windows"
-  if (Test-Path -LiteralPath $windowsNativeAssetsDirectory) {
-    Remove-Item -Recurse -Force -LiteralPath $windowsNativeAssetsDirectory
-  }
-  $windowsBuildDirectory = Join-Path $appDirectory "build\\windows"
-  if (Test-Path -LiteralPath $windowsBuildDirectory) {
-    Remove-Item -Recurse -Force -LiteralPath $windowsBuildDirectory
+  # Flutter reuses build/flutter_assets between Debug and Release. CMake copies it whole.
+  $buildRoot = [IO.Path]::GetFullPath((Join-Path $appDirectory 'build'))
+  foreach ($generatedPath in 'native_assets/windows', 'windows', 'flutter_assets') {
+    $generatedDirectory = Join-Path $buildRoot $generatedPath
+    if (Test-Path -LiteralPath $generatedDirectory) {
+      Remove-Item -Recurse -Force -LiteralPath $generatedDirectory
+    }
   }
   $windowsBuildArguments = @(
     "build",
@@ -664,6 +663,9 @@ function Write-Utf8BomFile {
 }
 
 $releaseOutputDirectory = Join-Path $root $windowsReleaseConfig.bundle_root
+if (Test-Path -LiteralPath (Join-Path $releaseOutputDirectory 'data/flutter_assets/kernel_blob.bin')) {
+  throw 'Windows bundle contains the Flutter debug kernel_blob.bin. Rebuild without -SkipBuild before packaging.'
+}
 $builtRankerAsset = Join-Path $releaseOutputDirectory $rankerAssetRelative
 Assert-PokrovCandidateRankerAsset -Path $builtRankerAsset
 if ((Get-FileHash -LiteralPath $builtRankerAsset -Algorithm SHA256).Hash -ne

@@ -219,7 +219,10 @@ void main() {
         .copy('${fixture.path}/scripts/sync-pokrov-core-runtime.ps1');
     final core = Directory('${fixture.path}/core');
     await core.create();
-    await File('${core.path}/VERSION').writeAsString('1.2.14\n');
+    final manifestFile = File('${fixture.path}/runtime.json');
+    final manifest = jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
+    final selectedCore = manifest['core'] as Map<String, dynamic>;
+    await File('${core.path}/VERSION').writeAsString('${selectedCore['version']}\n');
     for (final args in [
       ['init', '--quiet', core.path],
       ['-C', core.path, 'add', 'VERSION'],
@@ -230,9 +233,6 @@ void main() {
     }
     final commit = await Process.run('git', ['-C', core.path, 'rev-parse', 'HEAD']);
     expect(commit.exitCode, 0);
-    final manifestFile = File('${fixture.path}/runtime.json');
-    final manifest = jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
-    final selectedCore = manifest['core'] as Map<String, dynamic>;
     selectedCore['source_commit'] = (commit.stdout as String).trim();
     final windows = selectedCore['assets']['windows'] as Map<String, dynamic>;
     const nested = 'local-dpi/winws2.exe';
@@ -352,6 +352,17 @@ function Get-Item {
                 '${fixture.path}/apps/windows_shell/build/release_bundle')
             .exists(),
         isFalse);
+  }, skip: !Platform.isWindows);
+  test('repackaging rejects Flutter assets left over from a debug build',
+      () async {
+    final fixture = await _runtimeFixture(staged: true, builtBundle: true);
+    await File('${fixture.path}/fixture-build/libcronet.dll').writeAsString('abc');
+    final debugKernel = File(
+        '${fixture.path}/fixture-build/data/flutter_assets/kernel_blob.bin');
+    await debugKernel.writeAsString('debug kernel');
+    final result = await _preflight(fixture, sync: true, builtBundle: true);
+    expect(result.exitCode, isNot(0));
+    expect('${result.stdout}\n${result.stderr}', contains('kernel_blob.bin'));
   }, skip: !Platform.isWindows);
   test('repackaging cannot label an executable with a different client version',
       () async {
