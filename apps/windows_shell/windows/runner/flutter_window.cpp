@@ -837,7 +837,8 @@ bool FlutterWindow::OnCreate() {
           }
           if (!QueueRuntime(Command::kAcknowledgeSmartAccessRestrictions, *digest, [reply, digest = *digest](auto snapshot) {
                 if (!snapshot.command_accepted || !snapshot.compatible) {
-                  reply->Error("smart_access_restriction_ack_unconfirmed", "Restriction acknowledgement was not confirmed.");
+                  reply->Error("smart_access_restriction_ack_unconfirmed", "Restriction acknowledgement was not confirmed.",
+                               flutter::EncodableValue(snapshot.failure));
                   return;
                 }
                 reply->Success(flutter::EncodableValue(flutter::EncodableMap{

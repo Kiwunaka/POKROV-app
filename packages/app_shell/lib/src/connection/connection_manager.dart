@@ -6284,6 +6284,26 @@ class ConnectionManager extends ChangeNotifier {
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
       terminalCode = error is BootstrapFailure ? error.operationalErrorCode
           : _runtimeSnapshot?.lastFailureKind ?? 'connect_unexpected';
+      if (_protectedHandoffActive && _appContext.hostPlatform == HostPlatform.windows &&
+          error is PlatformException && error.code == 'smart_access_restriction_ack_unconfirmed') {
+        _recordProtectionEvent(
+          kind: 'restriction_ack_failed',
+          title: 'Не удалось подтвердить правила защиты',
+          detail: switch (error.details) {
+            'service_unavailable' => 'Служба POKROV недоступна.',
+            'server_untrusted' => 'Не удалось проверить подлинность службы POKROV.',
+            'protocol_incompatible' => 'Приложение не смогло распознать ответ службы POKROV.',
+            'runtime_busy' => 'Служба POKROV занята другой операцией.',
+            'smart_access_restriction_ack_unavailable' => 'Служба POKROV не может подтвердить правила защиты.',
+            'smart_access_restriction_ack_unconfirmed' => 'Модуль подключения не подтвердил правила защиты.',
+            'smart_access_restriction_ack_invalid' => 'Служба POKROV отклонила запрос подтверждения правил.',
+            'not_ready' => 'Служба POKROV пока не готова подтвердить правила.',
+            'command_rejected' => 'Служба POKROV отклонила команду подтверждения.',
+            _ => 'Подтверждение от службы POKROV не получено.',
+          },
+          tone: PokrovProtectionEventTone.error,
+        );
+      }
       _update(() {
         _activePhase = ConnectionPhase.actionRequired;
         _runtimeHeadline = _connectionFailureMessage = offlineMessage ?? (error is BootstrapFailure ? _bootstrapFailureMessage(error)

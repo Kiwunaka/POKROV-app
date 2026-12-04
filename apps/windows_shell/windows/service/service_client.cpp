@@ -922,6 +922,11 @@ ServiceRuntimeSnapshot InvokeService(Command command, const std::string& body,
   result.trusted = exchange.probe.trusted;
   result.compatible = exchange.probe.compatible;
   if (!exchange.response.has_value()) {
+    if (command == Command::kAcknowledgeSmartAccessRestrictions &&
+        (result.client_state == ClientState::kServerUntrusted ||
+         result.client_state == ClientState::kProtocolIncompatible)) {
+      result.failure = ClientStateName(result.client_state);
+    }
     if (command == Command::kProbeCandidate && !exchange.request_dispatched &&
         control != nullptr && control->cancel_requested) {
       result.command_accepted = true;
@@ -1006,11 +1011,26 @@ ServiceRuntimeSnapshot InvokeService(Command command, const std::string& body,
     return result;
   }
   if (command == Command::kAcknowledgeSmartAccessRestrictions) {
-    if (result.command_accepted && exchange.response->body != "acknowledged=0" && exchange.response->body != "acknowledged=1") {
+    const auto& response = exchange.response->body;
+    if (!result.command_accepted) {
+      ServiceRuntimeSnapshot state;
+      if (response == "smart_access_restriction_ack_invalid" ||
+          response == "smart_access_restriction_ack_unavailable" ||
+          response == "smart_access_restriction_ack_unconfirmed") {
+        result.failure = response;
+      } else if (result.status == Status::kNotReady &&
+                 (response == "runtime_busy" ||
+                  (ParseServiceRuntimeSnapshot(response, &state) && state.failure == "runtime_busy"))) {
+        result.failure = "runtime_busy";
+      } else {
+        result.failure = result.status == Status::kNotReady ? "not_ready" : "command_rejected";
+      }
+    } else if (response != "acknowledged=0" && response != "acknowledged=1") {
       result.compatible = false;
       result.command_accepted = false;
+      result.failure = "protocol_incompatible";
     }
-    result.smart_access_restrictions_acknowledged = result.command_accepted && exchange.response->body == "acknowledged=1";
+    result.smart_access_restrictions_acknowledged = result.command_accepted && response == "acknowledged=1";
     return result;
   }
   if (command == Command::kConfigureSmartAccessRuntimeControl || command == Command::kConfigureSmartAccessRenewal ||

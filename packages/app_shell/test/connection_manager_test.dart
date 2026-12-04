@@ -391,7 +391,10 @@ class _CatalogFailureBootstrapper extends _StatsBootstrapper implements AppFirst
 
 class _PersistentCatalogBootstrapper extends _StatsBootstrapper
     implements AppFirstRoutingCatalogService, AppFirstSmartAccessService {
-  _PersistentCatalogBootstrapper(this.routingCatalog) : super(bundle: true);
+  _PersistentCatalogBootstrapper(this.routingCatalog) : super(bundle: true) {
+    profileAccess = FreeProfileAccess.tryParse(access: {'access_state': 'paid_unlimited'});
+    materialConfigPayload = '{"inbounds":[{"type":"tun","tag":"tun-in","auto_route":true,"strict_route":true}],"outbounds":[{"type":"socks","tag":"proxy","server":"127.0.0.1","server_port":1080},{"type":"direct","tag":"direct"}],"dns":{"servers":[{"type":"https","tag":"dns-remote","server":"1.1.1.1","detour":"proxy"},{"type":"local","tag":"dns-direct","detour":"direct"}],"final":"dns-remote"},"route":{"final":"proxy"}}';
+  }
   final VerifiedRoutingCatalog routingCatalog;
   @override
   bool get routingCatalogEnabled => true;
@@ -1151,7 +1154,7 @@ class _SmartDnsRuntime extends _Runtime implements RuntimeSmartAccessControl {
 }
 
 class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessControl, RuntimeSmartAccessBackgroundControl {
-  _PersistentCatalogRuntime() {
+  _PersistentCatalogRuntime({super.hostPlatform}) {
     routingCatalogWindowVersion = 1;
     routingCatalogControlVersion = 4;
     smartAccessLeaseVersion = 1;
@@ -1163,6 +1166,8 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
   String? crashedCatalogDigest;
   RuntimePhase stageNativePhase = RuntimePhase.configStaged;
   int acknowledgements = 0;
+  PlatformException? acknowledgementFailure;
+  final failedAcknowledgement = Completer<void>();
   @override
   Future<RuntimeSnapshot> stageSmartAccessProfile(ManagedProfilePayload payload, {
     required Future<String> Function(String, RuntimeSnapshot) persistRestrictions,
@@ -1170,6 +1175,16 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
   }) async {
     profileDigest = await persistRestrictions(payload.configPayload, value(stageNativePhase));
     return stageManagedProfile(payload);
+  }
+  @override
+  Future<RuntimeSnapshot> replaceManagedProfile(ManagedProfilePayload payload, {
+    required bool Function() operationIsCurrent,
+    Future<String> Function(String, RuntimeSnapshot)? persistRestrictions,
+  }) async {
+    if (persistRestrictions != null) {
+      profileDigest = await persistRestrictions(payload.configPayload, value(phase));
+    }
+    return super.replaceManagedProfile(payload, operationIsCurrent: operationIsCurrent);
   }
   @override
   Future<String> readSmartAccessRestrictions() async {
@@ -1195,6 +1210,10 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
   Future<bool> acknowledgeSmartAccessRestrictions(String snapshotSha256) async {
     expect(retainedWorker, isFalse, reason: 'the running worker must settle before its final receipt is acknowledged');
     acknowledgements++;
+    if (acknowledgementFailure case final error?) {
+      failedAcknowledgement.complete();
+      throw error;
+    }
     return true;
   }
   @override
@@ -1496,9 +1515,7 @@ void main() {
         'fixture': base64Encode((await fixture.key.extractPublicKey()).bytes)}, audience: 'production').verify(
         await _signedSmartDns(payload, 'pokrov-routing-catalog-v1', fixture.key), now: DateTime.now().toUtc(),
         minimumRevision: 0, minimumSecurityRevision: 1, currentPayloadSha256: null);
-      final bootstrapper = _PersistentCatalogBootstrapper(catalog)
-        ..profileAccess = FreeProfileAccess.tryParse(access: {'access_state': 'paid_unlimited'})
-        ..materialConfigPayload = '{"inbounds":[{"type":"tun","tag":"tun-in","auto_route":true,"strict_route":true}],"outbounds":[{"type":"socks","tag":"proxy","server":"127.0.0.1","server_port":1080},{"type":"direct","tag":"direct"}],"dns":{"servers":[{"type":"https","tag":"dns-remote","server":"1.1.1.1","detour":"proxy"},{"type":"local","tag":"dns-direct","detour":"direct"}],"final":"dns-remote"},"route":{"final":"proxy"}}';
+      final bootstrapper = _PersistentCatalogBootstrapper(catalog);
       final runtime = _PersistentCatalogRuntime()
         ..phase = RuntimePhase.configStaged..stagedProfile = 'old-profile'..profileDigest = 'e' * 64
         ..stageNativePhase = scenario.liveTunnel ? RuntimePhase.running : RuntimePhase.configStaged
@@ -6679,6 +6696,40 @@ void main() {
       expect(manager.retainsProtection, interrupt == 'cancel');
     });
   }
+
+  test('Windows records a safe reason when protection acknowledgement fails during handoff', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final originalStorage = FlutterSecureStoragePlatform.instance;
+    FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform({});
+    addTearDown(() => FlutterSecureStoragePlatform.instance = originalStorage);
+    final fixture = await _smartDnsFixture(audience: 'production');
+    for (final (detail, expected) in <(Object, String)>[
+      ('protocol_incompatible', 'Приложение не смогло распознать ответ службы POKROV.'),
+      ({'private': 'synthetic-private-detail'}, 'Подтверждение от службы POKROV не получено.'),
+    ]) {
+      final runtime = _PersistentCatalogRuntime(hostPlatform: HostPlatform.windows)
+        ..retainedWorker = false
+        ..guardPeriodicEgressFailure = true;
+      final store = _ExperienceStore();
+      final manager = _manager(runtime, _PersistentCatalogBootstrapper(fixture.catalog), experienceStore: store,
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+      addTearDown(manager.dispose);
+      await manager.connect();
+      expect(manager.status.phase, ConnectionPhase.connected);
+      expect(runtime.acknowledgements, 1);
+      runtime.acknowledgementFailure = PlatformException(code: 'smart_access_restriction_ack_unconfirmed',
+          message: 'synthetic-private-message', details: detail);
+      runtime.warpEgressFailure = true;
+      await manager.readSnapshot();
+      await runtime.failedAcknowledgement.future.timeout(const Duration(seconds: 4));
+      while (manager.busy) { await Future<void>.delayed(Duration.zero); }
+      expect(runtime.acknowledgements, 2);
+      final event = store.saved.protectionEvents.singleWhere((event) => event.kind == 'restriction_ack_failed');
+      expect(event.detail, expected);
+      expect(manager.retainsProtection, isTrue);
+      expect(runtime.calls, isNot(contains('disconnect')));
+    }
+  });
 
   test('failed protected recovery never disconnects and explicit off releases it', () async {
     final runtime = _Runtime()..supportsCandidates = true;

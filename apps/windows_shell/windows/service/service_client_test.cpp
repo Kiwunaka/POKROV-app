@@ -81,7 +81,9 @@ ServiceRuntimeSnapshot RuntimeControlReceipt(Command command, Status status,
   });
   const auto config = ProfileDigest("runtime-control-fixture") +
       R"(|{"platform":"windows","capability":"saqa1.fixture"})";
-  const auto body = command == Command::kConfigureBoundSmartAccessRuntimeControl
+  const auto body = command == Command::kAcknowledgeSmartAccessRestrictions
+      ? ProfileDigest("restriction-journal")
+      : command == Command::kConfigureBoundSmartAccessRuntimeControl
       ? std::string(64, 'a') + "|" + config : config;
   const auto result = InvokeServiceForTest(name, command, body);
   server.join();
@@ -306,6 +308,31 @@ int main() {
   expect(request_wait_ms > 0 && request_wait_ms <= 3000 &&
              ordinary_control.command_accepted && ordinary_control.smart_access_runtime_control_configured,
          "ordinary runtime control lost its short IPC budget or configuration receipt");
+  const auto ack = [&](Status status, const std::string& response) {
+    return RuntimeControlReceipt(Command::kAcknowledgeSmartAccessRestrictions,
+                                 status, response, 0, &request_wait_ms);
+  };
+  const auto refused = ack(Status::kNotReady, "smart_access_restriction_ack_unconfirmed");
+  const auto malformed = ack(Status::kOk, "unexpected response");
+  const auto unknown = ack(Status::kNotReady, "unrecognized service detail");
+  auto busy_snapshot = snapshot(digest);
+  busy_snapshot.replace(busy_snapshot.rfind("failure=none"), std::string::npos, "failure=runtime_busy");
+  const auto busy = ack(Status::kNotReady, busy_snapshot);
+  const auto changed = ack(Status::kOk, "acknowledged=0");
+  const auto absent = InvokeServiceForTest(std::wstring(kTestPipePrefix) + L"AbsentAck." +
+      std::to_wstring(::GetCurrentProcessId()), Command::kAcknowledgeSmartAccessRestrictions, digest);
+  expect(!absent.command_accepted && absent.failure == "service_unavailable",
+         "a missing service looked like a rejected journal acknowledgement");
+  expect(!refused.command_accepted && refused.failure == "smart_access_restriction_ack_unconfirmed",
+         "a refused journal acknowledgement lost the service cause");
+  expect(!malformed.command_accepted && malformed.failure == "protocol_incompatible",
+         "an invalid acknowledgement receipt looked like a service refusal");
+  expect(!unknown.command_accepted && unknown.failure == "not_ready",
+         "an unknown service refusal lost its status or exposed its body");
+  expect(!busy.command_accepted && busy.failure == "runtime_busy",
+         "a busy dispatcher lost its reason inside the runtime snapshot");
+  expect(changed.command_accepted && !changed.smart_access_restrictions_acknowledged,
+         "a concurrent journal change was reported as an IPC failure");
 #endif
   return failures == 0 ? 0 : 1;
 }
