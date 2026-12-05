@@ -1495,22 +1495,24 @@ Future<void> _openTechnicalDiagnostics(WidgetTester tester) async {
 
 void main() {
   for (final scenario in [
-    (name: 'settles a stopped native worker before staging a proven candidate', liveTunnel: false, workerStops: true, crashed: false),
-    (name: 'keeps the live tunnel when its catalog worker is active', liveTunnel: true, workerStops: true, crashed: false),
-    (name: 'rejects stage when the stopped native worker cannot settle', liveTunnel: false, workerStops: false, crashed: false),
-    (name: 'reconnects the full tunnel after a catalog worker crash', liveTunnel: false, workerStops: true, crashed: true),
+    (name: 'settles a stopped native worker before staging a proven candidate', liveTunnel: false, workerStops: true, crashMode: null),
+    (name: 'keeps the live tunnel when its catalog worker is active', liveTunnel: true, workerStops: true, crashMode: null),
+    (name: 'rejects stage when the stopped native worker cannot settle', liveTunnel: false, workerStops: false, crashMode: null),
+    (name: 'reconnects the full tunnel after a catalog worker crash', liveTunnel: false, workerStops: true, crashMode: RouteMode.fullTunnel),
+    (name: 'reconnects Russia Direct after a catalog worker crash', liveTunnel: false, workerStops: true, crashMode: RouteMode.allExceptRu),
   ]) {
     test('Android ${scenario.name}', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       final originalStorage = FlutterSecureStoragePlatform.instance;
       FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform({});
       addTearDown(() => FlutterSecureStoragePlatform.instance = originalStorage);
+      final crashMode = scenario.crashMode;
       final fixture = await _smartDnsFixture(audience: 'production');
       final payload = jsonDecode(jsonEncode(fixture.catalog.payload)) as Map<String, Object?>;
       final service = (payload['services'] as List).single as Map;
       service['platforms'] = ['android'];
       service['classification'] = 'ordinary';
-      service['route_intents'] = [{'mode': scenario.crashed ? 'full' : 'smart_safe', 'action': 'vpn'}];
+      service['route_intents'] = [{'mode': crashMode == RouteMode.fullTunnel ? 'full' : 'smart_safe', 'action': 'vpn'}];
       service['provider_capability_refs'] = <String>[];
       service['external_gateway_policy'] = 'forbidden';
       final catalog = await RoutingCatalogVerifier(publicKeysById: {
@@ -1518,33 +1520,51 @@ void main() {
         await _signedSmartDns(payload, 'pokrov-routing-catalog-v1', fixture.key), now: DateTime.now().toUtc(),
         minimumRevision: 0, minimumSecurityRevision: 1, currentPayloadSha256: null);
       final bootstrapper = _PersistentCatalogBootstrapper(catalog);
+      if (crashMode == RouteMode.allExceptRu) {
+        final base = jsonDecode(bootstrapper.materialConfigPayload!) as Map;
+        (base['route'] as Map)['rules'] = [
+          {'domain_suffix': ['.ru'], 'outbound': 'direct'},
+        ];
+        (base['dns'] as Map)['rules'] = [
+          {'domain_suffix': ['.ru'], 'server': 'dns-direct'},
+        ];
+        bootstrapper.materialConfigPayload = jsonEncode(base);
+      }
       final runtime = _PersistentCatalogRuntime()
         ..phase = RuntimePhase.configStaged..stagedProfile = 'old-profile'..profileDigest = 'e' * 64
         ..stageNativePhase = scenario.liveTunnel ? RuntimePhase.running : RuntimePhase.configStaged
-        ..retainedWorker = !scenario.crashed
-        ..crashedCatalogDigest = scenario.crashed ? catalog.payloadSha256 : null
+        ..retainedWorker = crashMode == null
+        ..crashedCatalogDigest = crashMode == null ? null : catalog.payloadSha256
         ..workerStops = scenario.workerStops;
       final store = _ExperienceStore();
       final manager = _manager(runtime, bootstrapper, experienceStore: store,
         actionTimeout: scenario.workerStops ? const Duration(seconds: 18) : const Duration(seconds: 1));
       addTearDown(manager.dispose);
-      if (scenario.crashed) manager.selectRouteMode(RouteMode.fullTunnel);
+      if (crashMode != null) manager.selectRouteMode(crashMode);
       await manager.connect();
       final succeeds = !scenario.liveTunnel && scenario.workerStops;
       expect(manager.status.phase, succeeds ? ConnectionPhase.connected : ConnectionPhase.actionRequired,
         reason: '${store.saved.protectionEvents.map((event) => event.detail).join('; ')} ${bootstrapper.actualReports}');
-      expect(runtime.calls.where((call) => call == 'disconnect'), hasLength(scenario.liveTunnel || scenario.crashed ? 0 : 1));
+      expect(runtime.calls.where((call) => call == 'disconnect'), hasLength(scenario.liveTunnel || crashMode != null ? 0 : 1));
       expect(runtime.connectCalls, succeeds ? 1 : 0);
       expect(runtime.stagedPayloads, hasLength(succeeds ? 1 : 0));
       expect(runtime.acknowledgements, succeeds ? 1 : 0);
-      if (scenario.crashed) {
-        final config = jsonDecode(runtime.stagedPayloads.single.configPayload) as Map;
+      if (crashMode != null) {
+        final staged = runtime.stagedPayloads.single;
+        expect(staged.routeMode, crashMode);
+        expect(staged.coreEgressProbeRequired, isTrue);
+        expect(manager.presentation.isVerified, isTrue);
+        final config = jsonDecode(staged.configPayload) as Map;
         expect((config['route'] as Map)['final'], 'proxy');
-        for (final key in ['route', 'dns']) {
+        expect((config['dns'] as Map)['final'], 'dns-remote');
+        for (final (key, lane, direct) in [('route', 'outbound', 'direct'), ('dns', 'server', 'dns-direct')]) {
           final rules = ((config[key] as Map)['rules'] as List).cast<Map>();
           expect(rules.any((rule) => rule.containsKey('pokrov_catalog_window')), isFalse);
           expect(rules.any((rule) => rule['action'] == 'reject' &&
             (rule['domain'] as List?)?.contains('gemini.google.com') == true), isTrue);
+          if (crashMode == RouteMode.allExceptRu) {
+            expect(rules, contains(allOf(containsPair('domain_suffix', ['.ru']), containsPair(lane, direct))));
+          }
         }
       }
     });

@@ -255,6 +255,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
     RuntimeSnapshot staged;
     if (grants.isNotEmpty || catalog != null) {
       if (engine is! RuntimeSmartAccessControl) throw const RoutingCatalogFailure('smart_access_stage_unsupported');
+      var reconciledNativeRestrictions = false;
       Future<String> persistRestrictions(String identityInput, RuntimeSnapshot native) async {
           if (qa != null && (native.coreModuleSha256 != qa.permit.payload['core_module_sha256'] ||
               native.coreVersion != qa.permit.payload['core_version'])) {
@@ -264,6 +265,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
             retryBusyAcknowledgement: replaceProtected && _appContext.hostPlatform == HostPlatform.windows,
             waitFor: <T>(Future<T> operation) => operation.timeout(_actionTimeout - elapsed.elapsed));
           if (!current()) throw const ConnectionOperationSuperseded();
+          reconciledNativeRestrictions = true;
           final digest = await smartAccessProfileSha256(identityInput);
           await _smartAccessRuntimeStore.prepareStage(
             SmartAccessRuntimeLeases(digest, grants.map(SmartAccessLeaseIdentity.fromGrant),
@@ -276,8 +278,10 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
       try {
         staged = await stage(payload, persistRestrictions: persistRestrictions);
       } on RoutingCatalogFailure catch (error) {
+        final canStageWithoutCatalog = payload.routeMode == RouteMode.fullTunnel ||
+            (payload.routeMode == RouteMode.allExceptRu && !replaceProtected && reconciledNativeRestrictions);
         if (error.code != 'smart_access_native_recovery_required' ||
-            _appContext.hostPlatform != HostPlatform.android || payload.routeMode != RouteMode.fullTunnel ||
+            _appContext.hostPlatform != HostPlatform.android || !canStageWithoutCatalog ||
             grants.isNotEmpty || qa != null || _accessDenialPending ||
             _cachedProfileFallbackGate.authorizationDenied || !current()) rethrow;
         // Preserve the catalogue's deny rules while the crashed worker's
