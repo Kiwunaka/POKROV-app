@@ -56,12 +56,16 @@ class ManagedProfileCache {
     return value;
   }
 
-  Future<void> _write(String platform, Map<String, dynamic> value) async {
+  String _encode(Map<String, dynamic> value) {
     final raw = jsonEncode(value);
     if (utf8.encode(raw).length > _maxBytes) {
       throw const FormatException('Profile cache size');
     }
-    await _storage.write(key: _key(platform), value: raw);
+    return raw;
+  }
+
+  Future<void> _write(String platform, Map<String, dynamic> value) async {
+    await _storage.write(key: _key(platform), value: _encode(value));
   }
 
   Map<String, dynamic> _profileSlot(Map<String, dynamic> value, String profile) {
@@ -70,14 +74,18 @@ class ManagedProfileCache {
     return slots?[profile] as Map<String, dynamic>? ?? {};
   }
 
-  Future<void> _writeProfileSlot(String platform, Map<String, dynamic> value,
-      String profile, Map<String, dynamic> slot) {
+  String _encodeProfileSlot(Map<String, dynamic> value, String profile, Map<String, dynamic> slot) {
     if (profile.isNotEmpty) {
       final slots = value.putIfAbsent('whitelist_profiles', () => <String, dynamic>{}) as Map<String, dynamic>;
       slots[profile] = slot;
       value['version'] = 1;
     }
-    return _write(platform, value);
+    return _encode(value);
+  }
+
+  Future<void> _writeProfileSlot(String platform, Map<String, dynamic> value,
+      String profile, Map<String, dynamic> slot) async {
+    await _storage.write(key: _key(platform), value: _encodeProfileSlot(value, profile, slot));
   }
 
   Future<T> _serialize<T>(Future<T> Function() operation) {
@@ -92,6 +100,7 @@ class ManagedProfileCache {
     required String revision,
     required DateTime verifiedAt,
     required Map<String, Object?> payload,
+    List<({String revision, DateTime verifiedAt, Map<String, Object?> payload})> bundledCandidates = const [],
     int? expectedGeneration,
     bool Function()? isCurrent,
     bool candidateOnly = false,
@@ -103,59 +112,73 @@ class ManagedProfileCache {
         if (!current()) return;
         final root = await _load(platform);
         final value = _profileSlot(root, whitelist);
-        final catalog = payload['transport_catalog'];
-        final candidateRef = _candidateRef(payload);
-        final candidates = Map<String, dynamic>.from(value['candidates'] is Map
-            ? value['candidates'] as Map : const {});
-        final previous = candidateOnly ? candidates[candidateRef] : value['downloaded'];
-        final previousAt = previous is Map
-            ? DateTime.tryParse(previous['verified_at']?.toString() ?? '')
-            : null;
-        if (previousAt != null && previousAt.isAfter(verifiedAt) &&
-            !previousAt.isAfter(_now().toUtc())) return;
-        value['version'] = 1;
-        final entry = <String, Object?>{
-          'binding': binding,
-          'revision': revision,
-          'verified_at': verifiedAt.toUtc().toIso8601String(),
-          'payload': payload,
-        };
-        if (candidateOnly) {
-          final selected = value['downloaded'];
-          final selectedPayload = selected is Map && selected['binding'] == binding
-              ? selected['payload'] : null;
-          final selectedCatalog = selectedPayload is Map ? selectedPayload['transport_catalog'] : null;
-          if (candidateRef is! String || selectedCatalog is! Map || catalog is! Map ||
-              selectedCatalog['revision'] != catalog['revision'] ||
-              !(selectedCatalog['candidates'] as List).any((item) =>
-                  item is Map && item['candidate_ref'] == candidateRef)) return;
-        } else {
-          value['downloaded'] = entry;
-          // A completed authorized fetch replaces the clock observation of an
-          // older download, including one recorded before the clock was fixed.
-          value['last_observed_at'] = verifiedAt.toUtc().toIso8601String();
-          final allowed = catalog is Map && catalog['candidates'] is List
-              ? (catalog['candidates'] as List).whereType<Map>()
-                  .map((item) => item['candidate_ref']).toSet() : null;
-          candidates.removeWhere((ref, item) {
-            if (item is! Map || item['binding'] != binding) return true;
-            if (allowed == null) return false;
-            final oldPayload = item['payload'];
-            final oldCatalog = oldPayload is Map ? oldPayload['transport_catalog'] : null;
-            return !allowed.contains(ref) || oldCatalog is! Map ||
-                oldCatalog['revision'] != (catalog as Map)['revision'];
-          });
+        String? pending;
+        void stage(String revision, DateTime verifiedAt, Map<String, Object?> payload, {required bool candidateOnly}) {
+          final catalog = payload['transport_catalog'];
+          final candidateRef = _candidateRef(payload);
+          final candidates = Map<String, dynamic>.from(value['candidates'] is Map
+              ? value['candidates'] as Map : const {});
+          final previous = candidateOnly ? candidates[candidateRef] : value['downloaded'];
+          final previousAt = previous is Map
+              ? DateTime.tryParse(previous['verified_at']?.toString() ?? '')
+              : null;
+          if (previousAt != null && previousAt.isAfter(verifiedAt) &&
+              !previousAt.isAfter(_now().toUtc())) return;
+          value['version'] = 1;
+          final entry = <String, Object?>{
+            'binding': binding,
+            'revision': revision,
+            'verified_at': verifiedAt.toUtc().toIso8601String(),
+            'payload': payload,
+          };
+          if (candidateOnly) {
+            final selected = value['downloaded'];
+            final selectedPayload = selected is Map && selected['binding'] == binding
+                ? selected['payload'] : null;
+            final selectedCatalog = selectedPayload is Map ? selectedPayload['transport_catalog'] : null;
+            if (candidateRef is! String || selectedCatalog is! Map || catalog is! Map ||
+                selectedCatalog['revision'] != catalog['revision'] ||
+                !(selectedCatalog['candidates'] as List).any((item) =>
+                    item is Map && item['candidate_ref'] == candidateRef)) return;
+          } else {
+            value['downloaded'] = entry;
+            // A completed authorized fetch replaces the clock observation of an
+            // older download, including one recorded before the clock was fixed.
+            value['last_observed_at'] = verifiedAt.toUtc().toIso8601String();
+            final allowed = catalog is Map && catalog['candidates'] is List
+                ? (catalog['candidates'] as List).whereType<Map>()
+                    .map((item) => item['candidate_ref']).toSet() : null;
+            candidates.removeWhere((ref, item) {
+              if (item is! Map || item['binding'] != binding) return true;
+              if (allowed == null) return false;
+              final oldPayload = item['payload'];
+              final oldCatalog = oldPayload is Map ? oldPayload['transport_catalog'] : null;
+              return !allowed.contains(ref) || oldCatalog is! Map ||
+                  oldCatalog['revision'] != (catalog as Map)['revision'];
+            });
+          }
+          if (candidateRef is String && candidateRef.isNotEmpty) candidates[candidateRef] = entry;
+          if (candidates.isNotEmpty) value['candidates'] = candidates;
+          else value.remove('candidates');
+          final proven = value['proven'];
+          if (proven is Map && proven['binding'] != binding) {
+            value.remove('proven');
+            value.remove('successful_candidates');
+            value.remove('offline_network_keys');
+          }
+          pending = _encodeProfileSlot(root, whitelist, value);
         }
-        if (candidateRef is String && candidateRef.isNotEmpty) candidates[candidateRef] = entry;
-        if (candidates.isNotEmpty) value['candidates'] = candidates;
-        else value.remove('candidates');
-        final proven = value['proven'];
-        if (proven is Map && proven['binding'] != binding) {
-          value.remove('proven');
-          value.remove('successful_candidates');
-          value.remove('offline_network_keys');
+
+        try {
+          stage(revision, verifiedAt, payload, candidateOnly: candidateOnly);
+          for (final item in bundledCandidates) {
+            stage(item.revision, item.verifiedAt, item.payload, candidateOnly: true);
+          }
+        } finally {
+          // A later reserve may exceed the size limit. Commit only the last valid prefix.
+          final raw = pending;
+          if (raw != null && current()) await _storage.write(key: _key(platform), value: raw);
         }
-        if (current()) await _writeProfileSlot(platform, root, whitelist, value);
       });
 
   Future<Map<String, dynamic>?> read({

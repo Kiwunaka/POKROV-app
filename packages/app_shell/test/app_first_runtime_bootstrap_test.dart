@@ -2212,7 +2212,7 @@ void main() {
       'transport': xhttp ? 'xhttp' : 'tcp', 'protection': xhttp ? 'tls' : 'reality',
       'priority': xhttp ? 1 : 0, 'parameters': {'network': 'tcp', 'flow': ''},
       'requirements': {'minimum_client_release': '1.2.0', 'minimum_core_release': null,
-        'platforms': ['windows'], 'required_features': [
+        'platforms': ['windows', 'android'], 'required_features': [
           'singbox_vless_v1', xhttp ? 'singbox_xhttp_v1' : 'singbox_reality_v1']},
     };
     unawaited(() async {
@@ -2318,6 +2318,16 @@ void main() {
       runtimeFeatures: features))?.materialCandidate?.candidateRef, awgRef,
       reason: 'post-connect refresh must retain the newly acknowledged UDP reserve');
     expect(queries.single['selected_candidate_ref'], realityRef);
+
+    awgAcknowledged = false;
+    const androidInputs = ManagedProfileCacheInputs(hostPlatform: HostPlatform.android,
+      routeMode: RouteMode.fullTunnel, preferredCountryCode: 'DE');
+    final android = await online.resolveManagedProfile(hostPlatform: androidInputs.hostPlatform,
+      routeMode: androidInputs.routeMode, preferredCountryCode: androidInputs.preferredCountryCode,
+      runtimeFeatures: features, selectCandidate: false);
+    final androidReserve = await restarted.loadCachedManagedProfile(androidInputs,
+      selectedCandidateRef: xhttpRef, runtimeFeatures: features);
+    expect(androidReserve?.configPayload, android.candidateMaterials[xhttpRef]!.configPayload);
   });
 
   test('Manually enabled Premium DNSTT retains its VLESS boundary online and in the protected cache', () async {
@@ -2565,7 +2575,7 @@ void main() {
         online.resolveManagedProfile(hostPlatform: platform, routeMode: inputs.routeMode,
           preferredCountryCode: 'CH', runtimeFeatures: features, selectCandidate: false);
     final selected = await resolve();
-    expect(queries.single['candidate_material_limit'], '9');
+    expect(queries.single['candidate_material_limit'], '10');
     expect(selected.candidateMaterials, hasLength(7));
     expect(responseBytes, inInclusiveRange(1, 8 * 1024 * 1024));
     final reserve = selected.candidateMaterials[reserveRef]!;
@@ -2576,19 +2586,24 @@ void main() {
     expect(outbounds.where((row) => row['outbounds'] is List)
       .expand((row) => row['outbounds'] as List), isNot(contains('dns-tunnel')));
     final restarted = create(offline: true);
-    expect((await restarted.loadCachedManagedProfile(inputs, selectedCandidateRef: reserveRef,
-      runtimeFeatures: features))?.configPayload, reserve.configPayload);
     expect(await restarted.loadCachedManagedProfile(inputs, selectedCandidateRef: reserveRef,
+      runtimeFeatures: features), isNull, reason: 'ordinary Auto cannot select a whitelist profile');
+    const manualInputs = ManagedProfileCacheInputs(hostPlatform: HostPlatform.windows,
+      routeMode: RouteMode.fullTunnel, preferredCandidateRef: reserveRef);
+    await online.refreshCachedManagedProfile(manualInputs, runtimeFeatures: features);
+    expect((await restarted.loadCachedManagedProfile(manualInputs, selectedCandidateRef: reserveRef,
+      runtimeFeatures: features))?.configPayload, reserve.configPayload);
+    expect(await restarted.loadCachedManagedProfile(manualInputs, selectedCandidateRef: reserveRef,
       runtimeFeatures: features.difference({RuntimeTransportFeature.slipstreamVless})), isNull);
     const storage = FlutterSecureStorage();
     const cacheKey = 'pokrov-managed-profile-windows-v1';
     final stored = jsonDecode((await storage.read(key: cacheKey))!) as Map<String, dynamic>;
-    final cachedMaterial = stored['candidates'][reserveRef]['payload'] as Map;
+    final cachedMaterial = stored['whitelist_profiles']['slipstream_vless']['downloaded']['payload'] as Map;
     final altered = jsonDecode(cachedMaterial['config_payload'] as String) as Map;
     (altered['outbounds'] as List).cast<Map>().singleWhere((row) => row['type'] == 'vless').remove('detour');
     cachedMaterial['config_payload'] = jsonEncode(altered);
     await storage.write(key: cacheKey, value: jsonEncode(stored));
-    expect(await restarted.loadCachedManagedProfile(inputs, selectedCandidateRef: reserveRef,
+    expect(await restarted.loadCachedManagedProfile(manualInputs, selectedCandidateRef: reserveRef,
       runtimeFeatures: features), isNull);
     expect((await resolve(platform: HostPlatform.android)).candidateMaterials[reserveRef]
       ?.materialCandidate?.transport, 'slipstream');
@@ -2609,8 +2624,6 @@ void main() {
     bypassCarrier = true;
     await expectLater(resolve(), throwsA(isA<TransportManifestFailure>()));
     bypassCarrier = false;
-    const manualInputs = ManagedProfileCacheInputs(hostPlatform: HostPlatform.windows,
-      routeMode: RouteMode.fullTunnel, preferredCandidateRef: reserveRef);
     await online.refreshCachedManagedProfile(manualInputs, runtimeFeatures: features);
     expect((await restarted.loadCachedManagedProfile(manualInputs,
       selectedCandidateRef: reserveRef, runtimeFeatures: features))?.materialCandidate?.candidateRef,

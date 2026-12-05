@@ -10,6 +10,13 @@ class _CountingStorage extends TestFlutterSecureStoragePlatform {
   _CountingStorage(super.data);
 
   int reads = 0;
+  int writes = 0;
+
+  @override
+  Future<void> write({required String key, required String value, required Map<String, String> options}) {
+    writes++;
+    return super.write(key: key, value: value, options: options);
+  }
 
   @override
   Future<String?> read({required String key, required Map<String, String> options}) {
@@ -165,6 +172,41 @@ void main() {
     await store('de:vless', accountBinding: 'account-B/install-A/route-A');
     await store('de:hy2', candidateOnly: true);
     expect(await cache.read(platform: 'android', binding: 'account-B/install-A/route-A', selectedCandidateRef: 'de:hy2'), isNull);
+  });
+
+  test('bundled downloads use one protected write and retain the last valid prefix', () async {
+    const binding = 'account/install/route';
+    const refs = ['primary', 'reserve', 'second'];
+    Map<String, Object?> payload(String ref, [String config = 'fixture']) => {
+      'material_candidate_ref': ref, 'cache_entry_id': ref, 'config_payload': config,
+      'transport_catalog': {'revision': 'one', 'candidates': [for (final item in refs) {'candidate_ref': item}]},
+    };
+    final primary = payload(refs[0]);
+    final reserve = (revision: 'r1', verifiedAt: now, payload: payload(refs[1]));
+    final second = (revision: 'r2', verifiedAt: now, payload: payload(refs[2]));
+    await cache.saveDownloaded(platform: 'windows', binding: binding, revision: 'r0',
+        verifiedAt: now, payload: primary, whitelist: 'fixture');
+    for (final item in [reserve, second]) {
+      await cache.saveDownloaded(platform: 'windows', binding: binding, revision: item.revision,
+          verifiedAt: item.verifiedAt, payload: item.payload, candidateOnly: true, whitelist: 'fixture');
+    }
+    final sequential = values.values.single;
+    values.clear();
+    final beforeReads = storage.reads, beforeWrites = storage.writes;
+    await cache.saveDownloaded(platform: 'windows', binding: binding, revision: 'r0',
+        verifiedAt: now, payload: primary, bundledCandidates: [reserve, second], whitelist: 'fixture');
+    expect(storage.reads - beforeReads, 1);
+    expect(storage.writes - beforeWrites, 1);
+    expect(values.values.single, sequential);
+
+    values.clear();
+    final oversized = (revision: 'r2', verifiedAt: now, payload: payload(refs[2], 'x' * (8 * 1024 * 1024)));
+    await expectLater(cache.saveDownloaded(platform: 'windows', binding: binding, revision: 'r0',
+        verifiedAt: now, payload: primary, bundledCandidates: [reserve, oversized, second], whitelist: 'fixture'),
+        throwsFormatException);
+    final remaining = await cache.readProfiles(platform: 'windows', binding: binding, selectedCandidateRefs: refs.toSet(),
+        whitelist: 'fixture');
+    expect(remaining.keys.toSet(), {'primary', 'reserve'});
   });
 
   test('last successful candidate survives restart for several networks', () async {

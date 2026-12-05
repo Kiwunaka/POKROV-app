@@ -3673,81 +3673,85 @@ class AppFirstRuntimeBootstrapper
     bool candidateOnly = false,
     bool rememberManifest = true,
   }) async {
-    final record = _resolvedProfileCache[payload];
-    if (record == null) throw const BootstrapFailure('Подготовка подключения отменена.',
+    const superseded = BootstrapFailure('Подготовка подключения отменена.',
       code: 'managed_profile_superseded', statusCode: 409, operation: 'managed_profile');
+    final primary = _resolvedProfileCache[payload];
+    if (primary == null) throw superseded;
     final requests = _ManagedProfileRequests(cancelled);
     requests.requireActive();
     final file = await _stateFile(inputs.hostPlatform);
     await _withAppFirstStateFileLock(file, () async {
       final current = await _loadStateFromFile(inputs.hostPlatform, file);
       requests.requireActive();
-      if (current == null || !current.hasSession ||
-          current.accountId != record.state.accountId ||
-          current.installId != record.state.installId ||
-          current.sessionToken != record.state.sessionToken ||
-          inputs.binding(current.accountId, current.installId) != record.binding ||
-          _managedProfileCache.generation(inputs.hostPlatform.name) != record.generation) {
-        throw const BootstrapFailure('Подготовка подключения отменена.',
-          code: 'managed_profile_superseded', statusCode: 409, operation: 'managed_profile');
-      }
-      final manifest = record.manifest;
-      if (!candidateOnly && rememberManifest) {
-        await _persistStateToFile(hostPlatform: inputs.hostPlatform, file: file, state: current.copyWith(
-          profileRevision: manifest.profileRevision,
-          managedManifestPath: manifest.managedManifestPath,
-        ));
-      }
-      requests.requireActive();
-      final response = manifest.response;
-      await _managedProfileCache.saveDownloaded(
-        platform: inputs.hostPlatform.name,
-        binding: inputs.storageBinding(current.accountId, current.installId),
-        whitelist: inputs.whitelist,
-        revision: manifest.profileRevision, verifiedAt: manifest.verifiedAt,
-        expectedGeneration: record.generation,
-        candidateOnly: candidateOnly,
-        isCurrent: () => !requests.isCancelled,
-        payload: <String, Object?>{
-          'cache_entry_id': payload.cacheEntryId,
+      if (current == null || !current.hasSession) throw superseded;
+      final generation = _managedProfileCache.generation(inputs.hostPlatform.name);
+      final binding = inputs.binding(current.accountId, current.installId);
+
+      ({String revision, DateTime verifiedAt, Map<String, Object?> payload}) download(ManagedProfilePayload material) {
+        final record = _resolvedProfileCache[material];
+        if (record == null || current.accountId != record.state.accountId ||
+            current.installId != record.state.installId || current.sessionToken != record.state.sessionToken ||
+            binding != record.binding || generation != record.generation) throw superseded;
+        final manifest = record.manifest;
+        final response = manifest.response;
+        return (revision: manifest.profileRevision, verifiedAt: manifest.verifiedAt, payload: <String, Object?>{
+          'cache_entry_id': material.cacheEntryId,
           'revision': manifest.profileRevision,
-          'protocol': payload.source?.protocol,
-          'config_payload': payload.configPayload,
-          'resolved_node_code': payload.resolvedNodeCode,
-          'tcp_fallback_from_revision': payload.tcpFallbackFromRevision,
-          'smart_connect': payload.smartConnect == null ? null : response['smart_connect'],
+          'protocol': material.source?.protocol,
+          'config_payload': material.configPayload,
+          'resolved_node_code': material.resolvedNodeCode,
+          'tcp_fallback_from_revision': material.tcpFallbackFromRevision,
+          'smart_connect': material.smartConnect == null ? null : response['smart_connect'],
           if (response.containsKey('transport_catalog')) 'transport_catalog': response['transport_catalog'],
-          if (payload.materialCandidateRef.isNotEmpty) 'material_candidate_ref': payload.materialCandidateRef,
+          if (material.materialCandidateRef.isNotEmpty) 'material_candidate_ref': material.materialCandidateRef,
           'runtime_features': record.runtimeFeatures.map((feature) => feature.wireName).toList(),
           'core_release': record.coreRelease,
           'warp_policy': response['warp_policy'] ?? _readMap(response['client_policy'])['warp_policy'],
           'access': response['access'], 'free_caps': response['free_caps'],
-        },
+        });
+      }
+
+      final selected = download(payload);
+      final bundledCandidates = <({String revision, DateTime verifiedAt, Map<String, Object?> payload})>[];
+      final bundled = payload.candidateMaterials;
+      if (!candidateOnly && bundled.isNotEmpty) {
+        final catalog = payload.transportCatalog!;
+        final eligible = catalog.candidates.where((candidate) =>
+            bundled.containsKey(candidate.candidateRef) &&
+            usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef) &&
+            (inputs.preferredNodeCode.isEmpty || candidate.nodeCode == inputs.preferredNodeCode));
+        final alternatives = inputs.whitelist.isNotEmpty
+            ? eligible.where((candidate) => candidate.candidateRef != payload.materialCandidate!.candidateRef)
+            : pinnedCandidatePreference(inputs.preferredCandidateRef).isEmpty
+                ? SmartConnectCandidateSelector.cacheAlternatives(payload.materialCandidate!, eligible,
+                    countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog)
+                : const <TransportCandidate>[];
+        for (final candidate in alternatives) {
+          bundledCandidates.add(download(bundled[candidate.candidateRef]!));
+        }
+      }
+
+      if (!candidateOnly && rememberManifest) {
+        await _persistStateToFile(hostPlatform: inputs.hostPlatform, file: file, state: current.copyWith(
+          profileRevision: selected.revision,
+          managedManifestPath: primary.manifest.managedManifestPath,
+        ));
+      }
+      requests.requireActive();
+      await _managedProfileCache.saveDownloaded(
+        platform: inputs.hostPlatform.name,
+        binding: inputs.storageBinding(current.accountId, current.installId),
+        whitelist: inputs.whitelist,
+        revision: selected.revision, verifiedAt: selected.verifiedAt,
+        expectedGeneration: generation,
+        candidateOnly: candidateOnly,
+        isCurrent: () => !requests.isCancelled,
+        payload: selected.payload,
+        bundledCandidates: bundledCandidates,
       );
       requests.requireActive();
-      if (_managedProfileCache.generation(inputs.hostPlatform.name) != record.generation) {
-        throw const BootstrapFailure('Подготовка подключения отменена.',
-          code: 'managed_profile_superseded', statusCode: 409, operation: 'managed_profile');
-      }
+      if (_managedProfileCache.generation(inputs.hostPlatform.name) != generation) throw superseded;
     });
-    final bundled = payload.candidateMaterials;
-    if (!candidateOnly && bundled.isNotEmpty) {
-      final catalog = payload.transportCatalog!;
-      final eligible = catalog.candidates.where((candidate) =>
-              bundled.containsKey(candidate.candidateRef) &&
-              usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef) &&
-              (inputs.preferredNodeCode.isEmpty || candidate.nodeCode == inputs.preferredNodeCode));
-      final alternatives = inputs.whitelist.isNotEmpty
-          ? eligible.where((candidate) => candidate.candidateRef != payload.materialCandidate!.candidateRef)
-          : pinnedCandidatePreference(inputs.preferredCandidateRef).isEmpty
-              ? SmartConnectCandidateSelector.cacheAlternatives(payload.materialCandidate!, eligible,
-                  countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog)
-              : const <TransportCandidate>[];
-      for (final candidate in alternatives) {
-        await cacheResolvedManagedProfile(inputs, bundled[candidate.candidateRef]!,
-            cancelled: cancelled, candidateOnly: true);
-      }
-    }
   }
 
   @override
