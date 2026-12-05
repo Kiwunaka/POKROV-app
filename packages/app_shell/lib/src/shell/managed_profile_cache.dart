@@ -213,6 +213,7 @@ class ManagedProfileCache {
     required String binding,
     required Set<String> selectedCandidateRefs,
     bool preferProven = false,
+    bool requireFresh = false,
     String whitelist = '',
     String? legacyBinding,
   }) => _serialize(() async {
@@ -224,7 +225,7 @@ class ManagedProfileCache {
       final profiles = <String, Map<String, dynamic>>{};
       for (final ref in selectedCandidateRefs) {
         final result = await _readLoadedResult(value, binding: legacy ? legacyBinding : binding,
-            preferProven: preferProven, selectedCandidateRef: ref,
+            preferProven: preferProven, requireFresh: requireFresh, selectedCandidateRef: ref,
             saveObservation: () => _writeProfileSlot(platform, root, legacy ? '' : whitelist, value));
         if (result.payload case final payload?) profiles[ref] = payload;
       }
@@ -238,6 +239,7 @@ class ManagedProfileCache {
     Map<String, dynamic> value, {
     required String binding,
     required bool preferProven,
+    bool requireFresh = false,
     required String selectedCandidateRef,
     required Future<void> Function() saveObservation,
   }) async {
@@ -319,6 +321,7 @@ class ManagedProfileCache {
           expired = true;
           continue;
         }
+        if (requireFresh && age >= refreshInterval) continue;
         await rememberExpiry();
         return ManagedProfileCacheRead(payload: {
           ...payload,

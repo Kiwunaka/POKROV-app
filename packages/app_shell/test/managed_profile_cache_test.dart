@@ -155,7 +155,20 @@ void main() {
     expect((await cache.read(platform: 'android', binding: binding, selectedCandidateRef: 'de:hy2'))?['cache_entry_id'], 'de:hy2');
     await cache.markProven(platform: 'android', binding: binding, entryId: 'de:hy2');
     expect((await read(preferProven: true))?['cache_entry_id'], 'de:hy2');
+    now = now.add(ManagedProfileCache.refreshInterval);
+    await store('de:vless');
+    await store('de:hy2', candidateOnly: true, id: 'fresh-hy2');
+    expect((await cache.read(platform: 'android', binding: binding, selectedCandidateRef: 'de:hy2'))?['cache_entry_id'],
+        'de:hy2', reason: 'offline selection retains the proven material');
+    final readsBeforeFreshnessCheck = storage.reads;
+    final fresh = await cache.readProfiles(platform: 'android', binding: binding,
+        selectedCandidateRefs: {'de:vless', 'de:hy2', 'de:missing'}, requireFresh: true);
+    expect(storage.reads - readsBeforeFreshnessCheck, 1);
+    expect(fresh.map((ref, entry) => MapEntry(ref, entry['cache_entry_id'])),
+        {'de:vless': 'de:vless', 'de:hy2': 'fresh-hy2'});
     await store('de:vless', allowAlternate: false);
+    expect(await cache.readProfiles(platform: 'android', binding: binding,
+        selectedCandidateRefs: {'de:hy2'}, requireFresh: true), isEmpty);
     expect((await read(preferProven: true))?['cache_entry_id'], 'de:vless',
         reason: 'a withdrawn proven candidate is rejected even without an explicit candidate ref');
     await store('de:vless', revision: 'catalog-2', allowAlternate: false);

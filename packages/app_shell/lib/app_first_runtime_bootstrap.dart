@@ -3814,20 +3814,28 @@ class AppFirstRuntimeBootstrapper
             (bundled.isEmpty || bundled.containsKey(candidate.candidateRef)) &&
             (inputs.preferredNodeCode.isEmpty || candidate.nodeCode == inputs.preferredNodeCode)),
         countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog);
+    final refs = <String>{};
     for (final (index, candidate) in alternatives.indexed) {
       // The extra network-family reserve must not add an exact-profile request.
       if (index == 2 && candidate.network != selected.materialCandidate!.network &&
           alternatives.take(2).every((alternate) => alternate.network == selected.materialCandidate!.network) &&
           !bundled.containsKey(candidate.candidateRef)) continue;
-      final cached = await _managedProfileCache.read(platform: inputs.hostPlatform.name,
-          binding: inputs.storageBinding(state.accountId, state.installId),
-          whitelist: inputs.whitelist, selectedCandidateRef: candidate.candidateRef);
+      refs.add(candidate.candidateRef);
+    }
+    if (refs.isEmpty) return;
+    final fresh = await _managedProfileCache.readProfiles(platform: inputs.hostPlatform.name,
+        binding: inputs.storageBinding(state.accountId, state.installId), whitelist: inputs.whitelist,
+        selectedCandidateRefs: refs, requireFresh: true);
+    await requireCurrent();
+    Future<ManagedProfilePayload> resolveCurrent(String ref) async {
       await requireCurrent();
-      final verifiedAt = DateTime.tryParse(_readText(cached?['cache_verified_at']));
-      if (verifiedAt != null && DateTime.now().toUtc().difference(verifiedAt) < ManagedProfileCache.refreshInterval) continue;
+      final material = await resolve(ref);
+      await requireCurrent();
+      return material;
+    }
+    for (final ref in refs.where((ref) => !fresh.containsKey(ref))) {
       try {
-        final alternate = bundled[candidate.candidateRef] ?? await resolve(candidate.candidateRef);
-        await requireCurrent();
+        final alternate = bundled[ref] ?? await resolveCurrent(ref);
         await cacheResolvedManagedProfile(inputs, alternate, cancelled: cancelled, candidateOnly: true);
       } on BootstrapFailure catch (error) {
         if (error.statusCode == 401 || error.statusCode == 403 || error.code == 'managed_profile_superseded') rethrow;
