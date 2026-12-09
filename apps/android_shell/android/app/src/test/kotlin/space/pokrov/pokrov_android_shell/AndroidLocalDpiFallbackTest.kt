@@ -22,8 +22,26 @@ class AndroidLocalDpiFallbackTest {
         assertTrue(holders.capture(mapOf("youtube" to "local-dpi")))
         currentId = "replacement-holder"
 
-        assertEquals("Локальный DPI: наблюдение недоступно", holders.finalObservationSummary())
+        assertEquals("Локальный DPI: наблюдение недоступно", holders.finalObservation()?.summary())
         assertEquals(listOf("withdraw:first-holder", "observe:first-holder"), events)
+    }
+
+    @Test fun journalKeepsLocalDpiTotalsAndOnlyKnownReasons() {
+        val observation = AndroidLocalDpiObservation(
+            AndroidLocalDpiObservationStats(0, 0, 1, 1, 3, 5, 2),
+            failureReasons = listOf("early_read", "private endpoint"),
+            earlyReadCauses = listOf("remote_closed", "private peer data"),
+        )
+        val diagnostic = AndroidLocalDpiDiagnostic.sessionEnd(observation)
+        val record = AndroidOperationalRecord("2026-10-26T04:56:49.000Z", 1,
+            AndroidOperationalEvent.LOCAL_DPI, diagnostic.outcome, generation = 1, localDpi = diagnostic).toJsonLine()
+        assertTrue(record.contains("\"local_handoffs\":3,\"vpn_handoffs\":5,\"quic_rejected\":2"))
+        assertTrue(record.contains("\"failure_reasons\":[\"early_read\"],\"early_read_causes\":[\"remote_closed\"]"))
+        assertFalse(record.contains("private"))
+        assertEquals(AndroidFirstProviderQaFailure.SMART_ACCESS_RUNTIME_CONTROL_EXPIRED,
+            AndroidFirstProviderQaFailure.fromCoreMessage("smart_access_runtime_control_expired"))
+        assertEquals(AndroidFirstProviderQaFailure.CORE_EXCEPTION,
+            AndroidFirstProviderQaFailure.fromCoreMessage("smart_access_runtime_control_expired: private peer data"))
     }
 
     @Test fun smartSafeRequiresSupportedServicesAndProtectedFinal() {

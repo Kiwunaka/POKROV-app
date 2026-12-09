@@ -529,9 +529,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             } to localDpi
         }
         scope?.close()
-        localDpi?.finalObservationSummary()?.let {
-            logLocalDpiDiagnostic("session_end $it")
-        }
+        localDpi?.recordFinalObservation()
         firstProviderQaProbe.clear()
         if (scope != null) {
             AndroidRuntimeState.endTunnelTrafficSession(scope.generation)
@@ -559,16 +557,11 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         if (localDpiFallbackSummary != null) {
             AndroidRuntimeState.updateLocalDpiObservation(scope.generation, localDpiFallbackSummary)
         }
-        val reportedLocalDpiStatus = AtomicBoolean(false)
         val monitor = AndroidTunnelTrafficClient(
             scope = scope,
             onSnapshot = { snapshot ->
                 if (ownsRuntimeSession(scope)) {
                     val localDpiSummary = activeLocalDpi?.observationSummary() ?: localDpiFallbackSummary
-                    if (reportedLocalDpiStatus.compareAndSet(false, true)) {
-                        logLocalDpiDiagnostic(if (localDpiSummary?.startsWith("Локальный DPI: готово ") == true)
-                            "status_seen localDpiStatsPresent=true" else "status_seen localDpiStatsPresent=false")
-                    }
                     AndroidRuntimeState.updateLocalDpiObservation(scope.generation, localDpiSummary)
                     AndroidRuntimeState.updateTunnelTraffic(scope.generation, snapshot)
                     coreEgressMonitor?.onTraffic(snapshot.uplinkTotalBytes, snapshot.downlinkTotalBytes)
@@ -1445,7 +1438,9 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 AndroidPlatformRuntimeBridge.bindUplinkSocket(Network.fromNetworkHandle(handle), fd)
             },
         )
-        android.util.Log.i("POKROV-Egress", "dns_uplink_bound")
+        AndroidOperationalJournal.recordRateLimited(
+            AndroidOperationalEvent.UPLINK_SOCKET, AndroidOperationalOutcome.BOUND, session.generation,
+        )
     }
 
     override fun autoDetectInterfaceControl(fd: Int) = protectRuntimeUplinkSocket(fd, activeRuntimeSession?.generation)
@@ -1860,9 +1855,10 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         variantConfigContent: String?, monitor: AndroidCoreEgressMonitor,
         token: Long, periodic: Boolean,
     ) {
-        AndroidOperationalJournal.record(AndroidOperationalEvent.CORE_EGRESS_PROBE,
-            AndroidOperationalOutcome.REQUIRED, generation)
         val confirmingTimeout = monitor.isConfirmingTimeout(token)
+        AndroidOperationalJournal.record(AndroidOperationalEvent.CORE_EGRESS_PROBE,
+            if (confirmingTimeout) AndroidOperationalOutcome.CONFIRMING_TIMEOUT else AndroidOperationalOutcome.REQUIRED,
+            generation)
         val periodicTimeoutMillis = if (confirmingTimeout) {
             AndroidCoreEgressProbe.PERIODIC_CONFIRMATION_TIMEOUT_MILLIS
         } else target.periodicTimeoutMillis
@@ -1889,14 +1885,11 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 fun probe(): AndroidCoreEgressProbeResult {
                     completedAttempts += 1
                     val started = android.os.SystemClock.elapsedRealtime()
-                    if (!periodic) android.util.Log.i("POKROV-Egress",
-                        "post_start_probe_begin attempt=$completedAttempts kind=${target.kind.name.lowercase()}")
                     return AndroidCoreEgressProbe.probe(target, probeServer, periodicCancellation,
                         periodicTimeoutMillis) { code, errorType ->
                         if (!periodic && monitor.owns(token)) {
                             val diagnostic = AndroidCoreEgressProbeDiagnostic(code, errorType,
                                 android.os.SystemClock.elapsedRealtime() - started, completedAttempts)
-                            android.util.Log.i("POKROV-Egress", diagnostic.toLogLine())
                             AndroidOperationalJournal.record(AndroidOperationalEvent.CORE_EGRESS_PROBE,
                                 AndroidOperationalOutcome.FAILED, generation, coreProbe = diagnostic)
                         }
@@ -1934,9 +1927,6 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                     executor = runtimeExecutor,
                     shouldRun = { monitor.owns(token) },
                 ) {
-                    if (confirmingTimeout) {
-                        android.util.Log.i("POKROV-Egress", "periodic_timeout_confirmation=${result.name.lowercase()}")
-                    }
                     monitor.complete(token, result)
                 }
             } catch (_: InterruptedException) {
@@ -2502,7 +2492,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 }
             } catch (_: org.json.JSONException) { false }
             if (!bound) {
-                if (boundControl) logFirstProviderQaControl("config_invalid")
+                if (boundControl) recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.CONFIG_INVALID)
                 reply(null)
                 return
             }
@@ -2514,7 +2504,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 } else reply(configured)
             }
             restrictRuntimeProfile(profileDigest, configuredReply, invalidateBefore = true, connectRequestId = connectRequestId,
-                onUnconfirmed = if (firstProviderQa) ::logFirstProviderQaControl else null) { server ->
+                onUnconfirmed = if (firstProviderQa) ::recordFirstProviderQaFailure else null) { server ->
                 val method = if (renewal) "configureSmartAccessRenewal" else "configureSmartAccessRuntimeControl"
                 val effectiveConfig = if (renewal) configJson else {
                     val owner = runtimeOwner
@@ -2523,7 +2513,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                     val config = JSONObject(configJson)
                     val resolver = content?.let { AndroidCoreEgressProbe.smartAccessControlResolver(it, config.optString("dns_resolver")) }
                     if (resolver == null) {
-                        if (firstProviderQa) logFirstProviderQaControl("control_resolver_unavailable")
+                        if (firstProviderQa) recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.CONTROL_RESOLVER_UNAVAILABLE)
                         return@restrictRuntimeProfile null
                     }
                     config.put("dns_resolver", resolver).toString()
@@ -2535,30 +2525,56 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             }
         }
 
-        private fun logFirstProviderQaControl(reason: String) {
-            android.util.Log.i("POKROV-SmartDNS", "qa_control=$reason")
+        private fun recordFirstProviderQaFailure(reason: AndroidFirstProviderQaFailure) {
+            AndroidOperationalJournal.record(
+                AndroidOperationalEvent.FIRST_PROVIDER_QA, AndroidOperationalOutcome.FAILED, firstProviderQa = reason,
+            )
         }
 
         private fun queueFirstProviderQaProbe(profileDigest: String, request: String, server: CommandServer?,
             configJson: String): Boolean {
-            val owner = runtimeOwner ?: run { logFirstProviderQaControl("probe_owner_missing"); return false }
-            val session = owner.activeRuntimeSession ?: run { logFirstProviderQaControl("probe_session_missing"); return false }
-            val content = owner.activeConfigContent ?: run { logFirstProviderQaControl("probe_profile_missing"); return false }
+            val owner = runtimeOwner ?: run {
+                recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.PROBE_OWNER_MISSING)
+                return false
+            }
+            val session = owner.activeRuntimeSession ?: run {
+                recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.PROBE_SESSION_MISSING)
+                return false
+            }
+            val content = owner.activeConfigContent ?: run {
+                recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.PROBE_PROFILE_MISSING)
+                return false
+            }
             fun current(): Boolean = runtimeOwner === owner && owner.activeRuntimeSession === session &&
                 owner.commandServer === server && owner.activeTun != null &&
                 owner.hasCompletedBoundStart(request, profileDigest) &&
                 AndroidConnectRequestOwner.serviceFor(request) === owner && AndroidConnectRequestOwner.owns(request) &&
                 AndroidRuntimeState.snapshot()["core_egress_validated"] == true
-            if (!current()) { logFirstProviderQaControl("probe_owner_changed"); return false }
+            if (!current()) {
+                recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.PROBE_OWNER_CHANGED)
+                return false
+            }
             val target = AndroidCoreEgressProbe.firstProviderQaTarget(content)
-                ?: run { logFirstProviderQaControl("probe_target_missing"); return false }
+                ?: run {
+                    recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.PROBE_TARGET_MISSING)
+                    return false
+                }
             // Configure ACK confirms installation and dispatch, not service
             // readiness. Core publishes its captured lease receipt separately.
             val queued = owner.firstProviderQaProbe.dispatch(request, true, target, server, ::current, session::execute)
-            if (!queued) { logFirstProviderQaControl("probe_dispatch_failed"); return false }
-            if (!current()) { logFirstProviderQaControl("probe_owner_changed"); return false }
+            if (!queued) {
+                recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.PROBE_DISPATCH_FAILED)
+                return false
+            }
+            if (!current()) {
+                recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.PROBE_OWNER_CHANGED)
+                return false
+            }
             val start = owner.activeConnectDeadline
-                ?: run { logFirstProviderQaControl("qa_deadline_missing"); return false }
+                ?: run {
+                    recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.QA_DEADLINE_MISSING)
+                    return false
+                }
             val proposed = runCatching {
                 val config = JSONObject(configJson)
                 val outbounds = JSONObject(content).getJSONArray("outbounds")
@@ -2571,14 +2587,20 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                     config.getString("issued_at"), config.getString("expires_at"),
                     lease.getString("issued_at"), lease.getString("new_flows_until"),
                     lease.getString("active_flows_until"))
-            }.getOrNull() ?: run { logFirstProviderQaControl("qa_deadline_invalid"); return false }
+            }.getOrNull() ?: run {
+                recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.QA_DEADLINE_INVALID)
+                return false
+            }
             val generation = owner.activeServiceCommandGeneration
             val retained = synchronized(owner.serviceCommandLock) {
                 if (!current() || owner.activeConnectDeadline !== start) null else {
                     AndroidConnectRequestOwner.retainFirstProviderQa(request, owner, profileDigest, start, proposed)
                         ?.also { owner.activeConnectDeadline = it }
                 }
-            } ?: run { logFirstProviderQaControl("qa_deadline_owner_changed"); return false }
+            } ?: run {
+                recordFirstProviderQaFailure(AndroidFirstProviderQaFailure.QA_DEADLINE_OWNER_CHANGED)
+                return false
+            }
             owner.watchConnectDeadline(session, generation, retained)
             return current()
         }
@@ -2638,11 +2660,23 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         private fun restrictRuntimeProfile(profileDigest: String, reply: (Boolean?) -> Unit,
                                            invalidateBefore: Boolean = false,
                                            connectRequestId: String? = null,
-                                           onUnconfirmed: ((String) -> Unit)? = null,
+                                           onUnconfirmed: ((AndroidFirstProviderQaFailure) -> Unit)? = null,
                                            revoke: (CommandServer) -> Boolean?) {
-            if (!Regex("^[a-f0-9]{64}$").matches(profileDigest)) { onUnconfirmed?.invoke("profile_invalid"); reply(null); return }
-            val owner = runtimeOwner ?: run { onUnconfirmed?.invoke("owner_missing"); reply(null); return }
-            val session = owner.activeRuntimeSession ?: run { onUnconfirmed?.invoke("session_missing"); reply(null); return }
+            if (!Regex("^[a-f0-9]{64}$").matches(profileDigest)) {
+                onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.PROFILE_INVALID)
+                reply(null)
+                return
+            }
+            val owner = runtimeOwner ?: run {
+                onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.OWNER_MISSING)
+                reply(null)
+                return
+            }
+            val session = owner.activeRuntimeSession ?: run {
+                onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.SESSION_MISSING)
+                reply(null)
+                return
+            }
             val generation = owner.serviceCommandGeneration.get()
             fun ownsConnect(): Boolean = connectRequestId == null ||
                 (owner.activeConnectRequestId == connectRequestId &&
@@ -2662,28 +2696,27 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                             retainFullTunnelRestart = true))
                     val revoked = if (!reuseInvalidated || server == null || !ownsConnect()) {
                         onUnconfirmed?.invoke(when {
-                            !current -> "owner_changed_before_control"
-                            server == null -> "core_missing"
-                            !reuseInvalidated -> "reuse_invalidation_failed"
-                            else -> "owner_changed_before_core"
+                            !current -> AndroidFirstProviderQaFailure.OWNER_CHANGED_BEFORE_CONTROL
+                            server == null -> AndroidFirstProviderQaFailure.CORE_MISSING
+                            !reuseInvalidated -> AndroidFirstProviderQaFailure.REUSE_INVALIDATION_FAILED
+                            else -> AndroidFirstProviderQaFailure.OWNER_CHANGED_BEFORE_CORE
                         })
                         null
                     } else try {
                         revoke(server).also {
-                            if (it == null) onUnconfirmed?.invoke("core_reply_missing")
-                            else if (!it) onUnconfirmed?.invoke("core_declined")
+                            if (it == null) onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.CORE_REPLY_MISSING)
+                            else if (!it) onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.CORE_DECLINED)
                         }
                     } catch (error: InvocationTargetException) {
-                        val code = error.targetException?.message
-                        val known = setOf("smart_access_runtime_control_invalid", "smart_access_runtime_control_conflict",
-                            "smart_access_runtime_control_expired", "smart_access_runtime_control_transport_unavailable",
-                            "smart_access_runtime_unavailable", "smart_access_restriction_storage_unavailable",
-                            "smart_access_restriction_storage_invalid", "smart_access_restriction_binding_invalid",
-                            "smart_access_restriction_recovery_required")
-                        onUnconfirmed?.invoke(if (code in known) code!! else "core_exception")
+                        onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.fromCoreMessage(error.targetException?.message))
                         null
-                    } catch (_: ReflectiveOperationException) { onUnconfirmed?.invoke("core_reflection_unavailable"); null }
-                      catch (_: LinkageError) { onUnconfirmed?.invoke("core_linkage_unavailable"); null }
+                    } catch (_: ReflectiveOperationException) {
+                        onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.CORE_REFLECTION_UNAVAILABLE)
+                        null
+                    } catch (_: LinkageError) {
+                        onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.CORE_LINKAGE_UNAVAILABLE)
+                        null
+                    }
                     val result = if (revoked == true && !invalidateBefore) {
                         // The live Core already tightened admission. Prevent a
                         // later tile/service restart from recreating withdrawn rules
@@ -2694,11 +2727,14 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                         val currentReply = runtimeOwner === owner && owner.ownsRuntimeSession(session) &&
                             owner.serviceCommandGeneration.get() == generation &&
                             owner.activeStartupProfileDigest == profileDigest && owner.activeStartupCommitted && ownsConnect()
-                        if (!currentReply) onUnconfirmed?.invoke("owner_changed_after_control")
+                        if (!currentReply) onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.OWNER_CHANGED_AFTER_CONTROL)
                         reply(if (currentReply) result else null)
                     }
                 }
-            } catch (_: java.util.concurrent.RejectedExecutionException) { onUnconfirmed?.invoke("executor_unavailable"); reply(null) }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                onUnconfirmed?.invoke(AndroidFirstProviderQaFailure.EXECUTOR_UNAVAILABLE)
+                reply(null)
+            }
         }
 
         private const val NOTIFICATION_CHANNEL_ID = "pokrov-runtime-private-v2"

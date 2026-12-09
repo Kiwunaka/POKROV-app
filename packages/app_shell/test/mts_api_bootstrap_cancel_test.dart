@@ -60,6 +60,7 @@ void main() {
     addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
     final client = _TimeoutThenProxyClient(1);
     final bootstrapper = AppFirstRuntimeBootstrapper(httpClientFactory: () => client,
+      mtsApiBootstrap: const (boardUrl: 'https://mts.example.invalid/bootstrap', publicKey: 'synthetic-fixture'),
       supportDirectoryResolver: () async => directory, sessionSecretStore: MemoryAppFirstSessionSecretStore(),
       maxRequestAttempts: 1);
     final cancelled = Completer<void>();

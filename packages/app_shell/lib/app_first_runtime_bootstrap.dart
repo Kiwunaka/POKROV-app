@@ -8,7 +8,6 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart' show Sha256;
 
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
@@ -1284,53 +1283,6 @@ class ManagedProfileTimeout extends TimeoutException {
 
   final String? operation;
   final Map<String, Object>? preparation;
-}
-
-// Debug QA only: never include exception text, operations, or request material.
-void _traceBootstrap(String stage, String outcome, {
-  String reason = 'none',
-  int? status,
-  Object? error,
-  String? operationalCode,
-  bool? pairPresent,
-}) {
-  if (!kDebugMode) return;
-  final code = operationalCode ?? switch (error) {
-    BootstrapFailure() => error.operationalErrorCode,
-    SocketException() || HttpException() || TimeoutException() => 'API-002',
-    HandshakeException() => 'API-003',
-    _ => null,
-  };
-  debugPrint('POKROV_BOOTSTRAP ${jsonEncode(<String, Object?>{
-    'stage': stage,
-    'outcome': outcome,
-    'reason': reason,
-    'status': status ?? (error is BootstrapFailure ? error.statusCode : null),
-    'operationalCode': switch (code) {
-      'API-001' || 'API-002' || 'API-003' || 'API-004' || 'API-005' ||
-      'API-006' || 'API-007' || 'API-008' || 'API-009' || 'API-010' ||
-      'API-011' || 'AUTH-002' || 'AUTH-004' || 'AUTH-005' || 'AUTH-006' ||
-      'CONN-006' => code,
-      null => null,
-      _ => 'other_code',
-    },
-    'exceptionClass': switch (error) {
-      null => null,
-      BootstrapFailure() => 'BootstrapFailure',
-      MissingPluginException() => 'MissingPluginException',
-      PlatformException() => 'PlatformException',
-      FileSystemException() => 'FileSystemException',
-      FormatException() => 'FormatException',
-      SocketException() => 'SocketException',
-      HttpException() => 'HttpException',
-      HandshakeException() => 'HandshakeException',
-      TimeoutException() => 'TimeoutException',
-      StateError() => 'StateError',
-      ArgumentError() => 'ArgumentError',
-      _ => 'other_exception',
-    },
-    if (pairPresent != null) 'pairPresent': pairPresent,
-  })}');
 }
 
 Map<String, dynamic> _clientMap(Object? value) {
@@ -3211,6 +3163,10 @@ class AppFirstRuntimeBootstrapper
   AppFirstRuntimeBootstrapper({
     String apiBaseUrl = 'https://app.pokrov.space',
     List<String>? apiFallbackBaseUrls,
+    ({String boardUrl, String publicKey}) mtsApiBootstrap = const (
+      boardUrl: String.fromEnvironment('POKROV_MTS_BOOTSTRAP_BOARD'),
+      publicKey: String.fromEnvironment('POKROV_MTS_BOOTSTRAP_PUBLIC_KEY'),
+    ),
     String managedCatalogClientRelease = '$pokrovClientVersion+$pokrovClientBuildNumber',
     Future<Directory> Function()? supportDirectoryResolver,
     HttpClient Function()? httpClientFactory,
@@ -3235,6 +3191,7 @@ class AppFirstRuntimeBootstrapper
     SmartAccessPolicyStore? smartAccessPolicyStore,
     OfflineInvitationReceiver? invitationReceiver,
   })  : apiBaseUrl = _normalizeApiBaseUrl(apiBaseUrl),
+        _mtsApiBootstrap = mtsApiBootstrap,
         _managedCatalogClientRelease = managedCatalogClientRelease,
         _apiBaseUrls = _buildApiBaseUrls(
           apiBaseUrl,
@@ -3266,6 +3223,7 @@ class AppFirstRuntimeBootstrapper
   }
 
   final String apiBaseUrl;
+  final ({String boardUrl, String publicKey}) _mtsApiBootstrap;
   final String _managedCatalogClientRelease;
   final List<String> _apiBaseUrls;
   final Future<Directory> Function() _supportDirectoryResolver;
@@ -7295,17 +7253,8 @@ class AppFirstRuntimeBootstrapper
       return null;
     }
 
-    _traceBootstrap('state_load', 'begin', reason: 'state_read');
-    Object? decoded;
-    try {
-      decoded = jsonDecode(await file.readAsString());
-    } on Object catch (error) {
-      _traceBootstrap('state_load', 'fail', reason: 'state_read', error: error);
-      rethrow;
-    }
+    final decoded = jsonDecode(await file.readAsString());
     if (decoded is! Map) {
-      _traceBootstrap('state_load', 'fail', reason: 'state_not_object',
-        operationalCode: 'API-008');
       throw const BootstrapFailure(
         'This device needs to be set up again before it can connect.',
       );
@@ -7323,19 +7272,10 @@ class AppFirstRuntimeBootstrapper
     // A persisted path is untrusted input. Validate it before reading secrets
     // or allowing any authenticated route-policy/profile request.
     _validatedManagedManifestPath(parsed.managedManifestPath);
-    AppFirstSessionCredentials? securePair;
-    try {
-      securePair = await _sessionSecretStore.readSessionPair(
-        hostPlatform: hostPlatform,
-        installId: parsed.installId,
-      );
-    } on Object catch (error) {
-      _traceBootstrap('pair_persist', 'fail', reason: 'secure_read', error: error);
-      rethrow;
-    }
-    _traceBootstrap('pair_persist', 'readback', reason: 'secure_read',
-      pairPresent: securePair != null && securePair.hasAccessToken &&
-        securePair.refreshToken.trim().isNotEmpty);
+    final securePair = await _sessionSecretStore.readSessionPair(
+      hostPlatform: hostPlatform,
+      installId: parsed.installId,
+    );
     if (allowMissingSession) {
       // Recovery reads the saved install without provisioning or repairing it.
       return parsed.copyWith(
@@ -7381,8 +7321,6 @@ class AppFirstRuntimeBootstrapper
       return migrated;
     }
     if (parsed.expectsSecureSessionToken) {
-      _traceBootstrap('state_load', 'fail', reason: 'expected_pair_absent',
-        operationalCode: 'API-008');
       throw const BootstrapFailure(
         'Сохраненная сессия устройства недоступна. Используй почту или код, '
         'чтобы восстановить доступ.',
@@ -7419,48 +7357,28 @@ class AppFirstRuntimeBootstrapper
         (_invitationReceiver?.now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
     _invitationDeferInitialization ??= Future<void>.value();
     _notifyTransportSelectionSessionWrite(file, state);
-    var reason = 'state_write';
-    try {
-      await file.parent.create(recursive: true);
-      reason = state.sessionToken.trim().isNotEmpty ? 'secure_write' : 'secure_delete';
-      _traceBootstrap('pair_persist', 'begin', reason: reason);
-      if (state.sessionToken.trim().isNotEmpty) {
-        await _sessionSecretStore.writeSessionPair(
-          hostPlatform: hostPlatform,
-          installId: state.installId,
-          pair: AppFirstSessionCredentials(
-            accessToken: state.sessionToken,
-            refreshToken: state.refreshToken,
-          ),
-        );
-        _traceBootstrap('pair_persist', 'ok', reason: reason,
-          pairPresent: state.refreshToken.trim().isNotEmpty);
-      } else {
-        await _sessionSecretStore.deleteSessionToken(
-          hostPlatform: hostPlatform,
-          installId: state.installId,
-        );
-        _traceBootstrap('pair_persist', 'ok', reason: reason, pairPresent: false);
-      }
-      reason = 'state_write';
-      await _stateFileWriter(file, jsonEncode(state.toJson()));
-      _rememberRuntimeStatsBinding(hostPlatform, state);
-      _traceBootstrap('pair_persist', 'ok', reason: reason);
-    } on Object catch (error) {
-      _traceBootstrap('pair_persist', 'fail', reason: reason, error: error);
-      rethrow;
+    await file.parent.create(recursive: true);
+    if (state.sessionToken.trim().isNotEmpty) {
+      await _sessionSecretStore.writeSessionPair(
+        hostPlatform: hostPlatform,
+        installId: state.installId,
+        pair: AppFirstSessionCredentials(
+          accessToken: state.sessionToken,
+          refreshToken: state.refreshToken,
+        ),
+      );
+    } else {
+      await _sessionSecretStore.deleteSessionToken(
+        hostPlatform: hostPlatform,
+        installId: state.installId,
+      );
     }
+    await _stateFileWriter(file, jsonEncode(state.toJson()));
+    _rememberRuntimeStatsBinding(hostPlatform, state);
   }
 
   Future<File> _stateFile(HostPlatform hostPlatform) async {
-    Directory supportDirectory;
-    _traceBootstrap('state_load', 'begin', reason: 'support_directory');
-    try {
-      supportDirectory = await _supportDirectoryResolver();
-    } on Object catch (error) {
-      _traceBootstrap('state_load', 'fail', reason: 'support_directory', error: error);
-      rethrow;
-    }
+    final supportDirectory = await _supportDirectoryResolver();
     return File(
       '${supportDirectory.path}${Platform.pathSeparator}'
       'app-first-session-${hostPlatform.name}.json',
@@ -7578,8 +7496,6 @@ class AppFirstRuntimeBootstrapper
     final managedManifest = _readMap(provisioning['managed_manifest']);
     final pair = _sessionPairFromResponse(response);
     if (pair == null) {
-      _traceBootstrap('trial_response', 'fail', reason: 'trial_pair_absent',
-        operationalCode: 'API-008');
       throw const BootstrapFailure(
         'POKROV не смог завершить подготовку устройства.',
       );
@@ -7592,7 +7508,6 @@ class AppFirstRuntimeBootstrapper
           response['account_id'],
     );
     final managedManifestPath = _readText(managedManifest['url']);
-    _traceBootstrap('trial_response', 'ok');
 
     final file = await _stateFile(hostPlatform);
     return _withAppFirstStateFileLock(file, () async {
@@ -8074,8 +7989,6 @@ class AppFirstRuntimeBootstrapper
         uri.fragment.isNotEmpty ||
         uri.path != _defaultManagedManifestPath ||
         !hasSafeQuery) {
-      _traceBootstrap('managed_response', 'fail', reason: 'managed_path_invalid',
-        operationalCode: 'API-008');
       throw const BootstrapFailure(
         'Не удалось прочитать сохранённые настройки VPN. Обнови доступ и попробуй подключиться снова.',
         operation: 'managed_profile', apiFailureKind: 'managed_path_invalid',
@@ -8486,11 +8399,9 @@ class AppFirstRuntimeBootstrapper
     try {
       decoded = payload is String ? jsonDecode(payload) : payload;
     } on FormatException {
-      _traceBootstrap('managed_response', 'fail', reason: 'config_json_syntax', operationalCode: 'API-008');
       throw const BootstrapFailure(message, apiFailureKind: 'config_json_syntax');
     }
     if (decoded is! Map) {
-      _traceBootstrap('managed_response', 'fail', reason: 'config_not_object', operationalCode: 'API-008');
       throw const BootstrapFailure(message, apiFailureKind: 'config_not_object');
     }
     return _readMap(decoded);
@@ -8672,8 +8583,6 @@ class AppFirstRuntimeBootstrapper
         .where((tag) => tag.isNotEmpty)
         .toList(growable: false);
     if (outbounds.isEmpty && awgEndpointTags.isEmpty) {
-      _traceBootstrap('managed_response', 'fail', reason: 'vpn_outbounds_missing',
-        operationalCode: 'API-008');
       throw const BootstrapFailure(
         'The connection details for this device were incomplete.',
       );
@@ -8703,8 +8612,6 @@ class AppFirstRuntimeBootstrapper
         awgEndpointTags.isEmpty &&
         selectorTag == null &&
         urlTestTag == null) {
-      _traceBootstrap('managed_response', 'fail', reason: 'vpn_path_missing',
-        operationalCode: 'API-008');
       throw const BootstrapFailure(
         'В настройках VPN нет доступного маршрута. Попробуй «Авто» или выбери другую локацию.',
         apiFailureKind: 'vpn_path_missing',
@@ -10850,8 +10757,8 @@ class AppFirstRuntimeBootstrapper
       maximumResponseBytes: maximumResponseBytes, allowRetries: retries,
       responseDecoder: responseDecoder, requireHttps: requireHttps,
       onProgress: onProgress, waitForRetry: waitForRetry, onResponse: onResponse);
-    const board = String.fromEnvironment('POKROV_MTS_BOOTSTRAP_BOARD');
-    const key = String.fromEnvironment('POKROV_MTS_BOOTSTRAP_PUBLIC_KEY');
+    final board = _mtsApiBootstrap.boardUrl;
+    final key = _mtsApiBootstrap.publicKey;
     final eligible = hostPlatform == HostPlatform.android && path.startsWith('/api/') &&
         _ownedApiHosts.contains(Uri.parse(apiBaseUrl).host) && board.isNotEmpty && key.isNotEmpty;
     void useProxy(int port) {
@@ -10942,19 +10849,12 @@ class AppFirstRuntimeBootstrapper
     final operation = '$method $path';
     final retryable = allowRetries && method.trim().toUpperCase() == 'GET';
     final attemptLimit = retryable ? maxRequestAttempts : 1;
-    final traceStage = switch ((method, path.split('?').first)) {
-      ('POST', '/api/client/session/start-trial') => 'trial_http',
-      ('POST', '/api/client/route-policy') => 'route_policy',
-      ('GET', '/api/client/profile/managed') => 'managed_http',
-      _ => null,
-    };
-    final managedProfileRequest = traceStage == 'managed_http';
+    final managedProfileRequest =
+        method == 'GET' && path.split('?').first == _defaultManagedManifestPath;
     for (var attempt = 0; attempt < attemptLimit; attempt += 1) {
       Uri? requestUri;
-      int? traceStatus;
+      int? observedHttpStatus;
       String? requestId;
-      var traceReason = 'request';
-      if (traceStage != null) _traceBootstrap(traceStage, 'begin');
       try {
         onProgress?.call('api_origin', null);
         final selectedBaseUrl = await _resolveApiBaseUrl(
@@ -11005,20 +10905,12 @@ class AppFirstRuntimeBootstrapper
             requestTimeoutOverride ?? requestTimeout;
         onProgress?.call('http_headers', null);
         final response = await request.close().timeout(effectiveRequestTimeout);
-        traceStatus = response.statusCode;
+        observedHttpStatus = response.statusCode;
         final responseRequestIds = response.headers['X-Request-ID'];
         final responseRequestId = responseRequestIds?.length == 1 ? responseRequestIds!.single : null;
         requestId = PortalCorrelationScope.isValid(responseRequestId) ? responseRequestId : null;
-        onResponse?.call(traceStatus, requestId);
-        onProgress?.call('http_body', traceStatus);
-        if (traceStage != null) {
-          _traceBootstrap(traceStage, 'response', status: traceStatus,
-            reason: response.statusCode >= 200 && response.statusCode < 300
-              ? 'none' : _bootstrapHttpReason(response),
-            operationalCode: response.statusCode >= 200 && response.statusCode < 300
-              ? null : OperationalFailureMapper.portal(statusCode: traceStatus,
-                  platformCode: _platformErrorCode(response)));
-        }
+        onResponse?.call(observedHttpStatus, requestId);
+        onProgress?.call('http_body', observedHttpStatus);
         final bytes = await _readBoundedResponseBytes(
           response,
           maxBytes: maximumResponseBytes,
@@ -11029,7 +10921,6 @@ class AppFirstRuntimeBootstrapper
         if (response.statusCode < 200 || response.statusCode >= 300 ||
             (method == 'POST' && path == '/api/client/runtime/stats' &&
                 response.statusCode != HttpStatus.ok)) {
-          traceReason = _bootstrapHttpReason(response);
           final smartAccessDenial = switch ((response.statusCode, method, requestUri.path)) {
             (HttpStatus.forbidden, 'GET', '/api/client/smart-access/providers') => (
               code: 'smart_access_access_denied',
@@ -11080,19 +10971,14 @@ class AppFirstRuntimeBootstrapper
             throw failure;
           }
           lastFailure = failure;
-          if (traceStage != null) _traceBootstrap(traceStage, 'fail',
-            reason: traceReason, status: traceStatus, error: failure);
           onProgress?.call('http_retry', null);
           await (waitForRetry ?? _delayScheduler)(_retryDelayForAttempt(attempt));
           continue;
         }
 
-        traceReason = 'json_decode';
         if (responseDecoder != null) return responseDecoder(text);
 
         if (!managedProfileRequest && text.trim().isEmpty) {
-          if (traceStage != null) _traceBootstrap(traceStage, 'ok',
-            reason: 'empty_body', status: traceStatus);
           return const <String, dynamic>{};
         }
 
@@ -11101,24 +10987,20 @@ class AppFirstRuntimeBootstrapper
           decoded = jsonDecode(text);
         } on FormatException {
           if (!managedProfileRequest) rethrow;
-          traceReason = 'json_syntax';
           throw BootstrapFailure(
             'Не удалось прочитать ответ с настройками VPN. Попробуй подключиться ещё раз.',
             operation: operation, operationalCode: 'API-008',
-            apiFailureKind: 'response_json_syntax', observedHttpStatus: traceStatus, requestId: requestId,
+            apiFailureKind: 'response_json_syntax', observedHttpStatus: observedHttpStatus, requestId: requestId,
           );
         }
         if (decoded is Map<String, dynamic>) {
-          if (traceStage != null) _traceBootstrap(traceStage, 'ok', status: traceStatus);
           return decoded;
         }
         if (decoded is Map) {
-          if (traceStage != null) _traceBootstrap(traceStage, 'ok', status: traceStatus);
           return decoded.map(
             (key, value) => MapEntry(key.toString(), value),
           );
         }
-        traceReason = 'json_not_object';
         throw BootstrapFailure(
           managedProfileRequest
               ? 'Сервис прислал настройки VPN в неожиданном формате. Попробуй подключиться ещё раз.'
@@ -11126,18 +11008,16 @@ class AppFirstRuntimeBootstrapper
           operation: operation,
           operationalCode: 'API-008',
           apiFailureKind: managedProfileRequest ? 'response_json_not_object' : null,
-          observedHttpStatus: traceStatus, requestId: requestId,
+          observedHttpStatus: observedHttpStatus, requestId: requestId,
         );
       } on SocketException catch (error) {
-        if (traceStage != null) _traceBootstrap(traceStage, 'fail',
-          reason: traceReason, status: traceStatus, error: error);
         _invalidateApiBaseUrl(requestUri);
         final failure = BootstrapFailure(
           'Не удалось связаться с сервисом. Проверь сеть и попробуй ещё раз.',
           operation: operation,
           operationalCode: 'API-002',
           apiFailureKind: 'request_socket',
-          observedHttpStatus: traceStatus,
+          observedHttpStatus: observedHttpStatus,
           requestId: requestId,
           osErrorCode: error.osError?.errorCode,
         );
@@ -11146,8 +11026,6 @@ class AppFirstRuntimeBootstrapper
         }
         lastFailure = failure;
       } on HttpException catch (error) {
-        if (traceStage != null) _traceBootstrap(traceStage, 'fail',
-          reason: traceReason, status: traceStatus, error: error);
         _invalidateApiBaseUrl(requestUri);
         final failure = BootstrapFailure(
           'Не удалось связаться с сервисом. Проверь сеть и попробуй ещё раз.',
@@ -11155,32 +11033,28 @@ class AppFirstRuntimeBootstrapper
           operationalCode: 'API-002',
           apiFailureKind: 'request_http',
           proxyConnectFailure: _isProxyConnectFailure(error),
-          observedHttpStatus: traceStatus,
+          observedHttpStatus: observedHttpStatus,
           requestId: requestId,
         );
         if (attempt >= attemptLimit - 1) {
           throw failure;
         }
         lastFailure = failure;
-      } on HandshakeException catch (error) {
-        if (traceStage != null) _traceBootstrap(traceStage, 'fail',
-          reason: traceReason, status: traceStatus, error: error);
+      } on HandshakeException {
         _invalidateApiBaseUrl(requestUri);
         final failure = BootstrapFailure(
           'Не удалось безопасно подключиться к сервису. Проверь дату, время и интернет.',
           operation: operation,
           operationalCode: 'API-003',
           apiFailureKind: 'request_tls',
-          observedHttpStatus: traceStatus,
+          observedHttpStatus: observedHttpStatus,
           requestId: requestId,
         );
         if (attempt >= attemptLimit - 1) {
           throw failure;
         }
         lastFailure = failure;
-      } on TimeoutException catch (error) {
-        if (traceStage != null) _traceBootstrap(traceStage, 'fail',
-          reason: traceReason, status: traceStatus, error: error);
+      } on TimeoutException {
         _invalidateApiBaseUrl(requestUri);
         final failure = BootstrapFailure(
           'Сервис не ответил вовремя. Попробуй ещё раз.',
@@ -11188,7 +11062,7 @@ class AppFirstRuntimeBootstrapper
           operation: operation,
           operationalCode: 'API-002',
           apiFailureKind: 'request_timeout',
-          observedHttpStatus: traceStatus,
+          observedHttpStatus: observedHttpStatus,
           requestId: requestId,
         );
         if (attempt >= attemptLimit - 1) {
@@ -11196,17 +11070,11 @@ class AppFirstRuntimeBootstrapper
         }
         lastFailure = failure;
       } on BootstrapFailure catch (error) {
-        if (traceStage != null) _traceBootstrap(traceStage, 'fail',
-          reason: traceReason, status: traceStatus, error: error);
         if (managedProfileRequest && error.operationalCode == 'API-010') {
           throw BootstrapFailure('Ответ с настройками VPN слишком большой. Попробуй подключиться ещё раз.',
             operation: operation, operationalCode: 'API-010',
-            observedHttpStatus: traceStatus, requestId: requestId);
+            observedHttpStatus: observedHttpStatus, requestId: requestId);
         }
-        rethrow;
-      } on Object catch (error) {
-        if (traceStage != null) _traceBootstrap(traceStage, 'fail',
-          reason: traceReason, status: traceStatus, error: error);
         rethrow;
       }
 
@@ -11251,7 +11119,6 @@ class AppFirstRuntimeBootstrapper
     int? securityHttpStatus;
     var lastProxyConnectFailure = false;
     for (final candidate in _apiBaseUrls) {
-      _traceBootstrap('origin_probe', 'begin');
       int? observedHttpStatus;
       try {
         final request = await client.getUrl(
@@ -11268,7 +11135,6 @@ class AppFirstRuntimeBootstrapper
         );
         final response = await request.close().timeout(requestTimeout);
         observedHttpStatus = response.statusCode;
-        _traceBootstrap('origin_probe', 'response', status: response.statusCode);
         final contentType = response.headers.contentType;
         final bytes = await _readBoundedResponseBytes(
           response,
@@ -11288,9 +11154,6 @@ class AppFirstRuntimeBootstrapper
             securityFailureKind = 'origin_http_status';
             securityHttpStatus = observedHttpStatus;
           }
-          _traceBootstrap('origin_probe', 'fail', status: response.statusCode,
-            reason: contentType?.mimeType.toLowerCase() != 'application/json'
-              ? 'content_type' : 'http_status');
           continue;
         }
         final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
@@ -11299,15 +11162,11 @@ class AppFirstRuntimeBootstrapper
           lastHttpStatus = observedHttpStatus;
           lastOsErrorCode = null;
           lastProxyConnectFailure = false;
-          _traceBootstrap('origin_probe', 'fail', reason: 'json_not_object',
-            status: response.statusCode);
           continue;
         }
         _activeApiBaseUrl = candidate;
-        _traceBootstrap('origin_probe', 'ok', status: response.statusCode);
         return candidate;
       } on Object catch (error) {
-        _traceBootstrap('origin_probe', 'fail', error: error);
         if (error is! SocketException &&
             error is! HttpException &&
             error is! HandshakeException &&
@@ -11513,21 +11372,6 @@ class AppFirstRuntimeBootstrapper
       // Error pages without a JSON reason keep their original HTTP status.
     }
     return validHeader ? normalized : '';
-  }
-
-  String _bootstrapHttpReason(HttpClientResponse response) {
-    return switch (_platformErrorCode(response)) {
-      'auth_session_expired' => 'auth_session_expired',
-      'fresh_auth_required' => 'fresh_auth_required',
-      'device_recovery_required' => 'device_recovery_required',
-      'device_limit_exceeded' => 'device_limit_exceeded',
-      'account_restricted' => 'account_restricted',
-      'acquisition_expired' => 'acquisition_expired',
-      'acquisition_replayed' => 'acquisition_replayed',
-      'node_capacity_exhausted' => 'node_capacity_exhausted',
-      '' => 'http_status',
-      _ => 'other_platform_code',
-    };
   }
 
   Duration _retryDelayForAttempt(int attempt) {
@@ -13166,8 +13010,6 @@ int _appFirstBootstrapSchemaVersion(Map<String, dynamic> json) {
   if (version is int && version == _appFirstBootstrapStateVersion) {
     return version;
   }
-  _traceBootstrap('state_load', 'fail', reason: 'state_schema',
-    operationalCode: 'API-008');
   throw const BootstrapFailure(
     'Эта версия POKROV не может безопасно прочитать сохраненное состояние. '
     'Обнови приложение или восстанови совместимую версию.',

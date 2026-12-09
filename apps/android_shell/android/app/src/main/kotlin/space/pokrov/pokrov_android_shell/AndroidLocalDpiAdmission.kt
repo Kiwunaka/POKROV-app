@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.SystemClock
-import android.util.Log
 import org.json.JSONObject
 import space.pokrov.core.libbox.CommandServer
 import space.pokrov.core.libbox.Libbox
@@ -16,10 +15,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-
-internal fun logLocalDpiDiagnostic(code: String) {
-    Log.i("POKROV-LocalDPI", code)
-}
 
 internal data class LocalDpiVpnOutbound(
     val tag: String,
@@ -122,6 +117,8 @@ internal class AndroidLocalDpiAdmission private constructor(
     @Volatile private var switchingStrategy = false
     private val expiry = Runnable { close() }
 
+    private fun recordDiagnostic(code: String) = AndroidOperationalJournal.recordLocalDpi(child.generation, code)
+
     private fun current(): Boolean {
         val now = Instant.now()
         return child.isActive() && ownerCurrent() &&
@@ -137,7 +134,7 @@ internal class AndroidLocalDpiAdmission private constructor(
             }
         }
     } catch (failure: Exception) {
-        logLocalDpiDiagnostic("native_start=failed")
+        recordDiagnostic("native_start=failed")
         throw failure
     }
 
@@ -157,11 +154,11 @@ internal class AndroidLocalDpiAdmission private constructor(
         holders = captured
         child.onCancel(captured::close)
         if (!runCatching { captured.capture(tags) }.getOrDefault(false)) {
-            logLocalDpiDiagnostic("holder_capture=failed")
+            recordDiagnostic("holder_capture=failed")
             close()
             return
         }
-        logLocalDpiDiagnostic("holder_capture=ok")
+        recordDiagnostic("holder_capture=ok")
         if (!child.execute {
             val started = SystemClock.elapsedRealtime()
             val budget = proofBudgetMillis()
@@ -193,34 +190,32 @@ internal class AndroidLocalDpiAdmission private constructor(
                             // after Core start, immediately before any proof.
                             when {
                                 !verifyAuthority(metadata, service, host) -> {
-                                    logLocalDpiDiagnostic("proof=authority_rejected")
+                                    recordDiagnostic("proof=authority_rejected")
                                     false
                                 }
                                 !current() || !serverCurrent() -> {
-                                    logLocalDpiDiagnostic("proof=scope_inactive")
+                                    recordDiagnostic("proof=scope_inactive")
                                     false
                                 }
                                 else -> {
                                     val address = resolve(host, ::serviceRemaining)
                                     if (address == null) {
-                                        logLocalDpiDiagnostic("proof=address_unavailable")
+                                        recordDiagnostic("proof=address_unavailable")
                                         false
                                     } else {
-                                        val proved = runtime!!.proveService(host, address, ::serviceRemaining,
+                                        runtime!!.proveService(host, address, ::serviceRemaining,
                                             service == "youtube" && host == "www.youtube.com")
-                                        if (!proved) logLocalDpiDiagnostic("proof=transport_failed")
-                                        proved
                                     }
                                 }
                             }
                         }
                         if (!passed) {
-                            logLocalDpiDiagnostic("proof=not_admitted")
+                            recordDiagnostic("proof=not_admitted")
                         } else if (!runtime!!.markAdmitted()) {
-                            logLocalDpiDiagnostic("proof=owner_changed")
+                            recordDiagnostic("proof=owner_changed")
                             captured.withdrawService(service)
                         } else {
-                            logLocalDpiDiagnostic("proof=admitted")
+                            recordDiagnostic("proof=admitted")
                         }
                     }
                     if (captured.hasAdmission()) {
@@ -230,14 +225,14 @@ internal class AndroidLocalDpiAdmission private constructor(
                         return@execute
                     }
                 }
-                logLocalDpiDiagnostic("proof=exhausted")
+                recordDiagnostic("proof=exhausted")
                 close()
             } catch (_: Exception) {
-                logLocalDpiDiagnostic("proof=exception")
+                recordDiagnostic("proof=exception")
                 close()
             }
         }) {
-            logLocalDpiDiagnostic("proof=worker_unavailable")
+            recordDiagnostic("proof=worker_unavailable")
             close()
         }
     }
@@ -246,7 +241,11 @@ internal class AndroidLocalDpiAdmission private constructor(
 
     fun observationSummary(): String? = holders?.observationSummary()
 
-    fun finalObservationSummary(): String? = holders?.finalObservationSummary()
+    fun recordFinalObservation() {
+        holders?.finalObservation()?.let {
+            AndroidOperationalJournal.recordLocalDpi(child.generation, AndroidLocalDpiDiagnostic.sessionEnd(it))
+        }
+    }
 
     private fun resolve(host: String, remaining: () -> Int): InetAddress? {
         if (!current() || remaining() <= 0) return null
@@ -271,11 +270,6 @@ internal class AndroidLocalDpiAdmission private constructor(
     override fun close() { child.close() }
 
     companion object {
-        private fun unavailable(code: String): AndroidLocalDpiAdmission? {
-            logLocalDpiDiagnostic(code)
-            return null
-        }
-
         private val modeVerifier by lazy {
             try {
                 Libbox::class.java.getMethod("verifyLocalDpiCatalogMode",
@@ -310,7 +304,11 @@ internal class AndroidLocalDpiAdmission private constructor(
         fun prepare(context: Context, config: JSONObject, metadata: JSONObject?, parent: AndroidLifecycleTaskScope,
                     ownsProfile: () -> Boolean, protect: (Int) -> Boolean, handler: Handler,
                     proofBudgetMillis: () -> Int, onNaiveFallback: () -> Unit): AndroidLocalDpiAdmission? {
-            if (metadata == null) return unavailable("prepare=metadata_absent")
+            fun unavailable(code: String): AndroidLocalDpiAdmission? {
+                AndroidOperationalJournal.recordLocalDpi(parent.generation, code)
+                return null
+            }
+            if (metadata == null) return null
             if (!BuildConfig.POKROV_ROUTING_CATALOG_ENABLED) return unavailable("prepare=build_disabled")
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return unavailable("prepare=android_unsupported")
             if (BuildConfig.POKROV_ROUTING_CATALOG_KEY_ID.isEmpty() ||
@@ -339,7 +337,7 @@ internal class AndroidLocalDpiAdmission private constructor(
                 val serviceIDs = wanted.keys().asSequence().toSet()
                 val finalTag = route.optString("final")
                 fun reportFallback(reason: String) {
-                    logLocalDpiDiagnostic(reason)
+                    AndroidOperationalJournal.recordLocalDpi(parent.generation, reason)
                     if (reason == "fallback=type_naive") onNaiveFallback()
                 }
                 if (!localDpiModeAllows(mode, serviceIDs, finalTag, vpnOutbounds, ::reportFallback))
@@ -369,7 +367,7 @@ internal class AndroidLocalDpiAdmission private constructor(
                     failureCode = "prepare=authority_exception"
                     val host = wanted.getString(service)
                     if (!verifyAuthority(metadata, service, host)) {
-                        logLocalDpiDiagnostic("prepare=authority_rejected")
+                        AndroidOperationalJournal.recordLocalDpi(parent.generation, "prepare=authority_rejected")
                         continue
                     }
                     if (domainOwners["exact" to host]?.singleOrNull() != service) continue
@@ -450,7 +448,7 @@ internal class AndroidLocalDpiAdmission private constructor(
                     .put("vpn_outbound", fallbacks.getValue(service)).put("service_id", service)
                     .put("prefer_tcp", service == "youtube"))
                 replacements.forEach { (rule, tag) -> rule.put("outbound", tag) }
-                logLocalDpiDiagnostic("prepare=ok")
+                AndroidOperationalJournal.recordLocalDpi(parent.generation, "prepare=ok")
                 return result
             } catch (_: Exception) {
                 result?.close()

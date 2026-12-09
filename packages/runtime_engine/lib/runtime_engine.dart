@@ -4417,7 +4417,11 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     final boundRequestId = _boundConnectRequestId;
     if (boundRequestId != null) {
       if (!await cancelAndConfirmConnectStopped(boundRequestId)) throw StateError('connect_cancel_unconfirmed');
-      if (hostPlatform != HostPlatform.windows) return snapshot();
+      final settled = await snapshot();
+      // Windows exact cancellation can leave the fail-closed network guard.
+      if (hostPlatform != HostPlatform.windows || !settled.protectionRetained ||
+          settled.phase == RuntimePhase.running || settled.connectionPending ||
+          _activeConnectRequestId != null) return settled;
     }
     final hostSnapshot = await _invokeHostSnapshot('runtimeEngine.disconnect');
     return hostSnapshot ?? await snapshot();

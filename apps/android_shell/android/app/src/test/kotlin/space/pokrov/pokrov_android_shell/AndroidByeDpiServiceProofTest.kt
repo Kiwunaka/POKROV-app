@@ -12,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidByeDpiServiceProofTest {
@@ -86,5 +87,21 @@ class AndroidByeDpiServiceProofTest {
         assertEquals(listOf("proof_client=uid_mismatch",
             "proof_detail stage=socks_connect_reply family=ipv4 error=rejected socks_reply=8"), reasons)
         assertEquals("ssl_handshake", localDpiProofException(SSLHandshakeException("private peer data")))
+        val proof = checkNotNull(AndroidLocalDpiDiagnostic.fromCode(reasons.last()))
+        val record = AndroidOperationalRecord("2026-10-26T04:56:49.000Z", 1,
+            AndroidOperationalEvent.LOCAL_DPI, proof.outcome, localDpi = proof).toJsonLine()
+        assertTrue(record.contains("\"stage\":\"socks_connect_reply\""))
+        assertTrue(record.contains("\"socks_reply\":8"))
+        assertFalse(record.contains("1.2.3.4"))
+        assertNull(AndroidLocalDpiDiagnostic.fromCode("${reasons.last()} target_ipv4=1.2.3.4"))
+
+        val counters = AndroidLocalDpiDiagnostic.proofCounters(
+            longArrayOf(1, 42, 43, 0, 1, 0, -1, -1, 2, -1, -1), passed = false,
+        )
+        val sample = AndroidOperationalRecord("2026-10-26T04:56:49.000Z", 2,
+            AndroidOperationalEvent.LOCAL_DPI, counters.outcome, localDpi = counters).toJsonLine()
+        assertTrue(sample.contains("\"upstream_tx\":43"))
+        assertTrue(sample.contains("\"tcp_total_retrans\":2"))
+        assertFalse(sample.contains("tcp_bytes_acked"))
     }
 }

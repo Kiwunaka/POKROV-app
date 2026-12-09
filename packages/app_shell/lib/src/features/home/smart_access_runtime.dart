@@ -63,6 +63,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
       try {
         final native = await (engine as RuntimeSmartAccessBackgroundControl)
             .readSmartAccessLeases(qa.profileDigest!).timeout(_actionTimeout);
+        if (!identical(_activeFirstProviderQa?.permit, qa.permit)) return null;
         final selection = native.selections[qa.permit.serviceId];
         if (!current() || native.leaseIds.length != 1 || !native.leaseIds.contains(leaseId) || selection?.leaseId != leaseId) {
           _firstProviderQaProofClosed = true;
@@ -75,10 +76,8 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
             if (proof != null && proof.status == 'failure' && proof.leaseId == leaseId &&
                 proof.startedAtMs >= issuedAt &&
                 proof.completedAtMs! <= DateTime.now().toUtc().millisecondsSinceEpoch) {
-              _firstProviderQaControlDiagnostic = {
-                ...?_firstProviderQaControlDiagnostic,
-                ..._firstProviderQaProbeFailure(proof),
-              };
+              // Keep live evidence with this Connect, alongside the readiness pass.
+              _firstProviderQaReadiness = proof;
             }
             _firstProviderQaProofClosed = true;
           } else if (proof?.hasCompletedStagePasses == true && selection.available && proof!.leaseId == leaseId) {
@@ -90,12 +89,17 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
             }
           }
         }
-      } on Object { _firstProviderQaProofClosed = true; }
+      } on Object {
+        if (identical(_activeFirstProviderQa?.permit, qa.permit)) _firstProviderQaProofClosed = true;
+      }
     }
     if (!identical(_activeFirstProviderQa?.permit, qa.permit)) return null;
-    final proof = _firstProviderQaProofClosed ? null : _firstProviderQaReadiness;
+    final readiness = _firstProviderQaReadiness;
+    final proof = _firstProviderQaProofClosed ? null : readiness;
     return Map.unmodifiable({
       ...?_firstProviderQaControlDiagnostic,
+      if (_firstProviderQaProofClosed && readiness?.status == 'failure' && current())
+        ..._firstProviderQaProbeFailure(readiness!),
       'permit_id': qa.permit.permitId, 'service_id': qa.permit.serviceId, 'candidate_ref': qa.permit.payload['candidate_ref'],
       'lease_id': leaseId, 'runtime_scope_sha256': qa.permit.grant.runtimeScopeSha256,
       'profile_digest': qa.profileDigest, 'generation': qa.generation, 'profile_revision': qa.profileRevision,

@@ -82,10 +82,8 @@ class ConnectionManager extends ChangeNotifier {
       _candidateRankerReady = candidateRankerShadow.then((observer) {
         if (_disposed) return;
         _candidateSelector.rankerShadow = observer;
-        debugPrint('POKROV_RANKER shadow_ready');
       }).catchError((Object _) {
         _candidateRankerLoadFailed = true;
-        debugPrint('POKROV_RANKER shadow_load_failed');
       });
     }
     _selectedRouteMode = appContext.runtimeProfile.defaultRouteMode;
@@ -1001,15 +999,22 @@ class ConnectionManager extends ChangeNotifier {
     _update(() => _activePhase = ConnectionPhase.disconnecting);
     try {
       var stopped = await _withRuntimeActionTimeout('disconnect', () async {
-        if (requestId == null) return _runtimeEngine.disconnect();
+        final engine = _runtimeEngine;
+        if (requestId == null) return engine.disconnect();
+        final settlement = engine as RuntimeConnectSettlement;
         if (!await _connectionCoordinator.stopTransportConnect() ||
-            !await (_runtimeEngine as RuntimeConnectSettlement).cancelAndConfirmConnectStopped(requestId)) {
+            !await settlement.cancelAndConfirmConnectStopped(requestId)) {
           throw StateError('connect_cancel_unconfirmed');
         }
-        if (_appContext.hostPlatform == HostPlatform.windows) {
-          return _runtimeEngine.disconnect();
+        final settled = await engine.snapshot();
+        final nextRequestId = engine is RuntimeConnectCancellation
+            ? (engine as RuntimeConnectCancellation).activeConnectRequestId : settlement.boundConnectRequestId;
+        if (_appContext.hostPlatform == HostPlatform.windows && settled.protectionRetained &&
+            settled.phase != RuntimePhase.running && !settled.connectionPending && nextRequestId == null &&
+            !_disposed && _connectionCoordinator.ownsOperation(generation)) {
+          return engine.disconnect();
         }
-        return _runtimeEngine.snapshot();
+        return settled;
       }, ownerGeneration: generation);
       stopped = await _settleRuntimeDisconnectTransition(stopped, ownerGeneration: generation);
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;

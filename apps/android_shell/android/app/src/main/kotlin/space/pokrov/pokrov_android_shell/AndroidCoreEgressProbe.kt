@@ -237,9 +237,6 @@ internal data class AndroidCoreEgressProbeDiagnostic(
         "runtime_unavailable", "reflection_unavailable" -> "runtime"
         else -> "unknown"
     }
-
-    fun toLogLine(): String = "post_start_probe attempt=$attempt stage=$stage code=$code " +
-        "error_type=$errorType elapsed_ms=$elapsedMs"
 }
 
 internal data class AndroidCoreEgressProbeSample(

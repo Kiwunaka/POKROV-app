@@ -1052,6 +1052,8 @@ void main() {
     String? requestId;
     var stopConfirmed = false;
     var stops = 0;
+    var protectionRetained = false;
+    var explicitStops = 0;
     var observationWire = <String, Object?>{
       'stage': 'response', 'outcome': 'timeout', 'error_domain': 'winhttp',
       'error_code': 12002, 'elapsed_ms': 6000,
@@ -1059,7 +1061,8 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       final args = call.arguments as Map? ?? {};
       if (call.method == 'runtimeEngine.snapshot') {
-        return {'phase': 'initialized', 'routingCatalogControlVersion': 3};
+        return {'phase': 'initialized', 'routingCatalogControlVersion': 3,
+          'protectionRetained': protectionRetained};
       }
       if (call.method == 'runtimeEngine.clockSnapshot') {
         return {'schema': 1, 'boot_ref': boot, 'elapsed_ms': 1000, 'quantum_ms': 1};
@@ -1077,7 +1080,14 @@ void main() {
         expect(args['requestId'], requestId);
         stops++;
         observationWire = {};
+        protectionRetained = stopConfirmed;
         return {'schema': 1, 'requestId': requestId, 'settled': stopConfirmed};
+      }
+      if (call.method == 'runtimeEngine.disconnect') {
+        expect(protectionRetained, isTrue);
+        explicitStops++;
+        protectionRetained = false;
+        return {'phase': 'initialized', 'protectionRetained': false};
       }
       throw StateError('unexpected_test_runtime_call');
     });
@@ -1138,7 +1148,9 @@ void main() {
     } finally {
       stopConfirmed = true;
       if (requestId != null) {
-        expect(await (engine as RuntimeConnectSettlement).cancelAndConfirmConnectStopped(requestId!), isTrue);
+        expect((await engine.disconnect()).protectionRetained, isFalse);
+        expect((engine as RuntimeConnectSettlement).boundConnectRequestId, isNull);
+        expect(explicitStops, 1, reason: 'explicit Stop releases the Windows guard after exact settlement');
       }
     }
     await expectLater((engine as RuntimeCoreIdentityConnect).connectWithCoreIdentity(

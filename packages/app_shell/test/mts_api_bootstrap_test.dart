@@ -13,6 +13,8 @@ class _Headers implements HttpHeaders {
   @override
   void set(String name, Object value, {bool preserveHeaderCase = false}) {}
   @override
+  List<String>? operator [](String name) => null;
+  @override
   String? value(String name) => null;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -82,10 +84,12 @@ class _Client implements HttpClient {
 }
 
 const _channel = MethodChannel('space.pokrov/runtime_engine');
+const _mtsApiBootstrap = (boardUrl: 'https://mts.example.invalid/bootstrap', publicKey: 'synthetic-fixture');
 
 AppFirstRuntimeBootstrapper _bootstrapper(_Client Function() client,
     {bool preflight = false}) => AppFirstRuntimeBootstrapper(
   apiFallbackBaseUrls: preflight ? null : const [],
+  mtsApiBootstrap: _mtsApiBootstrap,
   httpClientFactory: client,
   androidAbiResolver: (_) async => null,
   maxRequestAttempts: 1,
@@ -241,6 +245,7 @@ void main() {
     final client = _Client((_, __, ___) => null);
     final bootstrapper = AppFirstRuntimeBootstrapper(
       apiFallbackBaseUrls: const [], httpClientFactory: () => client,
+      mtsApiBootstrap: _mtsApiBootstrap,
       supportDirectoryResolver: () async => directory,
       sessionSecretStore: MemoryAppFirstSessionSecretStore(), maxRequestAttempts: 1,
     );

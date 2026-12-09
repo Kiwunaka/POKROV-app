@@ -443,8 +443,6 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     }
     final configFormat = _readText(response['config_format']);
     if (configFormat != 'singbox-json') {
-      _traceBootstrap('managed_response', 'fail', reason: 'config_format',
-        operationalCode: 'API-008');
       throw const BootstrapFailure(
         'Не удалось прочитать формат настроек VPN. Проверь обновления приложения и попробуй снова.',
         apiFailureKind: 'config_format',
@@ -453,8 +451,6 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
 
     final configPayload = response['config_payload'];
     if (configPayload == null) {
-      _traceBootstrap('managed_response', 'fail', reason: 'config_payload_missing',
-        operationalCode: 'API-008');
       throw const BootstrapFailure(
         'Сервис прислал неполные настройки VPN. Попробуй подключиться ещё раз.',
         apiFailureKind: 'config_payload_missing',

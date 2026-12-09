@@ -12,7 +12,6 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructTimeval
-import android.util.Log
 import java.io.File
 import java.io.EOFException
 import java.io.IOException
@@ -94,8 +93,8 @@ internal class AndroidByeDpiRuntime private constructor(
 
     fun proveService(host: String, address: InetAddress, remainingMillis: () -> Int,
         youtubeControl: Boolean): Boolean {
-        val trace = youtubeControl && address is Inet4Address &&
-            Log.isLoggable("POKROV-DPIProof", Log.DEBUG)
+        // TCP_INFO sampling holds an extra descriptor for the synthetic proof.
+        val trace = BuildConfig.DEBUG && youtubeControl && address is Inet4Address
         val token = AtomicLong(0)
         val attempt = AndroidByeDpiServiceProof(::isCurrent, { socket ->
             synchronized(protectLock) {
@@ -107,30 +106,22 @@ internal class AndroidByeDpiRuntime private constructor(
             if (trace && isCurrent()) token.set(runCatching {
                 nativeProofBegin(nativeHandle, port)
             }.getOrDefault(0))
-        }, ::logLocalDpiDiagnostic)
+        }, { code -> AndroidOperationalJournal.recordLocalDpi(session.generation, code) })
         synchronized(protectLock) {
             if (!isCurrent()) return false
             proof = attempt
         }
-        return try { attempt.run(rawPort(), SNIHostName(host).asciiName, address) }
+        var passed = false
+        return try { attempt.run(rawPort(), SNIHostName(host).asciiName, address).also { passed = it } }
         finally {
             attempt.close()
             if (trace) runCatching {
                 val stats = nativeProofFinish(nativeHandle, token.get())
-                val seen = stats?.getOrNull(0) == 1L
-                fun count(index: Int) = if (seen) stats!![index].toString() else "unknown"
-                fun tcp(index: Int) = stats?.getOrNull(index)?.takeIf { it >= 0 }?.toString() ?: "unknown"
-                fun flag(index: Int) = when (stats?.getOrNull(index)) {
-                    0L -> "false"
-                    1L -> "true"
-                    else -> "unknown"
+                if (isCurrent()) {
+                    AndroidOperationalJournal.recordLocalDpi(
+                        session.generation, AndroidLocalDpiDiagnostic.proofCounters(stats, passed),
+                    )
                 }
-                if (isCurrent()) Log.d("POKROV-DPIProof",
-                    "target_ipv4=${publicProofIpv4(address) ?: "unknown"} client_rx=${count(1)} " +
-                    "upstream_tx=${count(2)} remote_rx=${count(3)} " +
-                    "hello_sni_first_chunk=${flag(4)} tlsrec_applied=${flag(5)} " +
-                    "tcp_state=${tcp(6)} tcp_unacked=${tcp(7)} tcp_total_retrans=${tcp(8)} " +
-                    "tcp_bytes_acked=${tcp(9)} tcp_bytes_received=${tcp(10)}")
             }
         }
     }
@@ -283,7 +274,7 @@ internal class AndroidByeDpiRuntime private constructor(
                     OsConstants.SO_RCVTIMEO, StructTimeval.fromMillis(1000))
                 runtime.server = LocalServerSocket(runtime.bound.fileDescriptor)
                 runtime.nativeHandle = runtime.nativeStart(runtime.path.absolutePath, strategy.ordinal, requestedPort)
-                logLocalDpiDiagnostic(if (strategy == AndroidByeDpiStrategy.OOB_TLS_RECORD)
+                AndroidOperationalJournal.recordLocalDpi(session.generation, if (strategy == AndroidByeDpiStrategy.OOB_TLS_RECORD)
                     "strategy=oob_tls_record" else "strategy=disorder")
                 runtime.listener = Thread(runtime::listenForProtection, "pokrov-byedpi-protect").apply {
                     isDaemon = true
@@ -298,17 +289,6 @@ internal class AndroidByeDpiRuntime private constructor(
             }
         }
     }
-}
-
-private fun publicProofIpv4(address: InetAddress): String? {
-    if (address !is Inet4Address) return null
-    val bytes = address.address.map { it.toInt() and 255 }
-    val (a, b, c) = bytes
-    if (a == 0 || a == 10 || a == 127 || a >= 224 ||
-        a == 100 && b in 64..127 || a == 169 && b == 254 ||
-        a == 172 && b in 16..31 || a == 192 && (b == 0 || b == 168 || b == 88 && c == 99) ||
-        a == 198 && (b in 18..19 || b == 51 && c == 100) || a == 203 && b == 0 && c == 113) return null
-    return address.hostAddress
 }
 
 /** One cancellable, bounded SOCKS/TLS/HEAD exchange; no Android or JNI calls. */
@@ -432,7 +412,8 @@ internal class AndroidByeDpiServiceProof(
         val reply = readExactly(socket, 4)
         if (reply[0] != 5.toByte() || reply[1] != 0.toByte() || reply[2] != 0.toByte()) {
             if (reply[0] == 5.toByte() && reply[2] == 0.toByte()) {
-                report("rejected", " socks_reply=${reply[1].toInt() and 255}")
+                val code = reply[1].toInt() and 255
+                report("rejected", if (code in 1..8) " socks_reply=$code" else "")
             } else {
                 report("invalid_reply")
             }
@@ -471,7 +452,7 @@ internal class AndroidByeDpiServiceProof(
         stage = "http_status"
         val status = readLocalDpiHttpLine(1024, ::readByte)
         if (!Regex("HTTP/1\\.[01] 2[0-9]{2}(?: .*)?").matches(status)) {
-            val code = Regex("HTTP/1\\.[01] ([0-9]{3})(?: .*)?").matchEntire(status)?.groupValues?.get(1)
+            val code = Regex("HTTP/1\\.[01] ([1-5][0-9]{2})(?: .*)?").matchEntire(status)?.groupValues?.get(1)
             if (code == null) report("invalid_status") else report("rejected", " http_status=$code")
             throw IOException("byedpi: HTTP status")
         }

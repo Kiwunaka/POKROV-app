@@ -4673,13 +4673,11 @@ void main() {
     addTearDown(() => HttpOverrides.global = originalHttpOverrides);
     final originalStorage = FlutterSecureStoragePlatform.instance;
     FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform({});
+    addTearDown(() => FlutterSecureStoragePlatform.instance = originalStorage);
     final directory = await Directory.systemTemp.createTemp('pokrov-us-bridge-');
+    addTearDown(() => _deleteTestDirectory(directory));
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    addTearDown(() async {
-      await server.close(force: true);
-      await directory.delete(recursive: true);
-      FlutterSecureStoragePlatform.instance = originalStorage;
-    });
+    addTearDown(() => server.close(force: true));
     const profile = 'legacy_reality_fallback';
     const clientRelease = '1.5.0+4263';
     const coreRelease = '1.2.15';

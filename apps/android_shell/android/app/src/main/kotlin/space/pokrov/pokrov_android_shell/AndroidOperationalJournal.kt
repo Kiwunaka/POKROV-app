@@ -35,6 +35,8 @@ internal enum class AndroidOperationalEvent(val wireValue: String) {
     NETWORK_CALLBACK("network_callback"),
     CORE_EGRESS_PROBE("core_egress_probe"),
     CANDIDATE_PROBE("candidate_probe"),
+    LOCAL_DPI("local_dpi"),
+    FIRST_PROVIDER_QA("first_provider_qa"),
     DOZE("doze"),
     APP_STANDBY("app_standby"),
     BACKGROUND_RESTRICTION("background_restriction"),
@@ -57,6 +59,8 @@ internal enum class AndroidOperationalOutcome(val wireValue: String) {
     ALREADY_GRANTED("already_granted"),
     GRANTED("granted"),
     DENIED("denied"),
+    BOUND("bound"),
+    CONFIRMING_TIMEOUT("confirming_timeout"),
     AVAILABLE("available"),
     CAPABILITIES_CHANGED("capabilities_changed"),
     LOST("lost"),
@@ -76,6 +80,51 @@ internal enum class AndroidOperationalOutcome(val wireValue: String) {
     INSTALLER_OPENED("installer_opened"),
     STORE_OPENED("store_opened"),
     PERMISSION_REQUIRED("permission_required"),
+}
+
+internal enum class AndroidFirstProviderQaFailure {
+    CONFIG_INVALID,
+    CONTROL_RESOLVER_UNAVAILABLE,
+    PROBE_OWNER_MISSING,
+    PROBE_SESSION_MISSING,
+    PROBE_PROFILE_MISSING,
+    PROBE_OWNER_CHANGED,
+    PROBE_TARGET_MISSING,
+    PROBE_DISPATCH_FAILED,
+    QA_DEADLINE_MISSING,
+    QA_DEADLINE_INVALID,
+    QA_DEADLINE_OWNER_CHANGED,
+    PROFILE_INVALID,
+    OWNER_MISSING,
+    SESSION_MISSING,
+    OWNER_CHANGED_BEFORE_CONTROL,
+    OWNER_CHANGED_BEFORE_CORE,
+    CORE_MISSING,
+    REUSE_INVALIDATION_FAILED,
+    CORE_REPLY_MISSING,
+    CORE_DECLINED,
+    CORE_EXCEPTION,
+    CORE_REFLECTION_UNAVAILABLE,
+    CORE_LINKAGE_UNAVAILABLE,
+    OWNER_CHANGED_AFTER_CONTROL,
+    EXECUTOR_UNAVAILABLE,
+    SMART_ACCESS_RUNTIME_CONTROL_INVALID,
+    SMART_ACCESS_RUNTIME_CONTROL_CONFLICT,
+    SMART_ACCESS_RUNTIME_CONTROL_EXPIRED,
+    SMART_ACCESS_RUNTIME_CONTROL_TRANSPORT_UNAVAILABLE,
+    SMART_ACCESS_RUNTIME_UNAVAILABLE,
+    SMART_ACCESS_RESTRICTION_STORAGE_UNAVAILABLE,
+    SMART_ACCESS_RESTRICTION_STORAGE_INVALID,
+    SMART_ACCESS_RESTRICTION_BINDING_INVALID,
+    SMART_ACCESS_RESTRICTION_RECOVERY_REQUIRED;
+
+    val wireValue = name.lowercase(Locale.ROOT)
+
+    companion object {
+        fun fromCoreMessage(message: String?): AndroidFirstProviderQaFailure =
+            entries.firstOrNull { it.wireValue.startsWith("smart_access_") && it.wireValue == message }
+                ?: CORE_EXCEPTION
+    }
 }
 
 private val ANDROID_OPERATIONAL_OUTCOMES = mapOf(
@@ -105,6 +154,7 @@ private val ANDROID_OPERATIONAL_OUTCOMES = mapOf(
     AndroidOperationalEvent.UPLINK_SOCKET to setOf(
         AndroidOperationalOutcome.GRANTED,
         AndroidOperationalOutcome.DENIED,
+        AndroidOperationalOutcome.BOUND,
     ),
     AndroidOperationalEvent.NETWORK_CALLBACK to setOf(
         AndroidOperationalOutcome.AVAILABLE,
@@ -113,6 +163,7 @@ private val ANDROID_OPERATIONAL_OUTCOMES = mapOf(
     ),
     AndroidOperationalEvent.CORE_EGRESS_PROBE to setOf(
         AndroidOperationalOutcome.REQUIRED,
+        AndroidOperationalOutcome.CONFIRMING_TIMEOUT,
         AndroidOperationalOutcome.VERIFIED,
         AndroidOperationalOutcome.FAILED,
         AndroidOperationalOutcome.STALLED,
@@ -121,6 +172,14 @@ private val ANDROID_OPERATIONAL_OUTCOMES = mapOf(
         AndroidOperationalOutcome.VERIFIED,
         AndroidOperationalOutcome.FAILED,
     ),
+    AndroidOperationalEvent.LOCAL_DPI to setOf(
+        AndroidOperationalOutcome.ACTIVE,
+        AndroidOperationalOutcome.FAILED,
+        AndroidOperationalOutcome.VERIFIED,
+        AndroidOperationalOutcome.STOPPED,
+        AndroidOperationalOutcome.UNKNOWN,
+    ),
+    AndroidOperationalEvent.FIRST_PROVIDER_QA to setOf(AndroidOperationalOutcome.FAILED),
     AndroidOperationalEvent.DOZE to setOf(
         AndroidOperationalOutcome.ACTIVE,
         AndroidOperationalOutcome.INACTIVE,
@@ -288,6 +347,8 @@ internal data class AndroidOperationalRecord(
     val probeSequence: Long? = null,
     val candidateProbe: AndroidCandidateProbeDiagnostic? = null,
     val coreProbe: AndroidCoreEgressProbeDiagnostic? = null,
+    val localDpi: AndroidLocalDpiDiagnostic? = null,
+    val firstProviderQa: AndroidFirstProviderQaFailure? = null,
 ) {
     init {
         require(ANDROID_OPERATIONAL_TIMESTAMP.matches(occurredAtUtc))
@@ -298,6 +359,8 @@ internal data class AndroidOperationalRecord(
         require(probeSequence == null || probeSequence > 0L)
         require((probeSequence == null && candidateProbe == null) || event == AndroidOperationalEvent.CANDIDATE_PROBE)
         require(coreProbe == null || event == AndroidOperationalEvent.CORE_EGRESS_PROBE)
+        require(localDpi == null || event == AndroidOperationalEvent.LOCAL_DPI && outcome == localDpi.outcome)
+        require(firstProviderQa == null || event == AndroidOperationalEvent.FIRST_PROVIDER_QA)
     }
 
     fun toJsonLine(): String = buildString {
@@ -352,6 +415,26 @@ internal data class AndroidOperationalRecord(
             append("\",\"elapsed_ms\":")
             append(diagnostic.elapsedMs)
         }
+        localDpi?.let { diagnostic ->
+            append(",\"code\":\"").append(diagnostic.code).append('"')
+            diagnostic.detail?.destructured?.let { (stage, family, error, socksReply, httpStatus) ->
+                append(",\"stage\":\"").append(stage).append('"')
+                append(",\"address_family\":\"").append(family).append('"')
+                append(",\"error_type\":\"").append(error).append('"')
+                if (socksReply.isNotEmpty()) append(",\"socks_reply\":").append(socksReply)
+                if (httpStatus.isNotEmpty()) append(",\"http_status\":").append(httpStatus)
+            }
+            for ((key, count) in diagnostic.counters) {
+                append(",\"").append(key).append("\":").append(count)
+            }
+            if (diagnostic.failureReasons.isNotEmpty()) {
+                append(",\"failure_reasons\":").append(diagnostic.failureReasons.joinToString(",", "[", "]") { "\"$it\"" })
+            }
+            if (diagnostic.earlyReadCauses.isNotEmpty()) {
+                append(",\"early_read_causes\":").append(diagnostic.earlyReadCauses.joinToString(",", "[", "]") { "\"$it\"" })
+            }
+        }
+        firstProviderQa?.let { append(",\"code\":\"").append(it.wireValue).append('"') }
         append('}')
     }
 }
@@ -520,6 +603,8 @@ internal object AndroidOperationalJournal {
         probeSequence: Long? = null,
         candidateProbe: AndroidCandidateProbeDiagnostic? = null,
         coreProbe: AndroidCoreEgressProbeDiagnostic? = null,
+        localDpi: AndroidLocalDpiDiagnostic? = null,
+        firstProviderQa: AndroidFirstProviderQaFailure? = null,
     ) {
         val target = store ?: return
         val record = AndroidOperationalRecord(
@@ -532,6 +617,8 @@ internal object AndroidOperationalJournal {
             probeSequence = probeSequence,
             candidateProbe = candidateProbe,
             coreProbe = coreProbe,
+            localDpi = localDpi,
+            firstProviderQa = firstProviderQa,
         )
         try {
             writer.execute {
@@ -552,6 +639,14 @@ internal object AndroidOperationalJournal {
             record(event, outcome, generation)
         }
     }
+
+    fun recordLocalDpi(generation: Long, diagnostic: AndroidLocalDpiDiagnostic?) {
+        if (diagnostic != null) record(
+            AndroidOperationalEvent.LOCAL_DPI, diagnostic.outcome, generation, localDpi = diagnostic,
+        )
+    }
+
+    fun recordLocalDpi(generation: Long, code: String) = recordLocalDpi(generation, AndroidLocalDpiDiagnostic.fromCode(code))
 
     @Synchronized
     fun readCandidateDiagnostics(complete: (Result<List<Map<String, Any>>>) -> Unit) {

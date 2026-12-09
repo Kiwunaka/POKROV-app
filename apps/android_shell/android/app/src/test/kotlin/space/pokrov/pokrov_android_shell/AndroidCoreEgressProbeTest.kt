@@ -693,8 +693,7 @@ class AndroidCoreEgressProbeTest {
                 coreProbe = diagnostic).toJsonLine()
             assertTrue(record.contains("\"elapsed_ms\":15000") && record.contains("\"attempt\":1"))
             assertFalse(record.contains("private"))
-            assertTrue(diagnostic.toLogLine().contains("code=$code") && diagnostic.toLogLine().contains("elapsed_ms=15000"))
-            assertFalse(diagnostic.toLogLine().contains("private"))
+            assertTrue(record.contains("\"code\":\"$code\""))
             if (code == "deadline") assertTrue("A deadline does not establish TLS failure",
                 record.contains("\"stage\":\"unknown\""))
         }

@@ -233,7 +233,6 @@ class CandidateRankerShadow {
       await File(path).writeAsString('$row\n', mode: FileMode.append, flush: true);
     }).catchError((Object _) {
       _capturePath = null;
-      debugPrint('POKROV_RANKER capture_write_failed');
     });
   }
 
@@ -298,10 +297,8 @@ class CandidateRankerShadow {
         });
       lastComparison = CandidateRankerComparison(decision, tokens,
           List.unmodifiable(scores), List.unmodifiable(order));
-      debugPrint('POKROV_RANKER shadow candidates=${scores.length} order=${order.join(",")}');
     }).catchError((Object _) {
       if (generation == _generation) lastFailure = 'inference_failed';
-      debugPrint('POKROV_RANKER shadow_inference_failed');
     }).whenComplete(() => _pending = null);
   }
 
