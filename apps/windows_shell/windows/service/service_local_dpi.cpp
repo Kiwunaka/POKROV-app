@@ -357,29 +357,29 @@ std::wstring WindowsLocalDpiCommand(const std::wstring& directory,
     std::array<wchar_t, INET6_ADDRSTRLEN> address{};
     std::wstring family;
     if (::InetPtonA(AF_INET, peer.c_str(), &ipv4) == 1) {
-      if (::InetNtopW(AF_INET, &ipv4, address.data(), address.size()) == nullptr) continue;
+      if (::InetNtopW(AF_INET, &ipv4, address.data(), address.size()) == nullptr) return L"";
       family = L"ip";
     } else if (::InetPtonA(AF_INET6, peer.c_str(), &ipv6) == 1) {
-      if (::InetNtopW(AF_INET6, &ipv6, address.data(), address.size()) == nullptr) continue;
+      if (::InetNtopW(AF_INET6, &ipv6, address.data(), address.size()) == nullptr) return L"";
       family = L"ipv6";
     } else {
-      continue;
+      return L"";
     }
-    peer_filters.insert(L"(" + family + L" and (" + family + L".SrcAddr == " + address.data() +
-                        L" or " + family + L".DstAddr == " + address.data() + L"))");
+    peer_filters.insert(L"(!" + family + L" or (" + family + L".SrcAddr != " + address.data() +
+                        L" and " + family + L".DstAddr != " + address.data() + L"))");
   }
   // Hostlist matching in winws happens after WinDivert has intercepted packets.
   // Keep the VPN's own TLS connections out of the kernel capture in the first place.
   std::wstring exclude_peers;
   for (const auto& filter : peer_filters) {
-    if (!exclude_peers.empty()) exclude_peers += L" or ";
+    if (!exclude_peers.empty()) exclude_peers += L" and ";
     exclude_peers += filter;
   }
   // winws2 and both Lua libraries are one pinned release (LuaCompat 6).
   // TLS needs outgoing data and the constructor's automatic SYN/FIN/RST capture.
   auto scope = Quote(directory + L"winws2.exe") + L" --wf-iface=" + std::to_wstring(interface_index) +
       L" --wf-tcp-out=443";
-  if (!exclude_peers.empty()) scope += L" --wf-raw-filter=" + Quote(L"not (" + exclude_peers + L")");
+  if (!exclude_peers.empty()) scope += L" --wf-raw-filter=" + Quote(exclude_peers);
   scope += L" --lua-init=@" + Quote(directory + L"zapret-lib.lua") +
       L" --lua-init=@" + Quote(directory + L"zapret-antidpi.lua") +
       L" --filter-tcp=443 --filter-l7=tls --hostlist-domains=" +
@@ -571,13 +571,14 @@ std::string WindowsLocalDpiExecutor::StartChild(
     const std::string& hostlist, DWORD interface_index, WindowsLocalDpiStrategy strategy,
     const std::function<bool()>& current) {
   const auto directory = AssetDirectory();
+  auto command = WindowsLocalDpiCommand(directory, hostlist, interface_index, strategy, state_->vpn_peers);
+  if (command.empty()) { Stop(); return "local_dpi_scope_invalid"; }
   state_->job = ::CreateJobObjectW(nullptr, nullptr);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
   limits.BasicLimitInformation.ActiveProcessLimit = 1;
   if (state_->job == nullptr || !::SetInformationJobObject(state_->job, JobObjectExtendedLimitInformation,
       &limits, sizeof(limits))) { Stop(); return "local_dpi_child_failed"; }
-  auto command = WindowsLocalDpiCommand(directory, hostlist, interface_index, strategy, state_->vpn_peers);
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};

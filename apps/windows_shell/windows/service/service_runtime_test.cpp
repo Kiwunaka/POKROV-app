@@ -332,9 +332,9 @@ void TestWindowsLocalDpiStrategyArguments() {
   if (!prepared) return;
   const std::wstring directory = L"C:\\Program Files\\POKROV\\local-dpi\\";
   const std::wstring scope = L"\"C:\\Program Files\\POKROV\\local-dpi\\winws2.exe\" --wf-iface=12"
-      L" --wf-tcp-out=443 --wf-raw-filter=\"not ("
-      L"(ip and (ip.SrcAddr == 203.0.113.8 or ip.DstAddr == 203.0.113.8)) or "
-      L"(ipv6 and (ipv6.SrcAddr == 2001:db8::8 or ipv6.DstAddr == 2001:db8::8)))\""
+      L" --wf-tcp-out=443 --wf-raw-filter=\""
+      L"(!ip or (ip.SrcAddr != 203.0.113.8 and ip.DstAddr != 203.0.113.8)) and "
+      L"(!ipv6 or (ipv6.SrcAddr != 2001:db8::8 and ipv6.DstAddr != 2001:db8::8))\""
       L" --lua-init=@\"C:\\Program Files\\POKROV\\local-dpi\\zapret-lib.lua\""
       L" --lua-init=@\"C:\\Program Files\\POKROV\\local-dpi\\zapret-antidpi.lua\""
       L" --filter-tcp=443 --filter-l7=tls --hostlist-domains=^www.youtube.com"
@@ -348,6 +348,8 @@ void TestWindowsLocalDpiStrategyArguments() {
       L" --lua-desync=fake:blob=tls_google:tcp_seq=1000:tcp_ack=-66000:repeats=6:ip_id=zero"
       L" --lua-desync=multisplit:pos=2:ip_id=zero",
       "Zapret2 retry changed the verified exact-host/interface scope or Lua pipeline");
+  Expect(WindowsLocalDpiCommand(directory, "^www.youtube.com", 12, order[0], {"unresolved.example"}).empty(),
+      "unresolved tunnel peer must not start a broad filter");
 }
 
 BOOL __cdecl RefuseDriverClose(HANDLE) { return FALSE; }
