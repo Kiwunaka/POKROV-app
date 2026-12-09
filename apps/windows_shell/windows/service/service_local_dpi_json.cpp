@@ -588,6 +588,16 @@ std::optional<WindowsLocalDpiPreparation> ReadWindowsLocalDpiPreparation(const s
       service_count == 0 || service_count > 256 || result.expires_utc_ticks <= now) return std::nullopt;
   result.profile = Encode(profile.Get());
   if (result.profile.empty()) return std::nullopt;
+  for (const auto* key : {L"outbounds", L"endpoints"}) {
+    for (const auto& row : Rows(Array(profile.Get(), key).Get())) {
+      HString port_name;
+      double port = 0;
+      if (port_name.Set(L"server_port") &&
+          SUCCEEDED(row->GetNamedNumber(port_name.value, &port)) && port == 443) {
+        result.vpn_peers.push_back(String(row.Get(), L"server"));
+      }
+    }
+  }
   result.expires_elapsed_ms = ::GetTickCount64() + (result.expires_utc_ticks - now) / 10000;
   std::set<std::string> tags;
   for (UINT32 i = 0; i < service_count; ++i) {

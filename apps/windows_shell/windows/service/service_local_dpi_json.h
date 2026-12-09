@@ -11,6 +11,7 @@ enum class EgressProbeReserve;
 struct WindowsLocalDpiPreparation {
   std::string profile;
   std::vector<WindowsLocalDpiService> services;
+  std::vector<std::string> vpn_peers;
   std::uint64_t expires_utc_ticks = 0;
   std::uint64_t expires_elapsed_ms = 0;
 };

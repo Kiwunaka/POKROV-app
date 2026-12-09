@@ -69,7 +69,8 @@ bool RefreshWindowsLocalDpiRetryIDs(CoreRuntime& core,
     std::vector<std::pair<std::string, std::string>>& holders,
     bool admission_attempted, bool retry_attempted);
 std::wstring WindowsLocalDpiCommand(const std::wstring& directory,
-    const std::string& hostlist, DWORD interface_index, WindowsLocalDpiStrategy strategy);
+    const std::string& hostlist, DWORD interface_index, WindowsLocalDpiStrategy strategy,
+    const std::vector<std::string>& vpn_peers);
 
 // Empty means refused, never upstream's allow-all empty host list.
 std::string WindowsLocalDpiHostList(const std::vector<WindowsLocalDpiService>& services);
@@ -84,6 +85,7 @@ class WindowsLocalDpiExecutor final {
   WindowsLocalDpiExecutor& operator=(const WindowsLocalDpiExecutor&) = delete;
 
   std::string StartPrepared(const std::vector<WindowsLocalDpiService>& services,
+                            const std::vector<std::string>& vpn_peers,
                             const std::string& physical_bind_interface,
                             WindowsLocalDpiStrategy strategy,
                             const std::function<bool()>& current);

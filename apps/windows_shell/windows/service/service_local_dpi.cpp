@@ -1,3 +1,6 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include "service_local_dpi.h"
 #include "service_runtime.h"
 
@@ -165,6 +168,7 @@ struct WindowsLocalDpiExecutor::State {
   std::vector<HANDLE> files;
   std::vector<std::pair<std::string, std::string>> holders;
   std::vector<WindowsLocalDpiService> prepared_services;
+  std::vector<std::string> vpn_peers;
   std::string physical_bind_interface;
   NET_IFINDEX interface_index = 0;
   WindowsLocalDpiStrategy first_strategy = WindowsLocalDpiStrategy::kMultidisorderMidsld;
@@ -344,11 +348,39 @@ bool RefreshWindowsLocalDpiRetryIDs(CoreRuntime& core,
 }
 
 std::wstring WindowsLocalDpiCommand(const std::wstring& directory,
-    const std::string& hostlist, DWORD interface_index, WindowsLocalDpiStrategy strategy) {
+    const std::string& hostlist, DWORD interface_index, WindowsLocalDpiStrategy strategy,
+    const std::vector<std::string>& vpn_peers) {
+  std::set<std::wstring> peer_filters;
+  for (const auto& peer : vpn_peers) {
+    IN_ADDR ipv4{};
+    IN6_ADDR ipv6{};
+    std::array<wchar_t, INET6_ADDRSTRLEN> address{};
+    std::wstring family;
+    if (::InetPtonA(AF_INET, peer.c_str(), &ipv4) == 1) {
+      if (::InetNtopW(AF_INET, &ipv4, address.data(), address.size()) == nullptr) continue;
+      family = L"ip";
+    } else if (::InetPtonA(AF_INET6, peer.c_str(), &ipv6) == 1) {
+      if (::InetNtopW(AF_INET6, &ipv6, address.data(), address.size()) == nullptr) continue;
+      family = L"ipv6";
+    } else {
+      continue;
+    }
+    peer_filters.insert(L"(" + family + L" and (" + family + L".SrcAddr == " + address.data() +
+                        L" or " + family + L".DstAddr == " + address.data() + L"))");
+  }
+  // Hostlist matching in winws happens after WinDivert has intercepted packets.
+  // Keep the VPN's own TLS connections out of the kernel capture in the first place.
+  std::wstring exclude_peers;
+  for (const auto& filter : peer_filters) {
+    if (!exclude_peers.empty()) exclude_peers += L" or ";
+    exclude_peers += filter;
+  }
   // winws2 and both Lua libraries are one pinned release (LuaCompat 6).
   // TLS needs outgoing data and the constructor's automatic SYN/FIN/RST capture.
-  const auto scope = Quote(directory + L"winws2.exe") + L" --wf-iface=" + std::to_wstring(interface_index) +
-      L" --wf-tcp-out=443 --lua-init=@" + Quote(directory + L"zapret-lib.lua") +
+  auto scope = Quote(directory + L"winws2.exe") + L" --wf-iface=" + std::to_wstring(interface_index) +
+      L" --wf-tcp-out=443";
+  if (!exclude_peers.empty()) scope += L" --wf-raw-filter=" + Quote(L"not (" + exclude_peers + L")");
+  scope += L" --lua-init=@" + Quote(directory + L"zapret-lib.lua") +
       L" --lua-init=@" + Quote(directory + L"zapret-antidpi.lua") +
       L" --filter-tcp=443 --filter-l7=tls --hostlist-domains=" +
       std::wstring(hostlist.begin(), hostlist.end()) + L" --out-range=-d10 --payload=tls_client_hello";
@@ -420,6 +452,7 @@ bool WindowsLocalDpiExecutor::AssetsReady() {
 
 std::string WindowsLocalDpiExecutor::StartPrepared(
     const std::vector<WindowsLocalDpiService>& services,
+    const std::vector<std::string>& vpn_peers,
     const std::string& physical_bind_interface, WindowsLocalDpiStrategy strategy,
     const std::function<bool()>& current) {
   if (!current || !current()) return "local_dpi_owner_changed";
@@ -458,6 +491,7 @@ std::string WindowsLocalDpiExecutor::StartPrepared(
       !state_->get_driver_param(state_->driver_guard, 4, &minor) ||
       major != 2 || minor != 2) { Stop(); return "local_dpi_assets_unavailable"; }
   state_->prepared_services = services;
+  state_->vpn_peers = vpn_peers;
   state_->physical_bind_interface = physical_bind_interface;
   state_->interface_index = index;
   state_->first_strategy = strategy;
@@ -543,7 +577,7 @@ std::string WindowsLocalDpiExecutor::StartChild(
   limits.BasicLimitInformation.ActiveProcessLimit = 1;
   if (state_->job == nullptr || !::SetInformationJobObject(state_->job, JobObjectExtendedLimitInformation,
       &limits, sizeof(limits))) { Stop(); return "local_dpi_child_failed"; }
-  auto command = WindowsLocalDpiCommand(directory, hostlist, interface_index, strategy);
+  auto command = WindowsLocalDpiCommand(directory, hostlist, interface_index, strategy, state_->vpn_peers);
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
@@ -616,6 +650,7 @@ bool WindowsLocalDpiExecutor::StopAfterCoreStopped() {
       !CloseWindowsLocalDpiDriver(state_->driver_guard, state_->close_driver)) return false;
   state_->holders.clear();
   state_->prepared_services.clear();
+  state_->vpn_peers.clear();
   state_->physical_bind_interface.clear();
   state_->interface_index = 0;
   state_->retry_attempted = false;

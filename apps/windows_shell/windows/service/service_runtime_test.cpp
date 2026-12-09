@@ -318,17 +318,32 @@ void TestWindowsLocalDpiStrategyArguments() {
     Expect(!WindowsLocalDpiRetryableRuntime(value),
            "terminal withdrawal or unsupported failure scheduled a strategy retry");
   }
+  const auto prepared = pokrov::service::ReadWindowsLocalDpiPreparation(R"({
+    "profile":{"outbounds":[
+      {"type":"vless","server":"203.0.113.8","server_port":443},
+      {"type":"vless","server":"203.0.113.8","server_port":443},
+      {"type":"vless","server":"203.0.113.9","server_port":8443}
+    ],"endpoints":[{"type":"warp","server":"2001:db8::8","server_port":443}]},
+    "expires_at":"2099-01-01T00:00:00Z",
+    "services":[{"service_id":"youtube","outbound_tag":"pokrov-local-dpi-youtube",
+      "control_host":"www.youtube.com","domains":[{"name":"www.youtube.com","match":"exact","shared":false}]}]
+  })");
+  Expect(prepared.has_value(), "valid LocalDPI plan was rejected");
+  if (!prepared) return;
   const std::wstring directory = L"C:\\Program Files\\POKROV\\local-dpi\\";
   const std::wstring scope = L"\"C:\\Program Files\\POKROV\\local-dpi\\winws2.exe\" --wf-iface=12"
-      L" --wf-tcp-out=443 --lua-init=@\"C:\\Program Files\\POKROV\\local-dpi\\zapret-lib.lua\""
+      L" --wf-tcp-out=443 --wf-raw-filter=\"not ("
+      L"(ip and (ip.SrcAddr == 203.0.113.8 or ip.DstAddr == 203.0.113.8)) or "
+      L"(ipv6 and (ipv6.SrcAddr == 2001:db8::8 or ipv6.DstAddr == 2001:db8::8)))\""
+      L" --lua-init=@\"C:\\Program Files\\POKROV\\local-dpi\\zapret-lib.lua\""
       L" --lua-init=@\"C:\\Program Files\\POKROV\\local-dpi\\zapret-antidpi.lua\""
       L" --filter-tcp=443 --filter-l7=tls --hostlist-domains=^www.youtube.com"
       L" --out-range=-d10 --payload=tls_client_hello";
   const std::wstring pattern = L"\"C:\\Program Files\\POKROV\\local-dpi\\tls_clienthello_www_google_com.bin\"";
-  Expect(WindowsLocalDpiCommand(directory, "^www.youtube.com", 12, order[0]) == scope +
+  Expect(WindowsLocalDpiCommand(directory, "^www.youtube.com", 12, order[0], prepared->vpn_peers) == scope +
       L" --lua-desync=multidisorder:pos=1,midsld:ip_id=zero",
       "Zapret2 CDN strategy changed the verified exact-host/interface scope or Lua pipeline");
-  Expect(WindowsLocalDpiCommand(directory, "^www.youtube.com", 12, order[1]) == scope +
+  Expect(WindowsLocalDpiCommand(directory, "^www.youtube.com", 12, order[1], prepared->vpn_peers) == scope +
       L" --blob=tls_google:@" + pattern +
       L" --lua-desync=fake:blob=tls_google:tcp_seq=1000:tcp_ack=-66000:repeats=6:ip_id=zero"
       L" --lua-desync=multisplit:pos=2:ip_id=zero",
