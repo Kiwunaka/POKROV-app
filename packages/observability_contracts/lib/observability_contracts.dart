@@ -203,6 +203,15 @@ abstract final class ObservabilityAttributeKeys {
   };
 }
 
+const managedProfileFailureKinds = <String>{
+  'response_json_syntax', 'response_json_not_object', 'config_format',
+  'config_payload_missing', 'config_json_syntax', 'config_not_object',
+  'vpn_path_missing', 'managed_path_invalid', 'profile_preparation_timeout',
+  'local_profile_storage', 'transport_catalog_invalid', 'transport_catalog_incompatible',
+  'transport_catalog_selection_mismatch', 'transport_catalog_profile_mismatch',
+  'transport_catalog_materials_mismatch',
+};
+
 const connectionFailureOperations = <String>{
   'managed_profile_stage', 'core_connect', 'tunnel_settle', 'managed_profile_refresh',
   'qa_claim', 'managed_profile', 'routing_catalog', 'auth_refresh',

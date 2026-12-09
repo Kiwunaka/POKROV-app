@@ -40,10 +40,9 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
   }
 
   // Only the personal VLESS leaf may use the DNS carrier.
-  void _validateDnsttMaterial(Object raw, TransportCandidate? candidate,
+  void _validateDnsttMaterial(Map<String, dynamic> config, TransportCandidate? candidate,
       Object? access, Set<RuntimeTransportFeature> runtimeFeatures, {String kind = ''}) {
     try {
-      final config = _readMap(raw is String ? jsonDecode(raw) : raw);
       final outbounds = (config['outbounds'] as List? ?? const []).map(_readMap).toList();
       final carriers = outbounds.where((outbound) => outbound['type'] == 'dnstt').toList();
       if (carriers.isEmpty && candidate?.transport != 'dnstt' && kind != 'dnstt') return;
@@ -104,10 +103,9 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     }
   }
 
-  void _validateMtsMaterial(Object raw, TransportCandidate? candidate,
+  void _validateMtsMaterial(Map<String, dynamic> config, TransportCandidate? candidate,
       Object? access, Set<RuntimeTransportFeature> runtimeFeatures, {String kind = ''}) {
     try {
-      final config = _readMap(raw is String ? jsonDecode(raw) : raw);
       final outbounds = (config['outbounds'] as List? ?? const []).map(_readMap).toList();
       final carriers = outbounds.where((outbound) => outbound['type'] == 'mts').toList();
       if (carriers.isEmpty && candidate?.transport != 'mts' && kind != 'mts') return;
@@ -168,10 +166,9 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     rejectCarrierRoute(config['dns']);
   }
 
-  void _validateAvitoMaterial(Object raw, TransportCandidate? candidate, Object? access,
+  void _validateAvitoMaterial(Map<String, dynamic> config, TransportCandidate? candidate, Object? access,
       Set<RuntimeTransportFeature> runtimeFeatures, {required String kind}) {
     try {
-      final config = _readMap(raw is String ? jsonDecode(raw) : raw);
       final outbounds = (config['outbounds'] as List? ?? const []).map(_readMap).toList();
       final carriers = outbounds.where((outbound) => outbound['type'] == 'avito').toList();
       if (carriers.isEmpty && candidate?.transport != 'avito' && kind != 'avito') return;
@@ -211,10 +208,9 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     }
   }
 
-  void _validateVkMaterial(Object raw, TransportCandidate? candidate,
+  void _validateVkMaterial(Map<String, dynamic> config, TransportCandidate? candidate,
       Object? access, Set<RuntimeTransportFeature> runtimeFeatures, {String kind = ''}) {
     try {
-      final config = _readMap(raw is String ? jsonDecode(raw) : raw);
       final outbounds = (config['outbounds'] as List? ?? const []).map(_readMap).toList();
       final carriers = outbounds.where((item) => item['type'] == 'vk').toList();
       if (carriers.isEmpty && candidate?.transport != 'vk' && kind != 'vk') return;
@@ -283,10 +279,9 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     }
   }
 
-  void _validateSlipstreamMaterial(Object raw, TransportCandidate? candidate,
+  void _validateSlipstreamMaterial(Map<String, dynamic> config, TransportCandidate? candidate,
       Object? access, Set<RuntimeTransportFeature> runtimeFeatures, {String kind = ''}) {
     try {
-      final config = _readMap(raw is String ? jsonDecode(raw) : raw);
       final outbounds = (config['outbounds'] as List? ?? const []).map(_readMap).toList();
       final carriers = outbounds.where((outbound) => outbound['type'] == 'slipstream').toList();
       if (carriers.isEmpty && candidate?.transport != 'slipstream' && kind != 'slipstream') return;
@@ -364,10 +359,9 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     }
   }
 
-  void _validateNaiveMaterial(Object raw, TransportCandidate? candidate,
+  void _validateNaiveMaterial(Map<String, dynamic> config, TransportCandidate? candidate,
       Object? access, Set<RuntimeTransportFeature> runtimeFeatures, {String kind = ''}) {
     try {
-      final config = _readMap(raw is String ? jsonDecode(raw) : raw);
       final outbounds = (config['outbounds'] as List? ?? const []).map(_readMap).toList();
       final proxies = outbounds.where((outbound) => outbound['type'] == 'naive').toList();
       if (proxies.isEmpty && candidate?.protocol != 'naive' && kind != 'naive') return;
@@ -451,8 +445,9 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     if (configFormat != 'singbox-json') {
       _traceBootstrap('managed_response', 'fail', reason: 'config_format',
         operationalCode: 'API-008');
-      throw BootstrapFailure(
-        'This device received connection details it cannot use yet.',
+      throw const BootstrapFailure(
+        'Не удалось прочитать формат настроек VPN. Проверь обновления приложения и попробуй снова.',
+        apiFailureKind: 'config_format',
       );
     }
 
@@ -461,7 +456,8 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
       _traceBootstrap('managed_response', 'fail', reason: 'config_payload_missing',
         operationalCode: 'API-008');
       throw const BootstrapFailure(
-        'POKROV не смог завершить настройку: данных подключения недостаточно.',
+        'Сервис прислал неполные настройки VPN. Попробуй подключиться ещё раз.',
+        apiFailureKind: 'config_payload_missing',
       );
     }
     void validateMaterial(TransportCandidate? candidate, String kind, String format, Object? raw) {
@@ -486,22 +482,22 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
       }) {
         throw const TransportManifestFailure('transport_catalog_profile_mismatch');
       }
-      _validateDnsttMaterial(raw, candidate, response['access'], runtimeFeatures, kind: kind);
-      _validateMtsMaterial(raw, candidate, response['access'], runtimeFeatures, kind: kind);
-      _validateAvitoMaterial(raw, candidate, response['access'], runtimeFeatures, kind: kind);
-      _validateVkMaterial(raw, candidate, response['access'], runtimeFeatures, kind: kind);
-      _validateSlipstreamMaterial(raw, candidate, response['access'], runtimeFeatures, kind: kind);
-      _validateNaiveMaterial(raw, candidate, response['access'], runtimeFeatures, kind: kind);
+      final config = _decodeManagedConfig(raw);
+      _validateDnsttMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
+      _validateMtsMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
+      _validateAvitoMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
+      _validateVkMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
+      _validateSlipstreamMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
+      _validateNaiveMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
       if (candidate?.warpMode == 'warp_direct') {
         try {
-          validatePokrovDirectWarpProfile(raw);
+          validatePokrovDirectWarpProfile(config);
         } on Object {
           throw const TransportManifestFailure('transport_catalog_profile_mismatch');
         }
       }
       if (candidate?.transport == 'xhttp') {
         try {
-          final config = _readMap(raw is String ? jsonDecode(raw) : raw);
           final graph = (config['outbounds'] as List).map(_readMap).toList();
           final ingressTags = graph.map((outbound) => _readText(outbound['detour']))
               .where((tag) => tag.isNotEmpty).toSet();

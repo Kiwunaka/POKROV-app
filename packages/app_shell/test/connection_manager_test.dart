@@ -3769,6 +3769,37 @@ void main() {
         reason: 'the same digest without current native proof is not confirmed');
   });
 
+  test('Connect explains a rejected profile and reports only closed failure details', () async {
+    const requestId = '11111111-1111-4111-8111-111111111111';
+    final directory = await Directory.systemTemp.createTemp('profile-contract-diagnostic-');
+    addTearDown(() => directory.delete(recursive: true));
+    final observability = await PokrovClientObservability.start(
+        hostPlatform: HostPlatform.android, directoryResolver: () async => directory);
+    final bootstrapper = _StatsBootstrapper()
+      ..failure = const BootstrapFailure('Не удалось прочитать ответ с настройками VPN. Попробуй подключиться ещё раз.',
+        operationalCode: 'API-008', operation: 'GET /api/client/profile/managed?synthetic-private-query=1',
+        apiFailureKind: 'response_json_syntax', observedHttpStatus: 200, requestId: requestId);
+    final runtime = _Runtime();
+    final manager = _manager(runtime, bootstrapper, observability: observability);
+    addTearDown(manager.dispose);
+
+    await manager.connect();
+    await observability.flush();
+
+    expect(manager.headline, allOf(contains('настройками VPN'), contains('Попробуй подключиться')));
+    expect(manager.headline, isNot(contains(requestId)));
+    expect(manager.status.phase, ConnectionPhase.actionRequired);
+    expect(runtime.connectCalls, 0);
+    final report = bootstrapper.actualReports.singleWhere((value) => value['runtime_phase'] == 'failed');
+    expect((report['error_code'], report['failure_kind'], report['failure_operation'],
+        report['failure_http_status'], report['failure_request_id']),
+        ('API-008', 'response_json_syntax', 'managed_profile', 200, requestId));
+    expect(jsonEncode(report), isNot(contains('synthetic-private-query')));
+    final profile = observability.connectionTimelineBreadcrumbs.lastWhere(
+        (event) => event.name == 'app.connection.profile.finished');
+    expect((profile.errorCode, profile.prepareReason), ('API-008', 'response_json_syntax'));
+  });
+
   test('unexpected connection diagnostics retain only operation type, closed platform codes and application frames', () async {
     final store = _ExperienceStore();
     final bootstrapper = _Bootstrapper()

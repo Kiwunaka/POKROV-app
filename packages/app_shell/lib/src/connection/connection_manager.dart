@@ -1404,6 +1404,7 @@ class ConnectionManager extends ChangeNotifier {
     if (operation == 'GET /api/client/profile/managed' ||
         operation?.startsWith('GET /api/client/profile/managed?') == true) return 'managed_profile';
     return switch (operation) {
+      'managed_profile' => 'managed_profile',
       'POST /api/client/smart-access/first-provider-qa/claim' => 'qa_claim',
       'GET /api/client/routing-catalog' || 'routing_catalog' => 'routing_catalog',
       'POST /api/client/session/refresh' => 'auth_refresh',
@@ -5229,15 +5230,19 @@ class ConnectionManager extends ChangeNotifier {
               previousCandidateRef: attemptedWhitelistPin, profileErrorCode: error.operationalErrorCode)) return;
       if (diagnostic != null) _finishConnectionDiagnostic('failed', errorCode: error.operationalErrorCode);
       final businessOperation = _bootstrapFailureOperation(error.operation);
-      final ioKind = const {'request_socket', 'request_http', 'request_timeout'}.contains(error.apiFailureKind)
-          ? error.apiFailureKind : null;
+      final apiKind = OperationalAttributePolicy.prepareFailureAttributes(
+          apiFailureKind: error.apiFailureKind)['api_failure_kind'] as String?;
+      final preparingProfile = failureOperation == 'managed_profile_refresh';
       _observability?.recordConnectionFailure(
         stage: failureStage,
         errorCode: error.operationalErrorCode,
-        errorOrigin: error.code == 'candidate_selection_exhausted'
-            ? ObservabilityErrorOrigin.core : ObservabilityErrorOrigin.portal,
+        errorOrigin: switch (error) {
+          BootstrapFailure(code: 'candidate_selection_exhausted') => ObservabilityErrorOrigin.core,
+          BootstrapFailure(apiFailureKind: 'managed_path_invalid') => ObservabilityErrorOrigin.client,
+          _ => ObservabilityErrorOrigin.portal,
+        },
         preparationFailure: failureStage == ConnectionStage.profile ? error : null,
-        failureKind: ioKind,
+        failureKind: apiKind,
         failureOperation: businessOperation,
       );
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) {
@@ -5247,14 +5252,14 @@ class ConnectionManager extends ChangeNotifier {
           error.operationalErrorCode != 'API-011' && _isTransientProfileFailure(error)
           ? await _classifyOfflineFailure(generation) : null;
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
-      final message = offlineMessage ?? _bootstrapFailureMessage(error);
+      final message = offlineMessage ?? _bootstrapFailureMessage(error, preparingProfile: preparingProfile);
       _update(() {
         _activePhase = ConnectionPhase.actionRequired;
         _runtimeHeadline = _connectionFailureMessage = message;
       });
       unawaited(_reportClientRuntimeError(error.operationalErrorCode,
-          failureKind: _runtimeStatsSnapshotAttempt == _connectionAttemptNumber
-              ? '' : error.apiFailureKind ?? (connectionClosedGuardCodes.contains(error.code) ? error.code : 'unknown'),
+          failureKind: apiKind ?? (_runtimeStatsSnapshotAttempt == _connectionAttemptNumber
+              ? '' : connectionClosedGuardCodes.contains(error.code) ? error.code : 'unknown'),
           failureReason: error.reason,
           failureRequestId: error.requestId,
           failureOperation: businessOperation,
@@ -5263,6 +5268,15 @@ class ConnectionManager extends ChangeNotifier {
     } on Object catch (error, stack) {
       if (!_connectionCoordinator.ownsOperation(generation)) return;
       final closedFailure = _connectionPlatformFailureCode(error);
+      final profileFailureKind = switch ((failureOperation, error)) {
+        ('managed_profile_refresh', TimeoutException()) => 'profile_preparation_timeout',
+        ('managed_profile_refresh' || 'managed_profile_stage' || 'cached_profile_migration', FileSystemException()) =>
+          'local_profile_storage',
+        ('managed_profile_refresh', TransportManifestFailure(managedProfileFailureKind: final kind))
+            when managedProfileFailureKinds.contains(kind) => kind,
+        _ => null,
+      };
+      final manifestFailure = profileFailureKind != null && error is TransportManifestFailure ? error : null;
       final errorCode = OperationalFailureMapper.connection(closedFailure,
           timedOut: error is TimeoutException);
       if (error is RuntimeBoundConnectFailure && error.egressProbeObservation != null) {
@@ -5276,6 +5290,8 @@ class ConnectionManager extends ChangeNotifier {
         errorCode: errorCode,
         failureKind: closedFailure,
         failureOperation: closedOperation,
+        profileFailureKind: profileFailureKind,
+        profileHttpStatus: manifestFailure?.observedHttpStatus,
       );
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) {
         return;
@@ -5283,7 +5299,16 @@ class ConnectionManager extends ChangeNotifier {
       final offlineMessage = failureOperation == 'managed_profile_refresh' && error is TimeoutException
           ? await _classifyOfflineFailure(generation) : null;
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
-      final message = offlineMessage ?? _runtimeUnexpectedErrorMessage(error);
+      final message = offlineMessage ?? switch (profileFailureKind) {
+        'profile_preparation_timeout' => 'Не удалось вовремя подготовить настройки VPN. Попробуй подключиться ещё раз.',
+        'local_profile_storage' => 'POKROV не смог прочитать или сохранить настройки VPN на устройстве. Перезапусти приложение и попробуй снова.',
+        'transport_catalog_incompatible' => 'Эта версия POKROV не поддерживает полученный список маршрутов. Проверь обновления приложения.',
+        'transport_catalog_selection_mismatch' => 'Сервис не подтвердил выбранный маршрут. Попробуй «Авто» или выбери другую локацию.',
+        _ when manifestFailure != null => 'Не удалось проверить полученные настройки VPN. Попробуй подключиться ещё раз.',
+        _ when failureOperation == 'managed_profile_refresh' && closedFailure == null =>
+          'Не удалось подготовить настройки VPN. Попробуй ещё раз. Если ошибка повторится, отправь отчёт из «Диагностики».',
+        _ => _runtimeUnexpectedErrorMessage(error),
+      };
       _update(() {
         _activePhase = ConnectionPhase.actionRequired;
         _runtimeHeadline = _connectionFailureMessage = message;
@@ -5296,7 +5321,10 @@ class ConnectionManager extends ChangeNotifier {
         tone: PokrovProtectionEventTone.error,
       );
       unawaited(_reportClientRuntimeError(errorCode,
-          failureKind: closedFailure ?? 'connect_unexpected', failureOperation: closedOperation,
+          failureKind: profileFailureKind ?? closedFailure ?? 'connect_unexpected',
+          failureOperation: manifestFailure == null ? closedOperation : 'managed_profile',
+          failureHttpStatus: manifestFailure?.observedHttpStatus,
+          failureRequestId: manifestFailure?.requestId,
           egressProbeObservation: error is RuntimeBoundConnectFailure ? error.egressProbeObservation : null));
       _notify(message, tone: PokrovSnackTone.danger);
     } finally {
@@ -6421,10 +6449,21 @@ class ConnectionManager extends ChangeNotifier {
     }
   }
 
-  String _bootstrapFailureMessage(BootstrapFailure error) =>
-      error.operationalErrorCode == 'API-011'
-          ? 'Сервер ещё не подготовил подключение. Попробуй ещё раз позже.'
-          : error.message;
+  String _bootstrapFailureMessage(BootstrapFailure error, {bool preparingProfile = false}) {
+    if (error.operationalErrorCode == 'API-011') {
+      return 'Сервер ещё не подготовил подключение. Попробуй ещё раз позже.';
+    }
+    if (!preparingProfile || error.reason != null) return error.message;
+    return switch (error.apiFailureKind) {
+      'request_timeout' => 'Не удалось вовремя получить настройки VPN. Попробуй подключиться ещё раз.',
+      'origin_timeout' => 'Не удалось вовремя связаться с сервисом загрузки настроек VPN. Попробуй ещё раз.',
+      'request_socket' || 'request_http' || 'origin_socket' || 'origin_http' =>
+        'Не удалось загрузить настройки VPN. Проверь интернет и попробуй ещё раз.',
+      'request_tls' || 'origin_tls' =>
+        'Не удалось безопасно связаться с сервисом загрузки настроек VPN. Проверь дату и время на устройстве, затем попробуй ещё раз.',
+      _ => error.message,
+    };
+  }
 
   String _runtimeUnexpectedErrorMessage(Object error) {
     return switch (error) {

@@ -107,8 +107,11 @@ class TransportManifestFetchResult {
 }
 
 class TransportManifestFailure implements Exception {
-  const TransportManifestFailure(this.code);
+  const TransportManifestFailure(this.code, {this.observedHttpStatus, this.requestId});
   final String code;
+  final int? observedHttpStatus;
+  final String? requestId;
+  String get managedProfileFailureKind => code == 'transport_shape_invalid' ? 'transport_catalog_invalid' : code;
   @override
   String toString() => code;
 }

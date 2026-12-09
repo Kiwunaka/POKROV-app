@@ -137,6 +137,7 @@ abstract final class OperationalAttributePolicy {
       'origin_content_type', 'origin_http_status', 'origin_json_syntax',
       'origin_json_not_object', 'origin_response_rejected',
       'request_socket', 'request_http', 'request_tls', 'request_timeout',
+      ...managedProfileFailureKinds,
     },
     'phase': <String>{
       'bootstrap',
@@ -208,6 +209,7 @@ abstract final class OperationalAttributePolicy {
     },
     'support_mode': <String>{'off', 'temporary'},
     'prepare_reason': <String>{
+      ...managedProfileFailureKinds,
       'access_preparing',
       'account_restricted',
       'acquisition_expired',

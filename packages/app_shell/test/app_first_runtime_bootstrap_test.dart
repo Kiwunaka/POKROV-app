@@ -1943,14 +1943,15 @@ void main() {
       'probe_error': {...probeError, 'awg': awg},
       'preparation': preparation,
     };
+    const profileRequestId = '11111111-1111-4111-8111-111111111111';
     final report = bootstrapper.reportRuntimeStats(hostPlatform: HostPlatform.windows,
         runtimePhase: 'failed', connected: false, attemptNumber: 1, candidateProbes: [probe, {
           'candidate_ref': 'de:profile_0', 'candidate_transport': 'vless_reality',
           'stage': 'probe', 'connected': false, 'duration_ms': 900,
           'failure_kind': 'timeout', 'probe_error': probeError,
         }],
-        failureKind: 'core_identity_connect_unacknowledged', failureOperation: 'core_connect',
-        failureHttpStatus: 502,
+        errorCode: 'CORE-009', failureKind: 'transport_catalog_selection_mismatch',
+        failureOperation: 'managed_profile', failureHttpStatus: 200, failureRequestId: profileRequestId,
         onDeliveryReceipt: (receipt) => receipts.add(receipt));
     await sessionReadStarted.future;
     probe['duration_ms'] = 1234;
@@ -1977,9 +1978,11 @@ void main() {
     expect(received[0]['app_version'], pokrovClientVersion);
     expect(received[0]['build_number'], pokrovClientBuildNumber);
     expect(receipts.last.reportRunId, received[0]['report_run_id']);
-    expect(received[0]['failure_kind'], 'core_identity_connect_unacknowledged');
-    expect(received[0]['failure_operation'], 'core_connect');
-    expect(received[0]['failure_http_status'], 502);
+    expect(received[0]['error_code'], 'CORE-009');
+    expect(received[0]['failure_kind'], 'transport_catalog_selection_mismatch');
+    expect(received[0]['failure_operation'], 'managed_profile');
+    expect(received[0]['failure_http_status'], 200);
+    expect(received[0]['failure_request_id'], profileRequestId);
     expect(received[0]['candidate_probes'], [{
       'candidate_ref': 'de:awg31_lab', 'candidate_transport': 'awg31',
       'stage': 'probe', 'connected': false, 'duration_ms': 900, 'failure_kind': 'timeout',
@@ -3734,6 +3737,7 @@ void main() {
 
     final requests = <String>[];
     String? profileDenialCode;
+    String? managedResponseOverride;
     const requestId = '11111111-1111-4111-8111-111111111111';
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(server.close);
@@ -3789,6 +3793,14 @@ void main() {
             request.headers.value(HttpHeaders.authorizationHeader),
             'Bearer session-token-1',
           );
+          if (managedResponseOverride case final response?) {
+            request.response
+              ..headers.contentType = ContentType.json
+              ..headers.set('X-Request-ID', requestId)
+              ..write(response);
+            await request.response.close();
+            continue;
+          }
           if (profileDenialCode case final code?) {
             request.response
               ..statusCode = HttpStatus.forbidden
@@ -3972,6 +3984,26 @@ void main() {
     await expectLater(fetchProfile(), throwsA(isA<BootstrapFailure>()
       .having((failure) => failure.reason?.wireValue, 'known reason', 'active_access_required')
       .having((failure) => failure.message, 'specific action', contains('нужен действующий доступ'))));
+    for (final (body, kind) in [
+      ('{"synthetic-private-data":', 'response_json_syntax'),
+      (jsonEncode({..._readyManagedProfile('malformed'), 'config_payload': null}), 'config_payload_missing'),
+      (jsonEncode({..._readyManagedProfile('malformed'), 'config_payload': '{'}), 'config_json_syntax'),
+      (jsonEncode({..._readyManagedProfile('malformed'), 'config_payload': '[]'}), 'config_not_object'),
+    ]) {
+      managedResponseOverride = body;
+      await expectLater(fetchProfile(), throwsA(isA<BootstrapFailure>()
+        .having((failure) => failure.operationalErrorCode, 'technical code', 'API-008')
+        .having((failure) => failure.apiFailureKind, 'specific reason', kind)
+        .having((failure) => failure.httpStatusForDiagnostics, 'observed HTTP', 200)
+        .having((failure) => failure.requestId, 'support request ID', requestId)
+        .having((failure) => failure.message, 'user copy', isNot(contains('synthetic-private-data')))));
+    }
+    managedResponseOverride = jsonEncode({..._readyManagedProfile('malformed'), 'transport_catalog': []});
+    await expectLater(fetchProfile(), throwsA(isA<TransportManifestFailure>()
+      .having((failure) => failure.code, 'original decoder code', 'transport_shape_invalid')
+      .having((failure) => failure.managedProfileFailureKind, 'safe reason', 'transport_catalog_invalid')
+      .having((failure) => failure.observedHttpStatus, 'observed HTTP', 200)
+      .having((failure) => failure.requestId, 'support request ID', requestId)));
     expect(requests.where((request) => request == 'POST /api/client/session/start-trial'), hasLength(1));
   });
 
@@ -5360,11 +5392,10 @@ void main() {
         hostPlatform: HostPlatform.windows,
         routeMode: RouteMode.fullTunnel,
       ),
-      throwsA(isA<BootstrapFailure>().having(
-        (error) => error.message,
-        'message',
-        'POKROV получил недопустимый путь профиля. Обнови настройки и попробуй ещё раз.',
-      )),
+      throwsA(isA<BootstrapFailure>()
+        .having((error) => error.message, 'user action', contains('Обнови доступ'))
+        .having((error) => error.apiFailureKind, 'safe reason', 'managed_path_invalid')
+        .having((error) => error.httpStatusForDiagnostics, 'no HTTP response', isNull)),
     );
     expect(requests, 0);
     expect(authorizedRequests, 0);

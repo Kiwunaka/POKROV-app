@@ -508,23 +508,26 @@ final class PokrovClientObservability {
     BootstrapFailure? preparationFailure,
     String? failureKind,
     String? failureOperation,
+    String? profileFailureKind,
+    int? profileHttpStatus,
   }) {
     final attempt = _attempt;
     if (attempt == null || attempt.isTerminal) {
       return;
     }
     attempt.enter(_timelinePhase(stage));
-    if (stage == ConnectionStage.profile && preparationFailure != null) {
+    if (stage == ConnectionStage.profile && (preparationFailure != null || profileFailureKind != null)) {
+      final apiKind = preparationFailure?.apiFailureKind ?? profileFailureKind;
       attempt.complete(
         OperationalTimelinePhase.profile,
         outcome: ObservabilityOutcome.failed,
         errorCode: errorCode,
         errorOrigin: errorOrigin,
-        prepareReason: preparationFailure.code,
-        httpStatus: preparationFailure.httpStatusForDiagnostics,
-        apiFailureKind: preparationFailure.apiFailureKind,
-        osErrorCode: preparationFailure.osErrorCode,
-        failureReason: preparationFailure.reason,
+        prepareReason: managedProfileFailureKinds.contains(apiKind) ? apiKind : preparationFailure?.code,
+        httpStatus: preparationFailure?.httpStatusForDiagnostics ?? profileHttpStatus,
+        apiFailureKind: apiKind,
+        osErrorCode: preparationFailure?.osErrorCode,
+        failureReason: preparationFailure?.reason,
       );
     }
     attempt.finish(
