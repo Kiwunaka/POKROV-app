@@ -381,7 +381,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   Future<void> _toggleRuntime({bool reconnectAfterDisconnect = false}) async {
     if (_runtimeBusy) return _connectionManager.toggle(reconnectAfterDisconnect: reconnectAfterDisconnect);
-    if (_connectionManager.retainsProtection && !reconnectAfterDisconnect) {
+    if (_connectionManager.retainsProtection &&
+        !_connectionManager._canResumeWindowsGuard && !reconnectAfterDisconnect) {
       return _connectionManager.disconnect();
     }
     final startingGeneration = _connectionManager.attemptId;

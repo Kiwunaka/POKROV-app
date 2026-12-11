@@ -5626,6 +5626,43 @@ void main() {
     expect(disconnects, 1);
   });
 
+  testWidgets('Home reconnects a stopped Windows service under its retained guard', (tester) async {
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final bootstrapper = _StartupAccountBootstrapper()
+      ..failure = const BootstrapFailure('pending', operationalCode: 'API-011');
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return {'phase': 'initialized', 'supportsLiveConnect': true, 'canConnect': false,
+        'protectionRetained': true, 'lastFailureKind': 'transition_guard_active'};
+    });
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      messenger.setMockMethodCallHandler(channel, null);
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    await tester.pumpWidget(MaterialApp(home: PokrovSeedShell(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.windows),
+      bootstrapper: bootstrapper, firstLaunchStore: _FirstLaunchStore(),
+      clientExperienceStore: _CatalogPickerExperience(routeMode: RouteMode.allExceptRu),
+      themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
+      windowsTunnelAuthorizer: () async => PokrovWindowsTunnelAuthorization.allowed,
+    )));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ui.HomeScreen>(find.byType(ui.HomeScreen)).data.actionLabel, 'Подключить');
+    final previous = bootstrapper.resolutions.length;
+
+    await tester.tap(find.byKey(const ValueKey('connect-action')));
+    await tester.pumpAndSettle();
+
+    expect(bootstrapper.resolutions, hasLength(previous + 1));
+    expect(calls, isNot(contains('runtimeEngine.disconnect')));
+  });
+
   for (final failure in ['probe', 'catalog', 'egress']) {
     test('Android rolls back a failed whitelist pin only after alternate VPN proof ($failure)', () async {
       final dnstt = TransportCandidate(
@@ -6674,6 +6711,31 @@ void main() {
     expect(runtime.connectCalls, 2);
     expect(runtime.stagedPayloads.single.routeMode, RouteMode.allExceptRu);
     expect(runtime.calls, isNot(contains('disconnect')));
+    expect(manager.status.phase, ConnectionPhase.connected, reason: manager.headline);
+  });
+
+  test('Windows reads profiles again after a transient failure during startup', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows)..supportsCandidates = true;
+    final bootstrapper = _CachedBootstrapper()
+      ..cacheAvailable = false
+      ..gate = Completer<void>()
+      ..failure = const BootstrapFailure('unavailable', operationalCode: 'API-002', apiFailureKind: 'origin_socket');
+    final manager = _manager(runtime, bootstrapper,
+        authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed,
+        experienceStore: _CatalogPickerExperience(routeMode: RouteMode.allExceptRu));
+    addTearDown(manager.dispose);
+
+    final connecting = manager.connect();
+    try {
+      await bootstrapper.entered.future.timeout(const Duration(seconds: 2));
+      bootstrapper.cacheAvailable = true;
+    } finally {
+      bootstrapper.gate!.complete();
+      await connecting;
+    }
+
+    expect(runtime.connectCalls, 1, reason: manager.headline);
+    expect(runtime.stagedPayloads.single.routeMode, RouteMode.allExceptRu);
     expect(manager.status.phase, ConnectionPhase.connected, reason: manager.headline);
   });
 

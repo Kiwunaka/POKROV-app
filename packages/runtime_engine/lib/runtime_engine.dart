@@ -911,7 +911,7 @@ String _publicRuntimeMessage({
     case 'core_start_failed':
       return 'Системный модуль POKROV не запустился. Попробуй подключиться снова.';
     case 'transition_guard_active':
-      return 'POKROV удерживает защиту сети. Нажми «Подключить», чтобы восстановить VPN.';
+      return 'POKROV удерживает защиту сети.';
     case 'transition_guard_failed':
       return 'POKROV не смог применить защиту сети Windows. Попробуй подключиться снова.';
     case 'runtime_start_after_permission_failed':

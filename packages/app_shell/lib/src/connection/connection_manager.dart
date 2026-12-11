@@ -4923,13 +4923,11 @@ class ConnectionManager extends ChangeNotifier {
       final cachedProfileAvailable = cacheService == null
           ? _hasFreshCachedManagedProfile(current.stagedConfigPath)
           : cachedPayload != null;
-      final cachedProfileFallbackAllowed =
-          _pendingFirstProviderQaAdmissionId == null &&
-          !_localSmartAccessSelected && _cachedProfileFallbackGate.canFallback(
-                  cachedProfileAvailable: cachedProfileAvailable,
-                  inputsVerified: cachedPayload != null) &&
-              !_automaticFailoverInFlight &&
-              _tcpFallbackFromRevision.isEmpty;
+      final mayReuseCachedProfile = _pendingFirstProviderQaAdmissionId == null &&
+          !_localSmartAccessSelected && !_automaticFailoverInFlight && _tcpFallbackFromRevision.isEmpty;
+      final cachedProfileFallbackAllowed = mayReuseCachedProfile &&
+          _cachedProfileFallbackGate.canFallback(
+            cachedProfileAvailable: cachedProfileAvailable, inputsVerified: cachedPayload != null);
       final initialProfilePreparation = !cachedProfileAvailable &&
           (current.stagedConfigPath?.trim().isEmpty ?? true) &&
           cacheInputs.preferredNodeCode.trim().isEmpty &&
@@ -4986,10 +4984,13 @@ class ConnectionManager extends ChangeNotifier {
               _cachedProfileFallbackGate.markAuthorizationDenied();
             }
             if (!(error is TimeoutException || error is BootstrapFailure && _isTransientProfileFailure(error)) ||
-                !cachedProfileFallbackAllowed || !_cachedProfileFallbackGate.canFallback(
-                    cachedProfileAvailable: cachedProfileAvailable, inputsVerified: cachedPayload != null)) rethrow;
+                !mayReuseCachedProfile || _cachedProfileFallbackGate.authorizationDenied) rethrow;
+            // Startup may still be restoring the protected state when the
+            // first lookup completes. Check the current authorization on reuse.
             cachedPayload = await readCache();
-            if (cacheService != null && cachedPayload == null) rethrow;
+            if (!_cachedProfileFallbackGate.canFallback(
+                cachedProfileAvailable: cacheService == null ? cachedProfileAvailable : cachedPayload != null,
+                inputsVerified: cachedPayload != null)) rethrow;
             usedCachedProfile = true;
             final classificationClock = Stopwatch()..start();
             await _classifyOfflineFailure(generation);
