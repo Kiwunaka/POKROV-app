@@ -36,6 +36,30 @@ TransportCandidate _familyCandidate(String family, {int? priority, String endpoi
 );
 
 void main() {
+  test('Windows Auto probes a second exit before a slow first exit exhausts the budget', () async {
+    final firstNode = List.generate(4, (index) => _candidate(index));
+    final otherNode = _candidate(4, node: 'nl', country: 'NL');
+    final bridge = _candidate(5, node: 'ch', country: 'CH', bridge: 'mini');
+    final started = <TransportCandidate>[];
+
+    final selected = await SmartConnectCandidateSelector().select(
+      catalog: _catalog([...firstNode, otherNode, bridge]),
+      network: 'network-a', platform: HostPlatform.windows,
+      cancelled: Completer<void>().future, spreadNodes: true,
+      selectionTimeout: const Duration(milliseconds: 100),
+      probe: (candidate, cancelled, _) async {
+        started.add(candidate);
+        if (candidate == otherNode) return _success(candidate);
+        await cancelled;
+        return const SmartConnectCandidateProbeResult.failure('connect_failed');
+      },
+    );
+
+    expect(selected.profileName, otherNode.candidateRef);
+    expect(started.take(2), [firstNode.first, otherNode]);
+    expect(started, isNot(contains(bridge)));
+  });
+
   test('serial helper probes settle the preferred controller before the next', () async {
     final selector = SmartConnectCandidateSelector();
     final candidates = [_candidate(0), _candidate(1)];

@@ -3250,6 +3250,8 @@ class ConnectionManager extends ChangeNotifier {
             selectionTimeout: _withinConnectBudget(selectionTimeout),
             probeSettlementTimeout: _candidateWorkTimeout,
             excludeProbeCleanupFromBudget: twoWaveWarp,
+            spreadNodes: coldConnect && _isWindowsAutoRoute(inputs) &&
+                inputs.routeMode == RouteMode.allExceptRu && identical(group, ordinaryCandidates),
             // Psiphon owns a process-wide datastore. Keep helper startup and
             // shutdown in one slot, including the preferred candidate.
             serialProbes: alternateHelper || manualWhitelistProfile.isNotEmpty,
