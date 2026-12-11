@@ -4349,6 +4349,7 @@ class ConnectionManager extends ChangeNotifier {
     return statusCode == null ||
         statusCode == HttpStatus.requestTimeout ||
         statusCode == HttpStatus.tooManyRequests ||
+        statusCode == HttpStatus.internalServerError ||
         statusCode == HttpStatus.badGateway ||
         statusCode == HttpStatus.serviceUnavailable ||
         statusCode == HttpStatus.gatewayTimeout;
@@ -5126,18 +5127,36 @@ class ConnectionManager extends ChangeNotifier {
               _connectionCoordinator.bindCancellableConnect(requestId, generation: generation);
             });
         }
-        current = await runOwnedRuntimeAction(
-          'connect',
-          connectAction,
-        );
-        failureOperation = 'tunnel_settle';
-        failureStage = ConnectionStage.tunnel;
-        current = await _settleRuntimeTransition(
-          current,
-          ownerGeneration: generation,
-          waitForEgressProof: qa != null,
-          boundAndroidQa: qa != null && _appContext.hostPlatform == HostPlatform.android,
-        );
+        Future<RuntimeSnapshot> activate() async {
+          failureOperation = 'core_connect';
+          failureStage = ConnectionStage.coreStart;
+          final started = await runOwnedRuntimeAction('connect', connectAction);
+          failureOperation = 'tunnel_settle';
+          failureStage = ConnectionStage.tunnel;
+          return _settleRuntimeTransition(started,
+            ownerGeneration: generation,
+            waitForEgressProof: qa != null,
+            boundAndroidQa: qa != null && _appContext.hostPlatform == HostPlatform.android,
+          );
+        }
+
+        final stagedDigest = current.stagedProfileDigest;
+        current = await activate();
+        if (_appContext.hostPlatform == HostPlatform.windows &&
+            cacheInputs.routeMode == RouteMode.allExceptRu &&
+            actionIntent == ConnectionTransitionIntent.connect && qa == null &&
+            !_disposed && _connectionCoordinator.ownsOperation(generation) &&
+            profileRevision == _managedProfileRevision && !_accessDenialPending &&
+            !_cachedProfileFallbackGate.authorizationDenied &&
+            current.supportsLiveConnect && !current.connectionPending &&
+            current.phase == RuntimePhase.configStaged &&
+            stagedDigest != null && current.stagedProfileDigest == stagedDigest &&
+            const {'core_start_failed', 'network_context_unavailable'}.contains(current.lastFailureKind)) {
+          // Windows confirmed rollback and retained this profile. Retry once
+          // under the same deadline and keep any native transition guard.
+          diagnostic?.recordRuntime(current);
+          current = await activate();
+        }
         if (_disposed || !_connectionCoordinator.ownsOperation(generation)) {
           return;
         }

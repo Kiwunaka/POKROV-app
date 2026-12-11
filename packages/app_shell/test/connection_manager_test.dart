@@ -4379,6 +4379,7 @@ void main() {
       FlutterSecureStoragePlatform.instance = originalStorage;
     });
     var apiUnavailable = false;
+    var unavailableStatus = HttpStatus.serviceUnavailable;
     var failedRequests = 0;
     var clientsCreated = 0;
     var delayedAlternateCompleted = false;
@@ -4394,7 +4395,7 @@ void main() {
         request.response.headers.contentType = ContentType.json;
         if (apiUnavailable) {
           failedRequests++;
-          request.response.statusCode = HttpStatus.serviceUnavailable;
+          request.response.statusCode = unavailableStatus;
           request.response.write('{"detail":"temporarily unavailable"}');
         } else if (request.uri.path == '/api/client/session/start-trial') {
           request.response.write(jsonEncode({
@@ -4546,6 +4547,7 @@ void main() {
         runtimeFeatures: onlineRuntime.value(onlineRuntime.phase).transportCapabilities!.features);
     expect(recovered?.cacheEntryId, proven?.cacheEntryId);
     await onlineManager.disconnect();
+    unavailableStatus = HttpStatus.internalServerError;
     final runtime = _Runtime(hostPlatform: HostPlatform.windows)
       ..networkAvailable = null..supportsCandidates = true;
     // A fresh bootstrap instance must restore the protected record after restart.
@@ -6654,6 +6656,24 @@ void main() {
     expect(runtime.activeProbes, isEmpty, reason: 'the losing AWG probe settles before handoff');
     expect(runtime.calls, isNot(contains('disconnect')));
     expect(manager.status.phase, ConnectionPhase.connected);
+  });
+
+  test('Windows Russia Direct retries a rolled-back start under the same staged profile', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows)
+      ..failFirstActivation = true
+      ..activationFailureKind = 'network_context_unavailable'
+      ..profileDigest = List.filled(64, 'a').join();
+    final manager = _manager(runtime, _Bootstrapper(),
+        authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed,
+        experienceStore: _CatalogPickerExperience(routeMode: RouteMode.allExceptRu));
+    addTearDown(manager.dispose);
+
+    await manager.connect();
+
+    expect(runtime.connectCalls, 2);
+    expect(runtime.stagedPayloads.single.routeMode, RouteMode.allExceptRu);
+    expect(runtime.calls, isNot(contains('disconnect')));
+    expect(manager.status.phase, ConnectionPhase.connected, reason: manager.headline);
   });
 
   test('candidate recovery keeps the selected route and DNS policy', () async {

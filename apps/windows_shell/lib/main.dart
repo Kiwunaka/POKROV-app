@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:path/path.dart' as p;
 import 'package:pokrov_app_shell/app_shell.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
@@ -10,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'acquisition_links.dart';
 import 'window_activity.dart';
+import 'windows_secure_storage.dart';
 
 /// Tray-first desktop sizing: the 700 px minimum keeps the canonical compact
 /// drawer lane reachable; the window opens centered because geometry is not
@@ -19,6 +21,7 @@ const Size pokrovWindowsMinimumSize = Size(700, 640);
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
+  FlutterSecureStoragePlatform.instance = WindowsSecureStorage();
   await windowManager.ensureInitialized();
   final startHidden = pokrovWindowsShouldStartHidden(arguments);
   final shellController = PokrovShellController();

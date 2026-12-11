@@ -859,7 +859,8 @@ void main() {
     _expectNoSensitiveRuntimeDetail(rejected.hostDiagnosticsSummary!);
     final closed = <String, String?>{};
     for (final kind in ['core_start_failed', 'local_dpi_withdraw_failed',
-        'recovery_network_restore_failed', 'profile_payload_invalid']) {
+        'recovery_network_restore_failed', 'profile_payload_invalid',
+        'network_context_unavailable', 'transition_guard_failed', 'deadline_exceeded']) {
       nativeFailure = kind;
       final windows = await createRuntimeEngine(hostPlatform: HostPlatform.windows).snapshot();
       closed[kind] = windows.lastFailureKind;
@@ -873,6 +874,9 @@ void main() {
       'local_dpi_withdraw_failed': 'local_dpi_withdraw_failed',
       'recovery_network_restore_failed': 'recovery_network_restore_failed',
       'profile_payload_invalid': 'profile_payload_invalid',
+      'network_context_unavailable': 'network_context_unavailable',
+      'transition_guard_failed': 'transition_guard_failed',
+      'deadline_exceeded': 'deadline_exceeded',
     });
   });
 

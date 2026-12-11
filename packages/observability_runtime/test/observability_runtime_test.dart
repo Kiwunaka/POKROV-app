@@ -5,8 +5,12 @@ import 'package:pokrov_observability_contracts/observability_contracts.dart';
 import 'package:pokrov_observability_runtime/observability_runtime.dart';
 
 void main() {
-  test('connection deadline maps to timeout', () {
+  test('closed connection failures retain specific operational codes', () {
     expect(OperationalFailureMapper.connection('connect_deadline'), 'CONN-008');
+    expect(OperationalFailureMapper.connection('deadline_exceeded'), 'CONN-008');
+    expect(OperationalFailureMapper.connection('core_start_failed'), 'CORE-003');
+    expect(OperationalFailureMapper.connection('network_context_unavailable'), 'CONN-003');
+    expect(OperationalFailureMapper.connection('transition_guard_failed'), 'ROUTE-001');
     expect(OperationalFailureMapper.portal(statusCode: 409, platformCode: 'device_limit_reached'), 'AUTH-004');
     expect(OperationalFailureMapper.portal(statusCode: 409, platformCode: 'pairing_code_used'), 'API-008');
   });

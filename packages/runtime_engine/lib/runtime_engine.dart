@@ -672,6 +672,7 @@ const _coreEgressProbeFailureKinds = <String>{
 
 const _publicRuntimeFailureKinds = <String>{
   'core_start_failed',
+  'transition_guard_failed', 'network_context_unavailable', 'deadline_exceeded',
   'local_dpi_withdraw_failed', 'local_dpi_catalog_expired', 'local_dpi_owner_changed',
   'recovery_unavailable', 'recovery_required', 'recovery_journal_invalid',
   'recovery_generation_failed', 'recovery_stage_invalid', 'recovery_write_failed',
@@ -906,6 +907,10 @@ String _publicRuntimeMessage({
       return 'Windows не запустила защищённое соединение. Закрой другие VPN, затем запусти POKROV от имени администратора.';
     case 'runtime_initialization_failed':
       return 'POKROV не смог подготовить устройство.';
+    case 'core_start_failed':
+      return 'Системный модуль POKROV не запустился. Попробуй подключиться снова.';
+    case 'transition_guard_failed':
+      return 'POKROV не смог применить защиту сети Windows. Попробуй подключиться снова.';
     case 'runtime_start_after_permission_failed':
     case 'runtime_start_failed':
     case 'runtime_service_start_failed':
@@ -945,6 +950,7 @@ String _publicRuntimeMessage({
     case 'core_identity_mismatch':
       return 'Модуль подключения изменился. Обнови POKROV и попробуй подключиться снова.';
     case 'connect_deadline':
+    case 'deadline_exceeded':
       return 'Подготовка подключения заняла слишком много времени. Попробуй подключиться снова.';
     case 'profile_identity_mismatch':
       return 'Новые настройки не применены. Подключись снова, чтобы их загрузить.';
@@ -967,6 +973,8 @@ String _publicRuntimeMessage({
     case 'default_network_unavailable':
     case 'network_unavailable':
       return 'Нет доступной сети. Проверь Wi-Fi или мобильный интернет.';
+    case 'network_context_unavailable':
+      return 'Сетевое подключение изменилось или ещё не готово. Проверь сеть и попробуй снова.';
     case 'default_network_interface_unresolved':
     case 'default_network_index_unresolved':
       return 'POKROV не смог определить сетевое подключение устройства.';
