@@ -56,7 +56,10 @@ void main() {
   testWidgets('a widget added in the picker appears on the main screen', (tester) async {
     await boot(tester);
     expect(find.byKey(const ValueKey('home-tile-help')), findsNothing);
-    await tester.tap(find.text('Изменить виджеты'));
+    final edit = find.byKey(const ValueKey('home-edit-tiles'));
+    await tester.ensureVisible(edit);
+    await tester.pump();
+    await tester.tap(edit);
     await settle(tester);
     final add = find.bySemanticsLabel('Добавить: Помощь');
     await tester.ensureVisible(add);

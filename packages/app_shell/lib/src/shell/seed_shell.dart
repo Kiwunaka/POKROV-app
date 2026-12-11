@@ -706,9 +706,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         if (_windowsNotices && mounted && call.arguments is String) {
           final id = call.arguments as String;
           final item = _desktopNotices[id];
-          if (item != null && call.method == 'shown') {
-            _recordNotice(id, 'received', 'windows');
-          } else if (item != null && call.method == 'opened') {
+          if (item != null && call.method == 'opened') {
             _recordNotice(id, 'opened', 'windows');
             _openNoticeTarget(item.action.isEmpty ? 'inbox' : item.action);
           }
@@ -1516,6 +1514,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         await _pushChannel.invokeMethod<void>('show', {
           'id': item.id, 'title': item.title, 'body': item.body, 'urgent': item.urgent,
         });
+        // Windows 11 can keep the notification in the center without a balloon-show callback.
+        if (mounted && revision == _accountUiRevision) _recordNotice(item.id, 'received', 'windows');
       } on MissingPluginException {
         return;
       } on PlatformException {

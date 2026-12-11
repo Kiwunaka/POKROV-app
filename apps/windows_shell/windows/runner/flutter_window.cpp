@@ -1543,12 +1543,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (message == kNoticeMessage) {
     const auto item = notice_ids_.find(static_cast<UINT>(wparam));
     if (item == notice_ids_.end() || !notice_channel_) return 0;
-    if (lparam == NIN_BALLOONSHOW || lparam == NIN_BALLOONUSERCLICK) {
-      if (lparam == NIN_BALLOONUSERCLICK) {
-        ::ShowWindow(hwnd, SW_RESTORE);
-        ::SetForegroundWindow(hwnd);
-      }
-      notice_channel_->InvokeMethod(lparam == NIN_BALLOONSHOW ? "shown" : "opened",
+    if (lparam == NIN_BALLOONUSERCLICK) {
+      ::ShowWindow(hwnd, SW_RESTORE);
+      ::SetForegroundWindow(hwnd);
+      notice_channel_->InvokeMethod("opened",
           std::make_unique<flutter::EncodableValue>(item->second));
     }
     if (lparam == NIN_BALLOONUSERCLICK || lparam == NIN_BALLOONHIDE || lparam == NIN_BALLOONTIMEOUT) {

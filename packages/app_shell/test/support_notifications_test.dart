@@ -245,6 +245,42 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Windows in the tray requests each new system notice once', (tester) async {
+    const channel = MethodChannel('space.pokrov/client_notices');
+    final shown = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'show') shown.add(call.arguments['id'] as String);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final client = _InboxClient();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.windows),
+      bootstrapper: client,
+      supportTicketService: client,
+      firstLaunchStore: _CompletedFirstLaunch(),
+      clientExperienceStore: _MemoryExperience(),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    client.inbox = ClientNotificationInbox.fromJson({
+      'items': [
+        for (final push in [true, false])
+          {'id': 'broadcast-$push', 'kind': 'message', 'title': 'Тест', 'body': 'Проверка',
+           'createdAt': DateTime.now().toUtc().toIso8601String(), 'push': push},
+      ],
+      'unreadCount': 2,
+    });
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pump(const Duration(minutes: 1));
+    expect(shown, ['broadcast-true']);
+    expect(client.reactions, ['windows:received:broadcast-true']);
+    await tester.pumpWidget(const SizedBox.shrink());
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
   testWidgets('Home inbox refreshes once per minute and stops on pause or session loss', (tester) async {
     final client = _InboxClient();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
