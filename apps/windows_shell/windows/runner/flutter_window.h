@@ -59,6 +59,9 @@ class FlutterWindow : public Win32Window {
       windows_shell_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       runtime_engine_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> notice_channel_;
+  std::map<UINT, std::string> notice_ids_;
+  UINT next_notice_id_ = 100;
   std::string pending_acquisition_uri_;
   std::string expected_profile_digest_;
   bool start_hidden_;

@@ -974,7 +974,7 @@ class _NotificationRow extends StatelessWidget {
     final created = _formatClientDate(item.createdAt);
     final href = item.ctaHref;
     final openAction = onOpenAction;
-    final internalAction = openAction != null && (item.action == 'renew' || item.action == 'servers');
+    final internalAction = openAction != null && (item.action == 'renew' || item.action == 'servers' || item.action == 'update');
     final showCta = (href != null || internalAction) && item.ctaLabel.trim().isNotEmpty;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),

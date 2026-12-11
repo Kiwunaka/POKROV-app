@@ -3,6 +3,8 @@
 #include <cwctype>
 #include <optional>
 #include <windows.h>
+#include <shellapi.h>
+#include "resource.h"
 
 #include <flutter/standard_method_codec.h>
 
@@ -19,6 +21,16 @@ constexpr char kAcquisitionLinksChannel[] = "space.pokrov/acquisition-links";
 constexpr char kWindowsShellChannel[] = "space.pokrov/windows-shell";
 constexpr char kRuntimeEngineChannel[] = "space.pokrov/runtime_engine";
 constexpr UINT kRuntimeCompletionMessage = WM_APP + 41;
+constexpr UINT kNoticeMessage = WM_APP + 42;
+
+std::wstring NoticeText(const std::string& value) {
+  const int count = MultiByteToWideChar(CP_UTF8, 0, value.data(),
+                                        static_cast<int>(value.size()), nullptr, 0);
+  std::wstring text(count, L'\0');
+  if (count > 0) MultiByteToWideChar(CP_UTF8, 0, value.data(),
+                                      static_cast<int>(value.size()), text.data(), count);
+  return text;
+}
 constexpr wchar_t kPokrovPreferencesKey[] =
     L"Software\\space.pokrov\\POKROV";
 constexpr wchar_t kWindowsRunKey[] =
@@ -481,6 +493,39 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  notice_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "space.pokrov/client_notices",
+      &flutter::StandardMethodCodec::GetInstance());
+  notice_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+        const auto* args = MapArguments(call);
+        const auto* id = StringArgument(args, "id");
+        const auto* title = StringArgument(args, "title");
+        const auto* body = StringArgument(args, "body");
+        if (call.method_name() != "show" || !id || !title || !body) {
+          result->NotImplemented();
+          return;
+        }
+        NOTIFYICONDATAW data{};
+        data.cbSize = sizeof(data);
+        data.hWnd = GetHandle();
+        data.uID = next_notice_id_++;
+        data.uFlags = NIF_INFO | NIF_ICON | NIF_MESSAGE;
+        data.uCallbackMessage = kNoticeMessage;
+        data.hIcon = LoadIconW(GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+        const auto urgent = args->find(flutter::EncodableValue("urgent"));
+        const bool sound = urgent != args->end() && urgent->second == flutter::EncodableValue(true);
+        data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME | (sound ? 0 : NIIF_NOSOUND);
+        wcsncpy_s(data.szInfoTitle, NoticeText(*title).c_str(), _TRUNCATE);
+        wcsncpy_s(data.szInfo, NoticeText(*body).c_str(), _TRUNCATE);
+        if (!Shell_NotifyIconW(NIM_ADD, &data)) {
+          result->Error("windows_notification", "Cannot show notification");
+          return;
+        }
+        notice_ids_[data.uID] = *id;
+        result->Success();
+      });
   acquisition_links_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), kAcquisitionLinksChannel,
@@ -1463,6 +1508,15 @@ void FlutterWindow::OnDestroy() {
   pending_connect_request_id_.clear();
   pending_connect_bound_ = false;
   pending_connect_promoted_ = false;
+  for (const auto& entry : notice_ids_) {
+    NOTIFYICONDATAW data{};
+    data.cbSize = sizeof(data);
+    data.hWnd = GetHandle();
+    data.uID = entry.first;
+    Shell_NotifyIconW(NIM_DELETE, &data);
+  }
+  notice_ids_.clear();
+  notice_channel_.reset();
   runtime_engine_channel_.reset();
   windows_shell_channel_.reset();
   acquisition_links_channel_.reset();
@@ -1484,6 +1538,27 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
   if (message == WM_ENDSESSION) {
     if (wparam != FALSE) Destroy();
+    return 0;
+  }
+  if (message == kNoticeMessage) {
+    const auto item = notice_ids_.find(static_cast<UINT>(wparam));
+    if (item == notice_ids_.end() || !notice_channel_) return 0;
+    if (lparam == NIN_BALLOONSHOW || lparam == NIN_BALLOONUSERCLICK) {
+      if (lparam == NIN_BALLOONUSERCLICK) {
+        ::ShowWindow(hwnd, SW_RESTORE);
+        ::SetForegroundWindow(hwnd);
+      }
+      notice_channel_->InvokeMethod(lparam == NIN_BALLOONSHOW ? "shown" : "opened",
+          std::make_unique<flutter::EncodableValue>(item->second));
+    }
+    if (lparam == NIN_BALLOONUSERCLICK || lparam == NIN_BALLOONHIDE || lparam == NIN_BALLOONTIMEOUT) {
+      NOTIFYICONDATAW data{};
+      data.cbSize = sizeof(data);
+      data.hWnd = hwnd;
+      data.uID = item->first;
+      notice_ids_.erase(item);
+      Shell_NotifyIconW(NIM_DELETE, &data);
+    }
     return 0;
   }
   if (message == kRuntimeCompletionMessage) {

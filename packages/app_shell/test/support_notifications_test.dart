@@ -241,6 +241,7 @@ void main() {
     expect(banner, findsNothing);
     expect(find.byKey(const ValueKey('profile-notification-cta-broadcast-app-campaign')), findsNothing);
     expect(client.readBatches, [['broadcast-app-campaign']]);
+    expect(client.reactions, ['banner:shown:broadcast-app-campaign', 'banner:opened:broadcast-app-campaign']);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -361,6 +362,12 @@ class _InboxClient implements ManagedProfileBootstrapper, AppFirstClientDataServ
   Completer<ClientNotificationInbox>? pending;
   Completer<AppFirstBonusSummary>? pendingBonus;
   final readBatches = <List<String>>[];
+  final reactions = <String>[];
+
+  @override
+  Future<void> recordNoticeReaction(HostPlatform platform, String id, String action, String surface) async {
+    reactions.add('$surface:$action:$id');
+  }
   final requestedTicketIds = <int>[];
 
   @override

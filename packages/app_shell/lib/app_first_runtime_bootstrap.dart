@@ -1004,6 +1004,8 @@ abstract interface class AppFirstClientDataService {
     required List<String> ids,
   });
 
+  Future<void> recordNoticeReaction(HostPlatform platform, String id, String action, String surface);
+
   Future<bool> dismissClientNotifications({
     required HostPlatform hostPlatform,
     required List<String> ids,
@@ -1842,6 +1844,8 @@ class ClientNotificationItem {
     required this.ctaHref,
     required this.read,
     this.banner = false,
+    this.push = false,
+    this.urgent = false,
     this.action = '',
   });
 
@@ -1854,6 +1858,8 @@ class ClientNotificationItem {
   final Uri? ctaHref;
   final bool read;
   final bool banner;
+  final bool push;
+  final bool urgent;
   final String action;
 
   factory ClientNotificationItem.fromJson(Map<String, dynamic> json) {
@@ -1867,6 +1873,8 @@ class ClientNotificationItem {
       ctaHref: _clientUri(json['ctaHref'] ?? json['cta_href']),
       read: _clientBool(json['read']),
       banner: _clientBool(json['banner']),
+      push: _clientBool(json['push']),
+      urgent: _clientBool(json['urgent']),
       action: _clientText(json['action']),
     );
   }
@@ -1881,6 +1889,8 @@ class ClientNotificationItem {
         if (ctaHref != null) 'ctaHref': ctaHref.toString(),
         'read': read,
         if (banner) 'banner': true,
+        if (push) 'push': true,
+        if (urgent) 'urgent': true,
         if (action.isNotEmpty) 'action': action,
       };
 }
@@ -6170,6 +6180,16 @@ class AppFirstRuntimeBootstrapper
       ).toString(),
     );
     return ClientNotificationInbox.fromJson(response);
+  }
+
+  @override
+  Future<void> recordNoticeReaction(HostPlatform platform, String id, String action, String surface) async {
+    await _requestClientJsonWithSession(
+      hostPlatform: platform,
+      method: 'POST',
+      path: '/api/client/notifications/reaction',
+      body: <String, Object?>{'notice': id, 'action': action, 'surface': surface},
+    );
   }
 
   @override

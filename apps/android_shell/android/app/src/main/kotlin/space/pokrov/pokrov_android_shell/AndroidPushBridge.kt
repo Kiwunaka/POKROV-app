@@ -32,7 +32,7 @@ internal class AndroidPushBridge(
     messenger: BinaryMessenger,
 ) {
     private val channel = MethodChannel(messenger, "space.pokrov/client_notices")
-    private var pendingTarget: String? = null
+    private var pendingTarget: Map<String, String>? = null
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             channel.invokeMethod("changed", null)
@@ -46,6 +46,11 @@ internal class AndroidPushBridge(
                 NotificationChannel("pokrov_notices", "Новости и подписка POKROV", NotificationManager.IMPORTANCE_DEFAULT),
             )
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            activity.getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel("pokrov_urgent", "Важные сообщения POKROV", NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
         acceptIntent(activity.intent)
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -55,6 +60,13 @@ internal class AndroidPushBridge(
                     result.success(null)
                 }
                 "registration" -> registration(result)
+                "received" -> {
+                    val prefs = tokenPreferences(activity)
+                    synchronized(receiptLock) {
+                        result.success(prefs.getStringSet("received", emptySet())?.toList().orEmpty())
+                        prefs.edit().remove("received").apply()
+                    }
+                }
                 "takeTarget" -> {
                     result.success(pendingTarget)
                     pendingTarget = null
@@ -71,8 +83,8 @@ internal class AndroidPushBridge(
             intent?.getStringExtra("pokrov_notice") != null -> intent.getStringExtra("pokrov_target")
             else -> null
         }
-        if (target != null && target in setOf("inbox", "renew", "servers")) {
-            pendingTarget = target
+        if (target != null && target in setOf("inbox", "renew", "servers", "update")) {
+            pendingTarget = mapOf("target" to target, "id" to intent?.getStringExtra("pokrov_notice").orEmpty())
             channel.invokeMethod("changed", null)
         }
     }
@@ -145,6 +157,20 @@ internal class AndroidPushBridge(
 private const val NOTICE_PERMISSION_REQUEST = 7406
 private const val PUSH_CHANGED = "space.pokrov.android.PUSH_CHANGED"
 
+private val receiptLock = Any()
+
+private fun received(context: Context, id: String?) {
+    if (!id.isNullOrBlank() && id.length <= 64) {
+        synchronized(receiptLock) {
+            val prefs = tokenPreferences(context)
+            val ids = prefs.getStringSet("received", emptySet()).orEmpty().toMutableSet()
+            ids.add(id)
+            prefs.edit().putStringSet("received", ids.toList().takeLast(60).toSet()).apply()
+        }
+    }
+    notifyPushChanged(context)
+}
+
 private fun notifyPushChanged(context: Context) {
     context.sendBroadcast(Intent(PUSH_CHANGED).setPackage(context.packageName))
 }
@@ -154,13 +180,13 @@ private fun tokenPreferences(context: Context) =
 
 class PokrovFirebaseMessages : FirebaseMessagingService() {
     override fun onNewToken(token: String) = notifyPushChanged(this)
-    override fun onMessageReceived(message: com.google.firebase.messaging.RemoteMessage) = notifyPushChanged(this)
+    override fun onMessageReceived(message: com.google.firebase.messaging.RemoteMessage) = received(this, message.data["pokrov_notice"])
 }
 
 class PokrovHuaweiMessages : HmsMessageService() {
     override fun onNewToken(token: String?) = saveToken(token)
     override fun onNewToken(token: String?, bundle: Bundle?) = saveToken(token)
-    override fun onMessageReceived(message: com.huawei.hms.push.RemoteMessage?) = notifyPushChanged(this)
+    override fun onMessageReceived(message: com.huawei.hms.push.RemoteMessage?) = received(this, message?.dataOfMap?.get("pokrov_notice"))
 
     private fun saveToken(token: String?) {
         if (token.isNullOrBlank()) return

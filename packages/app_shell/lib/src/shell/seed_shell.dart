@@ -659,6 +659,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   bool _canEnablePush = false;
   ({String token, String provider, String nodeCode})? _pushRegistration;
   final _hiddenNoticeBanners = <String>{};
+  final _shownBanners = <String>{};
+  final _desktopNotices = <String, ClientNotificationItem>{};
+  bool get _windowsNotices =>
+      widget.appContext.hostPlatform == HostPlatform.windows && !pokrovPrivateClient;
 
   bool get _hasPushBridge =>
       widget.appContext.hostPlatform == HostPlatform.android && !pokrovPrivateClient;
@@ -697,8 +701,19 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final lifecycleState = WidgetsBinding.instance.lifecycleState;
     _notificationsForeground =
         lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
-    if (_hasPushBridge) {
+    if (_hasPushBridge || _windowsNotices) {
       _pushChannel.setMethodCallHandler((call) async {
+        if (_windowsNotices && mounted && call.arguments is String) {
+          final id = call.arguments as String;
+          final item = _desktopNotices[id];
+          if (item != null && call.method == 'shown') {
+            _recordNotice(id, 'received', 'windows');
+          } else if (item != null && call.method == 'opened') {
+            _recordNotice(id, 'opened', 'windows');
+            _openNoticeTarget(item.action.isEmpty ? 'inbox' : item.action);
+          }
+          return;
+        }
         if (call.method != 'changed' || !mounted) return;
         unawaited(_consumePushTarget());
         unawaited(_syncPushRegistration());
@@ -1431,7 +1446,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   void _scheduleNotificationsRefresh() {
     _notificationsRefreshTimer?.cancel();
     _notificationsRefreshTimer = null;
-    if (!mounted || !_notificationsForeground || !_notificationsSessionReady ||
+    if (!mounted || (!_notificationsForeground && !_windowsNotices) || !_notificationsSessionReady ||
         !_firstSessionCoordinator.isReady || _clientDataService == null) {
       return;
     }
@@ -1479,13 +1494,51 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     }
   }
 
+  void _recordNotice(String id, String action, String surface) {
+    final service = _clientDataService;
+    if (service == null || id.isEmpty || pokrovPrivateClient) return;
+    unawaited(Future.sync(() => service.recordNoticeReaction(
+      widget.appContext.hostPlatform, id, action, surface,
+    )).catchError((Object _) {}));
+  }
+
+  Future<void> _notifyWindows(ClientNotificationInbox inbox, Set<String> previous) async {
+    final revision = _accountUiRevision;
+    final now = DateTime.now().toUtc();
+    _desktopNotices.removeWhere((id, _) => !inbox.items.any((item) => item.id == id));
+    for (final item in inbox.items) {
+      if (!mounted || revision != _accountUiRevision) return;
+      if (item.read || !item.push || previous.contains(item.id) || _desktopNotices.containsKey(item.id)) continue;
+      final at = DateTime.tryParse(item.createdAt);
+      if (at == null || now.difference(at) > const Duration(days: 1) || at.isAfter(now)) continue;
+      _desktopNotices[item.id] = item;
+      try {
+        await _pushChannel.invokeMethod<void>('show', {
+          'id': item.id, 'title': item.title, 'body': item.body, 'urgent': item.urgent,
+        });
+      } on MissingPluginException {
+        return;
+      } on PlatformException {
+        _desktopNotices.remove(item.id);
+      }
+    }
+  }
+
   Future<void> _consumePushTarget() async {
     if (!_hasPushBridge || !_notificationsSessionReady || !_notificationsForeground) return;
     final accountRevision = _accountUiRevision;
     try {
-      final target = await _pushChannel.invokeMethod<String>('takeTarget');
-      if (!mounted || accountRevision != _accountUiRevision || target == null) return;
-      _openNoticeTarget(target);
+      final target = await _pushChannel.invokeMapMethod<String, String>('takeTarget');
+      if (!mounted || accountRevision != _accountUiRevision) return;
+      if (target != null) {
+        _recordNotice(target['id'] ?? '', 'opened', 'android');
+        _openNoticeTarget(target['target'] ?? 'inbox');
+      }
+      final received = await _pushChannel.invokeListMethod<String>('received');
+      if (!mounted || accountRevision != _accountUiRevision) return;
+      for (final id in received ?? const <String>[]) {
+        _recordNotice(id, 'received', 'android');
+      }
     } on MissingPluginException {
       return;
     }
@@ -1497,6 +1550,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         _selectTab(SeedTab.access);
       case 'servers':
         _selectTab(SeedTab.locations);
+      case 'update':
+        unawaited(_checkForClientUpdate(forcePrompt: true));
       case 'inbox':
         unawaited(_openNotificationsInbox());
     }
@@ -1508,9 +1563,22 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         .where((item) => item.banner && !item.read && !_hiddenNoticeBanners.contains(item.id))
         .firstOrNull;
     if (item == null) return null;
+    if (!_shownBanners.contains(item.id)) {
+      final revision = _accountUiRevision;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && revision == _accountUiRevision && _notificationsForeground &&
+            _selectedIndex == SeedTab.protection.index && !_hiddenNoticeBanners.contains(item.id) &&
+            _shownBanners.add(item.id)) {
+          _recordNotice(item.id, 'shown', 'banner');
+        }
+      });
+    }
     return _HomeNoticeBanner(
       item: item,
-      onOpen: () => _openNoticeTarget(item.action.isEmpty ? 'inbox' : item.action),
+      onOpen: () {
+        _recordNotice(item.id, 'opened', 'banner');
+        _openNoticeTarget(item.action.isEmpty ? 'inbox' : item.action);
+      },
       onDismiss: () {
         setState(() => _hiddenNoticeBanners.add(item.id));
         unawaited(_clientDataService?.markClientNotificationsRead(
@@ -1565,7 +1633,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     if (service == null ||
         _accountSessionChanging ||
         _notificationsBusy ||
-        !_notificationsForeground ||
+        (!_notificationsForeground && !_windowsNotices) ||
         !_firstSessionCoordinator.isReady) {
       return;
     }
@@ -1589,6 +1657,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       if (ownerBefore != null && ownerBefore != ownerAfter) {
         throw const BootstrapFailure('Сессия изменилась. Повтори вход.',
             code: 'session_changed');
+      }
+      if (_windowsNotices) {
+        final previous = _notificationsInbox?.items.where((item) => item.push).map((item) => item.id).toSet();
+        unawaited(_notifyWindows(inbox, previous ?? const <String>{}));
       }
       setState(() {
         _notificationsInbox = inbox;
@@ -1646,6 +1718,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                     ctaHref: item.ctaHref,
                     read: true,
                     banner: item.banner,
+                    push: item.push,
+                    urgent: item.urgent,
                     action: item.action,
                   ),
                 )
@@ -1797,7 +1871,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   @override
   void dispose() {
-    if (_hasPushBridge) _pushChannel.setMethodCallHandler(null);
+    if (_hasPushBridge || _windowsNotices) _pushChannel.setMethodCallHandler(null);
     _notificationsRefreshTimer?.cancel();
     _notificationsRefreshTimer = null;
     _connectionManager.removeListener(_onConnectionChanged);
@@ -2311,6 +2385,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     _notificationsInbox = null;
     _pushRegistration = null;
     _hiddenNoticeBanners.clear();
+    _shownBanners.clear();
+    _desktopNotices.clear();
     _notificationsUnread = 0;
     _notificationsUsingCache = false;
     _clientExperience = _clientExperience.copyWith(
