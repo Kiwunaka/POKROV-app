@@ -303,6 +303,18 @@ Map<String, Object?> _fixtureAwgProfile() => {
 };
 
 void main() {
+  test('refreshing device latencies retains server availability', () {
+    final catalog = ClientLocationsCatalog.fromJson({
+      'serverStatuses': [
+        {'code': 'de2', 'countryCode': 'de', 'number': 2, 'status': 'maintenance'},
+      ],
+    });
+
+    final refreshed = applyPokrovDeviceLatencies(catalog, const {});
+
+    expect(refreshed.serverStatuses.single.status, 'maintenance');
+  });
+
   test('acquisition waits for the chosen account without starting a trial',
       () async {
     final directory = await Directory.systemTemp.createTemp('pokrov-acquisition-');

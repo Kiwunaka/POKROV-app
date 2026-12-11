@@ -199,6 +199,7 @@ ClientLocationsCatalog applyPokrovDeviceLatencies(
     profileRevision: catalog.profileRevision,
     transportProfile: catalog.transportProfile,
     query: catalog.query,
+    serverStatuses: catalog.serverStatuses,
   );
 }
 
