@@ -23,6 +23,7 @@ class _QuickConnectSection extends StatelessWidget {
     required this.onTelegramBonus,
     required this.notificationsUnread,
     required this.onOpenNotifications,
+    this.noticeBanner,
     required this.onOpenProfile,
     required this.onOpenPromoHandoff,
     required this.onPromoEvent,
@@ -52,6 +53,7 @@ class _QuickConnectSection extends StatelessWidget {
   final VoidCallback? onTelegramBonus;
   final int notificationsUnread;
   final VoidCallback onOpenNotifications;
+  final Widget? noticeBanner;
   final VoidCallback onOpenProfile;
   final void Function(String label, String value) onOpenPromoHandoff;
   final void Function(AppFirstPromoSlot slot, String eventName) onPromoEvent;
@@ -109,6 +111,7 @@ class _QuickConnectSection extends StatelessWidget {
       onOpenWhitelist: onOpenWhitelist,
       onOpenAccess: pokrovPrivateClient ? null : onOpenProfile,
       onNotifications: pokrovPrivateClient ? null : onOpenNotifications,
+      noticeBanner: noticeBanner,
       onEditTiles: pokrovPrivateClient && !pokrovPrivateTools ? null : onEditTiles,
       onTip: loginRecoveryRequired ? onOpenProfile : onTelegramBonus,
       onHelp: () => unawaited(onHelp()),
@@ -122,6 +125,51 @@ class _QuickConnectSection extends StatelessWidget {
           ),
         ),
       ]),
+    );
+  }
+}
+
+class _HomeNoticeBanner extends StatelessWidget {
+  const _HomeNoticeBanner({required this.item, required this.onOpen, required this.onDismiss});
+
+  final ClientNotificationItem item;
+  final VoidCallback onOpen;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = PokrovPalette.of(context);
+    final marker = item.kind == 'incident' ? palette.warning : palette.accent;
+    return Container(
+      key: const ValueKey('home-notice-banner'),
+      padding: const EdgeInsets.fromLTRB(12, 4, 0, 4),
+      decoration: BoxDecoration(
+        color: marker.withValues(alpha: 0.10),
+        border: Border.all(color: marker.withValues(alpha: 0.26)),
+        borderRadius: PokrovRadii.cardSm,
+      ),
+      child: Row(
+        children: [
+          Icon(item.kind == 'incident' ? Icons.info_outline : Icons.notifications_none, color: marker, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: InkWell(
+              onTap: onOpen,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item.title, style: Theme.of(context).textTheme.titleSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    Text(item.body, style: Theme.of(context).textTheme.bodySmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          IconButton(onPressed: onDismiss, tooltip: 'Скрыть баннер', icon: const Icon(Icons.close, size: 18)),
+        ],
+      ),
     );
   }
 }

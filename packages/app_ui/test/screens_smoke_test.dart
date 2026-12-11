@@ -239,6 +239,29 @@ void main() {
     expect(back, 2);
   });
 
+  testWidgets('server list shows maintenance while a working server can be selected', (tester) async {
+    var selected = false;
+    await _pump(tester, LocationsScreen(
+      data: LocationsViewData(countries: [
+        CountryOption(code: 'DE', name: 'Германия', servers: [
+          LocationServerOption(
+            code: 'de1', name: 'Германия 1', state: LocationServerState.operational, onTap: () => selected = true,
+          ),
+          const LocationServerOption(
+            code: 'de2', name: 'Германия 2', state: LocationServerState.maintenance, detail: 'до 18:00',
+          ),
+          const LocationServerOption(code: 'de3', name: 'Германия 3', state: LocationServerState.unavailable),
+        ]),
+      ]),
+      onAuto: _noop, onSelect: (_) {}, onBack: _noop,
+    ));
+    expect(find.text('Работает'), findsOneWidget);
+    expect(find.text('Техработы · до 18:00'), findsOneWidget);
+    expect(find.text('Недоступен'), findsOneWidget);
+    await tester.tap(find.text('Германия 1'));
+    expect(selected, isTrue);
+  });
+
   testWidgets('access tab keeps every account action and stays usable at 200%', (tester) async {
     final opened = <String>[];
     Widget screen() => AccessScreen(

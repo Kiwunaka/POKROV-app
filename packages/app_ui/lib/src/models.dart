@@ -78,12 +78,35 @@ class StatusViewData {
 }
 
 class CountryOption {
-  const CountryOption({required this.code, required this.name, this.pingMs, this.available = true});
+  const CountryOption({
+    required this.code, required this.name, this.pingMs, this.available = true, this.servers = const [],
+  });
 
   final String code;
   final String name;
   final int? pingMs;
   final bool available;
+  final List<LocationServerOption> servers;
+}
+
+enum LocationServerState { operational, unavailable, degraded, maintenance, unknown }
+
+class LocationServerOption {
+  const LocationServerOption({
+    required this.code,
+    required this.name,
+    required this.state,
+    this.detail,
+    this.selected = false,
+    this.onTap,
+  });
+
+  final String code;
+  final String name;
+  final LocationServerState state;
+  final String? detail;
+  final bool selected;
+  final VoidCallback? onTap;
 }
 
 class LocationsViewData {

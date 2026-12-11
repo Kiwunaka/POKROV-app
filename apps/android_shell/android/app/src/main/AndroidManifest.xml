@@ -56,7 +56,24 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="pokrov" android:host="pair" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pokrov" android:host="notification" />
+            </intent-filter>
         </activity>
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <service android:name=".PokrovFirebaseMessages" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <service android:name=".PokrovHuaweiMessages" android:exported="false">
+            <intent-filter>
+                <action android:name="com.huawei.push.action.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
         <activity
             android:name=".PokrovWebSurfaceActivity"
             android:exported="false"

@@ -102,7 +102,7 @@ class LocationsScreen extends StatelessWidget {
                   _CountryRow(
                     country: c,
                     selected: c.code == data.selectedCode,
-                    divider: i < data.countries.length - 1 &&
+                    divider: c.servers.isEmpty && i < data.countries.length - 1 &&
                         (protocolTile == null || c.code != data.selectedCode),
                     onTap: () => onSelect(c.code),
                   ),
@@ -111,6 +111,9 @@ class LocationsScreen extends StatelessWidget {
                       padding: const EdgeInsets.only(left: 14, bottom: 10),
                       child: protocolTile,
                     ),
+                  for (final server in c.servers) _ServerStatusRow(server: server),
+                  if (c.servers.isNotEmpty && i < data.countries.length - 1)
+                    Divider(height: 1, color: pokrovColor(context, PokrovColors.line)),
                 ],
               ],
             ),
@@ -165,6 +168,52 @@ class _CountryRow extends StatelessWidget {
               ),
               SizedBox(width: 8),
               SelectionCheck(visible: selected),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ServerStatusRow extends StatelessWidget {
+  const _ServerStatusRow({required this.server});
+
+  final LocationServerOption server;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color) = switch (server.state) {
+      LocationServerState.operational => ('Работает', pokrovColor(context, PokrovColors.connected)),
+      LocationServerState.maintenance => ('Техработы', pokrovColor(context, PokrovColors.warnDot)),
+      LocationServerState.degraded => ('Есть сбои', pokrovColor(context, PokrovColors.warnDot)),
+      LocationServerState.unavailable => ('Недоступен', Theme.of(context).colorScheme.error),
+      LocationServerState.unknown => ('Статус неизвестен', pokrovColor(context, PokrovColors.soft)),
+    };
+    return Semantics(
+      selected: server.selected,
+      child: InkWell(
+        key: ValueKey('location-server-${server.code}'),
+        onTap: server.onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 2, 8),
+          child: Row(
+            children: [
+              Icon(Icons.circle, size: 7, color: color),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(server.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    Text(
+                      server.detail == null ? label : '$label · ${server.detail}',
+                      style: pokrovTextStyle(context, PokrovText.caption),
+                    ),
+                  ],
+                ),
+              ),
+              SelectionCheck(visible: server.selected),
             ],
           ),
         ),

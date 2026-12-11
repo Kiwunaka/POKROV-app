@@ -23,6 +23,12 @@ def productionSigningInputs = [
 ]
 
 def pokrovPrivateClient = pokrovDartDefines['POKROV_PRIVATE_CLIENT'] == 'true'
+if (!pokrovPrivateClient && file("google-services.json").isFile()) {
+    apply plugin: "com.google.gms.google-services"
+}
+if (!pokrovPrivateClient && file("agconnect-services.json").isFile()) {
+    apply plugin: "com.huawei.agconnect"
+}
 def configuredProductionSigningInputs = productionSigningInputs.values().findAll { value ->
     value != null && !value.toString().trim().isEmpty()
 }
@@ -213,5 +219,8 @@ dependencies {
         implementation(name: "pokrov-core", ext: "aar")
     }
 
+    implementation "com.google.firebase:firebase-messaging:25.0.1"
+    implementation "com.google.android.gms:play-services-base:18.9.0"
+    implementation "com.huawei.hms:push:6.13.0.302"
     testImplementation "junit:junit:4.13.2"
 }

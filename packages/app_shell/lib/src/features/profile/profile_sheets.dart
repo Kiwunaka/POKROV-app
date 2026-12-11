@@ -789,6 +789,8 @@ Future<void> _showNotificationsSheet(
   required Future<void> Function() onRefresh,
   required Future<bool> Function(List<String> ids) onDismiss,
   required void Function(String label, String value) onOpenHandoff,
+  ValueChanged<String>? onOpenAction,
+  VoidCallback? onEnablePush,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -802,6 +804,8 @@ Future<void> _showNotificationsSheet(
       onRefresh: onRefresh,
       onDismiss: onDismiss,
       onOpenHandoff: onOpenHandoff,
+      onOpenAction: onOpenAction,
+      onEnablePush: onEnablePush,
     ),
   );
 }
@@ -814,6 +818,8 @@ class _NotificationsSheet extends StatelessWidget {
     required this.onRefresh,
     required this.onDismiss,
     required this.onOpenHandoff,
+    required this.onOpenAction,
+    required this.onEnablePush,
   });
 
   final List<ClientNotificationItem> notifications;
@@ -822,6 +828,8 @@ class _NotificationsSheet extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final Future<bool> Function(List<String> ids) onDismiss;
   final void Function(String label, String value) onOpenHandoff;
+  final ValueChanged<String>? onOpenAction;
+  final VoidCallback? onEnablePush;
 
   @override
   Widget build(BuildContext context) {
@@ -900,6 +908,12 @@ class _NotificationsSheet extends StatelessWidget {
                   ),
                 ),
               ],
+              if (onEnablePush != null)
+                TextButton.icon(
+                  onPressed: onEnablePush,
+                  icon: const Icon(Icons.notifications_active_outlined),
+                  label: const Text('Включить системные уведомления'),
+                ),
               const SizedBox(height: 12),
               if (notifications.isEmpty && !usingCache)
                 Padding(
@@ -917,6 +931,7 @@ class _NotificationsSheet extends StatelessWidget {
                     key: ValueKey('profile-notification-${item.id}'),
                     item: item,
                     onOpenHandoff: onOpenHandoff,
+                    onOpenAction: onOpenAction,
                   ),
             ],
           ),
@@ -931,10 +946,12 @@ class _NotificationRow extends StatelessWidget {
     super.key,
     required this.item,
     required this.onOpenHandoff,
+    required this.onOpenAction,
   });
 
   final ClientNotificationItem item;
   final void Function(String label, String value) onOpenHandoff;
+  final ValueChanged<String>? onOpenAction;
 
   IconData get _kindIcon {
     switch (item.kind.toLowerCase()) {
@@ -956,7 +973,9 @@ class _NotificationRow extends StatelessWidget {
     final tokens = PokrovPalette.of(context);
     final created = _formatClientDate(item.createdAt);
     final href = item.ctaHref;
-    final showCta = href != null && item.ctaLabel.trim().isNotEmpty;
+    final openAction = onOpenAction;
+    final internalAction = openAction != null && (item.action == 'renew' || item.action == 'servers');
+    final showCta = (href != null || internalAction) && item.ctaLabel.trim().isNotEmpty;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
@@ -1016,6 +1035,10 @@ class _NotificationRow extends StatelessWidget {
                 onPressed: () async {
                   final navigator = Navigator.of(context);
                   if (!await navigator.maybePop() || !navigator.mounted) return;
+                  if (internalAction) {
+                    openAction(item.action);
+                    return;
+                  }
                   onOpenHandoff(
                     item.kind == 'support' ? 'support-reply' : 'notification',
                     href.toString(),

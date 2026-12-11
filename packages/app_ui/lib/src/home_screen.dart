@@ -23,6 +23,7 @@ class HomeScreen extends StatelessWidget {
     this.onTip,
     this.onHelp,
     this.connectionPath,
+    this.noticeBanner,
     this.adSlot,
   });
 
@@ -36,6 +37,7 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback? onTip;
   final VoidCallback? onHelp;
   final Widget? connectionPath;
+  final Widget? noticeBanner;
   final Widget? adSlot;
 
   @override
@@ -47,6 +49,7 @@ class HomeScreen extends StatelessWidget {
         padding: EdgeInsets.fromLTRB(16, 8, 16, 112),
         children: [
           _Header(accessBadge: data.accessBadge, onAccess: onOpenAccess, onNotifications: onNotifications, unread: data.notificationsUnread),
+          if (noticeBanner case final banner?) ...[const SizedBox(height: 8), banner],
           SizedBox(height: 8),
           Center(
             child: PokrovConnectButton(

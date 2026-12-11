@@ -202,7 +202,7 @@ void main() {
     await links.close();
   });
 
-  testWidgets('Broadcast appears in the existing inbox on app open and is marked read', (tester) async {
+  testWidgets('A featured broadcast appears on home and stays in the inbox after reading', (tester) async {
     final client = _InboxClient()
       ..inbox = ClientNotificationInbox.fromJson({
         'unreadCount': 1,
@@ -216,6 +216,7 @@ void main() {
             'ctaLabel': '',
             'ctaHref': null,
             'read': false,
+            'banner': true,
           },
         ],
       });
@@ -230,11 +231,14 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(find.byTooltip('Уведомления · 1'), findsOneWidget);
-    await tester.tap(find.byTooltip('Уведомления · 1'));
+    final banner = find.byKey(const ValueKey('home-notice-banner'));
+    expect(banner, findsOneWidget);
+    await tester.tap(find.descendant(of: banner, matching: find.text('Сообщение от POKROV')));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Сообщение от POKROV'), findsOneWidget);
     expect(find.text('Новая информация для твоего аккаунта.'), findsOneWidget);
+    expect(banner, findsNothing);
     expect(find.byKey(const ValueKey('profile-notification-cta-broadcast-app-campaign')), findsNothing);
     expect(client.readBatches, [['broadcast-app-campaign']]);
     await tester.pumpWidget(const SizedBox.shrink());

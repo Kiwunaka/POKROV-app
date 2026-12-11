@@ -185,11 +185,56 @@ class _LocationsSectionState extends State<_LocationsSection> {
     );
   }
 
+  ui.LocationServerOption _serverOption(
+    ClientServerStatus server,
+    ClientLocationCity? city,
+    String countryName,
+    DateTime now,
+  ) {
+    final starts = server.maintenanceStartsAt?.toLocal();
+    final ends = server.maintenanceUntil?.toLocal();
+    final workActive = starts != null && ends != null &&
+        !starts.isAfter(now) && ends.isAfter(now);
+    final state = workActive
+        ? ui.LocationServerState.maintenance
+        : switch (widget.locationsUsingCache ? '' : server.status) {
+            'operational' => ui.LocationServerState.operational,
+            'unavailable' => ui.LocationServerState.unavailable,
+            'degraded' => ui.LocationServerState.degraded,
+            _ => ui.LocationServerState.unknown,
+          };
+    final material = MaterialLocalizations.of(context);
+    String timeLabel(DateTime date) {
+      final time = material.formatTimeOfDay(TimeOfDay.fromDateTime(date));
+      return DateUtils.isSameDay(now, date) ? time : '${material.formatShortDate(date)}, $time';
+    }
+
+    final details = workActive
+        ? 'до ${timeLabel(ends)}'
+        : starts != null && starts.isAfter(now) ? 'Техработы с ${timeLabel(starts)}' : null;
+    final selectable = server.selectable && !widget.nodePreferenceBusy &&
+        state != ui.LocationServerState.maintenance &&
+        state != ui.LocationServerState.unavailable && city != null;
+    final variant = city?.variants.where((variant) => variant.available).firstOrNull?.id ?? 'direct';
+    return ui.LocationServerOption(
+      code: server.code,
+      name: server.number > 0 ? '$countryName ${server.number}' : server.label,
+      state: state,
+      detail: details,
+      selected: server.code == widget.preferredNodeCode,
+      onTap: selectable ? () => widget.onPreferredNodeSelected(server.code, variant) : null,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final countries = <String, (String, bool)>{};
+    final cities = <String, ClientLocationCity>{};
     for (final country in widget.locationsCatalog?.countries ??
         const <ClientLocationCountry>[]) {
+      for (final city in country.cities) {
+        cities[city.code] = city;
+      }
       countries[country.code.toUpperCase()] = (
         _locationCountryDisplayName(country.code, country.country),
         country.cities.any((city) =>
@@ -207,6 +252,15 @@ class _LocationsSectionState extends State<_LocationsSection> {
         }
       }
     }
+    final servers = <String, List<ui.LocationServerOption>>{};
+    final now = DateTime.now();
+    for (final server in widget.locationsCatalog?.serverStatuses ?? const <ClientServerStatus>[]) {
+      final country = countries.putIfAbsent(server.countryCode,
+          () => (_locationCountryDisplayName(server.countryCode, server.country), false));
+      servers.putIfAbsent(server.countryCode, () => []).add(
+        _serverOption(server, cities[server.code], country.$1, now),
+      );
+    }
     final automatic = widget.preferredCountryCode.isEmpty &&
         widget.preferredNodeCode.isEmpty && widget.preferredCandidateRef.isEmpty;
     final preferredCandidate = _preferredCandidate;
@@ -219,6 +273,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
         countries: [for (final country in countries.entries) ui.CountryOption(
           code: country.key, name: country.value.$1,
           available: !widget.nodePreferenceBusy && country.value.$2,
+          servers: servers[country.key] ?? const [],
         )],
         notice: widget.locationsCatalogBusy ? 'Загружаем страны…'
             : (widget.locationsCatalogError ?? '').isNotEmpty

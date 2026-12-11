@@ -7,6 +7,7 @@ import io.flutter.plugin.common.StandardMethodCodec
 import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
+    private var pushBridge: AndroidPushBridge? = null
     private var runtimeChannel: MethodChannel? = null
     private var acquisitionLinksChannel: MethodChannel? = null
     private var supportExportChannel: MethodChannel? = null
@@ -16,6 +17,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        pushBridge = AndroidPushBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         runtimeHostBridge = RuntimeHostBridge(this)
         val taskQueue = flutterEngine.dartExecutor.binaryMessenger.makeBackgroundTaskQueue()
         runtimeChannel = MethodChannel(
@@ -106,6 +108,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        pushBridge?.acceptIntent(intent)
         runtimeHostBridge?.handleDebugIntent(intent)
         acquisitionUri(intent)?.let { uri ->
             acquisitionLinksChannel?.invokeMethod("uriChanged", uri)
@@ -153,10 +156,13 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         runtimeHostBridge?.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        pushBridge?.permissionChanged(requestCode)
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        pushBridge?.close()
+        pushBridge = null
         runtimeChannel?.setMethodCallHandler(null)
         runtimeChannel = null
         acquisitionLinksChannel?.setMethodCallHandler(null)

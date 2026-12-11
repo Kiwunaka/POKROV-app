@@ -60,3 +60,7 @@ acceptance limits belong to the Android audit linked above.
 Deferred responsibility:
 
 - signed public-store packaging and submission; the repo-local `store` flavor already excludes direct-install permission/code and delegates updates to Google Play
+
+## Android push configuration
+
+The public Android package reads `google-services.json` and `agconnect-services.json` in `android/app/` during the build. Use the POKROV projects configured for the package and its release signing identity. Keep both files out of Git. The app registers the selected provider after the user permits system notifications.

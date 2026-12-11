@@ -1013,6 +1013,7 @@ abstract interface class AppFirstClientDataService {
     required HostPlatform hostPlatform,
     required String token,
     required String provider,
+    String nodeCode = '',
   });
 
   Future<ClientSupportAssistantReply> askSupportAssistant({
@@ -1375,6 +1376,7 @@ class ClientLocationsCatalog {
     required this.profileRevision,
     required this.transportProfile,
     required this.query,
+    this.serverStatuses = const [],
   });
 
   final ClientLocationAuto auto;
@@ -1383,6 +1385,7 @@ class ClientLocationsCatalog {
   final String profileRevision;
   final String transportProfile;
   final String query;
+  final List<ClientServerStatus> serverStatuses;
 
   factory ClientLocationsCatalog.fromJson(Map<String, dynamic> json) {
     return ClientLocationsCatalog(
@@ -1396,6 +1399,9 @@ class ClientLocationsCatalog {
       transportProfile:
           _clientText(json['transportProfile'] ?? json['transport_profile']),
       query: _clientText(json['query']),
+      serverStatuses: _clientListOfMaps(json['serverStatuses'])
+          .map(ClientServerStatus.fromJson)
+          .toList(growable: false),
     );
   }
 
@@ -1407,6 +1413,55 @@ class ClientLocationsCatalog {
         'profileRevision': profileRevision,
         'transportProfile': transportProfile,
         'query': query,
+        'serverStatuses': serverStatuses.map((server) => server.toJson()).toList(growable: false),
+      };
+}
+
+class ClientServerStatus {
+  const ClientServerStatus({
+    required this.code,
+    required this.label,
+    required this.country,
+    required this.countryCode,
+    required this.status,
+    required this.selectable,
+    required this.number,
+    this.maintenanceStartsAt,
+    this.maintenanceUntil,
+  });
+
+  final String code;
+  final String label;
+  final String country;
+  final String countryCode;
+  final String status;
+  final bool selectable;
+  final int number;
+  final DateTime? maintenanceStartsAt;
+  final DateTime? maintenanceUntil;
+
+  factory ClientServerStatus.fromJson(Map<String, dynamic> json) => ClientServerStatus(
+        code: _clientText(json['code']),
+        label: _clientText(json['label']),
+        country: _clientText(json['country']),
+        countryCode: _clientText(json['countryCode']).toUpperCase(),
+        status: _clientText(json['status']),
+        selectable: _clientBool(json['selectable']),
+        number: _clientInt(json['number']),
+        maintenanceStartsAt: DateTime.tryParse(_clientText(json['maintenanceStartsAt'])),
+        maintenanceUntil: DateTime.tryParse(_clientText(json['maintenanceUntil'])),
+      );
+
+  Map<String, Object?> toJson() => {
+        'code': code,
+        'label': label,
+        'country': country,
+        'countryCode': countryCode,
+        'status': status,
+        'selectable': selectable,
+        'number': number,
+        'maintenanceStartsAt': maintenanceStartsAt?.toIso8601String(),
+        'maintenanceUntil': maintenanceUntil?.toIso8601String(),
       };
 }
 
@@ -1786,6 +1841,8 @@ class ClientNotificationItem {
     required this.ctaLabel,
     required this.ctaHref,
     required this.read,
+    this.banner = false,
+    this.action = '',
   });
 
   final String id;
@@ -1796,6 +1853,8 @@ class ClientNotificationItem {
   final String ctaLabel;
   final Uri? ctaHref;
   final bool read;
+  final bool banner;
+  final String action;
 
   factory ClientNotificationItem.fromJson(Map<String, dynamic> json) {
     return ClientNotificationItem(
@@ -1807,6 +1866,8 @@ class ClientNotificationItem {
       ctaLabel: _clientText(json['ctaLabel'] ?? json['cta_label']),
       ctaHref: _clientUri(json['ctaHref'] ?? json['cta_href']),
       read: _clientBool(json['read']),
+      banner: _clientBool(json['banner']),
+      action: _clientText(json['action']),
     );
   }
 
@@ -1819,6 +1880,8 @@ class ClientNotificationItem {
         'ctaLabel': ctaLabel,
         if (ctaHref != null) 'ctaHref': ctaHref.toString(),
         'read': read,
+        if (banner) 'banner': true,
+        if (action.isNotEmpty) 'action': action,
       };
 }
 
@@ -6152,6 +6215,7 @@ class AppFirstRuntimeBootstrapper
     required HostPlatform hostPlatform,
     required String token,
     required String provider,
+    String nodeCode = '',
   }) async {
     final safeToken = token.trim();
     if (safeToken.isEmpty) {
@@ -6165,6 +6229,7 @@ class AppFirstRuntimeBootstrapper
         'platform': hostPlatform.name,
         'token': safeToken,
         'provider': provider.trim().isEmpty ? 'poll' : provider.trim(),
+        if (nodeCode.isNotEmpty) 'node_code': nodeCode,
       },
     );
     return ClientPushRegistration.fromJson(response);

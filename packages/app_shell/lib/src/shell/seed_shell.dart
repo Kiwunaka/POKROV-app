@@ -305,6 +305,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   void _onConnectionChanged() {
     if (!mounted) return;
     _connectionSpeed.syncRoute();
+    if (_pushRegistration != null && _pushRegistration?.nodeCode != _pushNodeCode) {
+      unawaited(_syncPushRegistration());
+    }
     setState(() {});
     widget.shellController?.refresh();
   }
@@ -650,6 +653,20 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   Timer? _notificationsRefreshTimer;
   bool _notificationsSessionReady = false;
   bool _notificationsForeground = true;
+  static const _pushChannel = MethodChannel('space.pokrov/client_notices');
+  bool _pushSyncing = false;
+  bool _canEnablePush = false;
+  ({String token, String provider, String nodeCode})? _pushRegistration;
+  final _hiddenNoticeBanners = <String>{};
+
+  bool get _hasPushBridge =>
+      widget.appContext.hostPlatform == HostPlatform.android && !pokrovPrivateClient;
+
+  String get _pushNodeCode => _activeNodeCode.isNotEmpty
+      ? _activeNodeCode
+      : _preferredNodeCode.isNotEmpty
+          ? _preferredNodeCode
+          : _clientExperience.recentNodeCodes.firstOrNull ?? '';
   final ClientUpdateCoordinator _clientUpdateCoordinator =
       ClientUpdateCoordinator();
   ClientAppUpdateInfo? _appShareUpdate;
@@ -679,6 +696,14 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final lifecycleState = WidgetsBinding.instance.lifecycleState;
     _notificationsForeground =
         lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
+    if (_hasPushBridge) {
+      _pushChannel.setMethodCallHandler((call) async {
+        if (call.method != 'changed' || !mounted) return;
+        unawaited(_consumePushTarget());
+        unawaited(_syncPushRegistration());
+        unawaited(_refreshNotifications());
+      });
+    }
     final runtimeEngine = createRuntimeEngine(hostPlatform: widget.appContext.hostPlatform);
     widget.shellController?._attach(
       toggle: _toggleRuntime,
@@ -1364,6 +1389,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         }
       });
       unawaited(_consumePendingAcquisition());
+      unawaited(_consumePushTarget());
+      unawaited(_syncPushRegistration());
       _scheduleNotificationsRefresh();
       if (info.lane == 'expiredOrBlocked') {
         await _connectionManager.denyAccess();
@@ -1409,8 +1436,87 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     }
     _notificationsRefreshTimer = Timer(const Duration(seconds: 60), () {
       _notificationsRefreshTimer = null;
+      unawaited(_syncPushRegistration());
       unawaited(_refreshNotifications());
     });
+  }
+
+  Future<void> _syncPushRegistration() async {
+    final service = _clientDataService;
+    if (!_hasPushBridge || !_notificationsSessionReady || !_notificationsForeground ||
+        _pushSyncing || service == null) return;
+    final accountRevision = _accountUiRevision;
+    _pushSyncing = true;
+    try {
+      final settings = await _pushChannel.invokeMapMethod<String, Object?>('status');
+      if (!mounted || accountRevision != _accountUiRevision) return;
+      final available = settings?['available'] == true;
+      final enabled = settings?['enabled'] == true;
+      final canEnable = available && !enabled;
+      if (_canEnablePush != canEnable) setState(() => _canEnablePush = canEnable);
+      if (!available || !enabled) return;
+      final registration = await _pushChannel
+          .invokeMapMethod<String, String>('registration')
+          .timeout(const Duration(seconds: 10));
+      if (!mounted || accountRevision != _accountUiRevision || !_notificationsForeground) return;
+      final token = registration?['token'];
+      final provider = registration?['provider'];
+      if (token == null || provider == null) return;
+      final value = (token: token, provider: provider, nodeCode: _pushNodeCode);
+      if (value == _pushRegistration) return;
+      final result = await service.registerClientPushToken(
+        hostPlatform: widget.appContext.hostPlatform,
+        token: token,
+        provider: provider,
+        nodeCode: value.nodeCode,
+      );
+      if (result.ok && accountRevision == _accountUiRevision) _pushRegistration = value;
+    } on Object {
+      // Registration is retried on resume and with the next inbox refresh.
+    } finally {
+      _pushSyncing = false;
+    }
+  }
+
+  Future<void> _consumePushTarget() async {
+    if (!_hasPushBridge || !_notificationsSessionReady || !_notificationsForeground) return;
+    final accountRevision = _accountUiRevision;
+    try {
+      final target = await _pushChannel.invokeMethod<String>('takeTarget');
+      if (!mounted || accountRevision != _accountUiRevision || target == null) return;
+      _openNoticeTarget(target);
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  void _openNoticeTarget(String target) {
+    switch (target) {
+      case 'renew':
+        _selectTab(SeedTab.access);
+      case 'servers':
+        _selectTab(SeedTab.locations);
+      case 'inbox':
+        unawaited(_openNotificationsInbox());
+    }
+  }
+
+  Widget? _homeNoticeBanner() {
+    if (pokrovPrivateClient || _notificationsUsingCache) return null;
+    final item = _notificationsInbox?.items
+        .where((item) => item.banner && !item.read && !_hiddenNoticeBanners.contains(item.id))
+        .firstOrNull;
+    if (item == null) return null;
+    return _HomeNoticeBanner(
+      item: item,
+      onOpen: () => _openNoticeTarget(item.action.isEmpty ? 'inbox' : item.action),
+      onDismiss: () {
+        setState(() => _hiddenNoticeBanners.add(item.id));
+        unawaited(_clientDataService?.markClientNotificationsRead(
+          hostPlatform: widget.appContext.hostPlatform, ids: [item.id],
+        ).catchError((Object _) => false));
+      },
+    );
   }
 
   void _stopNotificationsOnSessionFailure(Object error) {
@@ -1538,6 +1644,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                     ctaLabel: item.ctaLabel,
                     ctaHref: item.ctaHref,
                     read: true,
+                    banner: item.banner,
+                    action: item.action,
                   ),
                 )
                 .toList(growable: false),
@@ -1584,6 +1692,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         onRefresh: _refreshNotifications,
         onDismiss: _dismissNotifications,
         onOpenHandoff: _showSeedHandoff,
+        onOpenAction: _openNoticeTarget,
+        onEnablePush: _canEnablePush ? () => unawaited(_pushChannel.invokeMethod<void>('enable')) : null,
       );
     } finally {
       if (accountRevision == _accountUiRevision) {
@@ -1686,6 +1796,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   @override
   void dispose() {
+    if (_hasPushBridge) _pushChannel.setMethodCallHandler(null);
     _notificationsRefreshTimer?.cancel();
     _notificationsRefreshTimer = null;
     _connectionManager.removeListener(_onConnectionChanged);
@@ -1721,6 +1832,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       return;
     }
     if (state == AppLifecycleState.resumed) {
+      unawaited(_consumePushTarget());
+      unawaited(_syncPushRegistration());
       unawaited(_resumeConnectionDiagnostics());
       unawaited(_refreshMtsBridgeStatus());
       unawaited(_resumeRuntimeAndTrustedWifiChecks());
@@ -2195,6 +2308,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     _notificationsInboxOpen = false;
     _notificationsSessionReady = false;
     _notificationsInbox = null;
+    _pushRegistration = null;
+    _hiddenNoticeBanners.clear();
     _notificationsUnread = 0;
     _notificationsUsingCache = false;
     _clientExperience = _clientExperience.copyWith(
@@ -4066,6 +4181,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                   },
             notificationsUnread: _notificationsUnread,
             onOpenNotifications: _openNotificationsInbox,
+            noticeBanner: _homeNoticeBanner(),
             onOpenProfile: _accountSessionCoordinator.loginRecoveryRequired
                 ? () => unawaited(_openEmailSessionRecovery())
                 : () => _selectTab(SeedTab.access),
