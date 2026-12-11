@@ -11,6 +11,7 @@ void main() {
     expect(OperationalFailureMapper.connection('core_start_failed'), 'CORE-003');
     expect(OperationalFailureMapper.connection('network_context_unavailable'), 'CONN-003');
     expect(OperationalFailureMapper.connection('transition_guard_failed'), 'ROUTE-001');
+    expect(OperationalFailureMapper.connection('transition_guard_active'), 'CONN-008');
     expect(OperationalFailureMapper.portal(statusCode: 409, platformCode: 'device_limit_reached'), 'AUTH-004');
     expect(OperationalFailureMapper.portal(statusCode: 409, platformCode: 'pairing_code_used'), 'API-008');
   });

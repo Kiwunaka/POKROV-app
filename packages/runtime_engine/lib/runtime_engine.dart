@@ -672,7 +672,8 @@ const _coreEgressProbeFailureKinds = <String>{
 
 const _publicRuntimeFailureKinds = <String>{
   'core_start_failed',
-  'transition_guard_failed', 'network_context_unavailable', 'deadline_exceeded',
+  'transition_guard_active', 'transition_guard_failed',
+  'network_context_unavailable', 'deadline_exceeded',
   'local_dpi_withdraw_failed', 'local_dpi_catalog_expired', 'local_dpi_owner_changed',
   'recovery_unavailable', 'recovery_required', 'recovery_journal_invalid',
   'recovery_generation_failed', 'recovery_stage_invalid', 'recovery_write_failed',
@@ -909,6 +910,8 @@ String _publicRuntimeMessage({
       return 'POKROV не смог подготовить устройство.';
     case 'core_start_failed':
       return 'Системный модуль POKROV не запустился. Попробуй подключиться снова.';
+    case 'transition_guard_active':
+      return 'POKROV удерживает защиту сети. Нажми «Подключить», чтобы восстановить VPN.';
     case 'transition_guard_failed':
       return 'POKROV не смог применить защиту сети Windows. Попробуй подключиться снова.';
     case 'runtime_start_after_permission_failed':

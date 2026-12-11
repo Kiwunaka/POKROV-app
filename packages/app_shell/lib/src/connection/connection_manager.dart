@@ -690,6 +690,16 @@ class ConnectionManager extends ChangeNotifier {
   bool get busy => _runtimeBusy;
   bool get retainsProtection =>
       _protectedHandoffActive || _runtimeSnapshot?.protectionRetained == true;
+  bool get _canResumeWindowsGuard {
+    final snapshot = _runtimeSnapshot;
+    return _appContext.hostPlatform == HostPlatform.windows &&
+        !_protectedHandoffActive &&
+        snapshot != null && snapshot.protectionRetained &&
+        snapshot.supportsLiveConnect && !snapshot.connectionPending &&
+        snapshot.phase != RuntimePhase.running && snapshot.phase != RuntimePhase.artifactMissing &&
+        snapshot.lastFailureKind == 'transition_guard_active';
+  }
+
   TransportCandidateCatalog? get transportCatalog => _transportCatalog;
   Iterable<domain.TransportCandidate> get whitelistCandidates =>
       _cachedProfileFallbackGate.authorizationDenied ? const <domain.TransportCandidate>[] : {
@@ -826,7 +836,7 @@ class ConnectionManager extends ChangeNotifier {
   Future<void> toggle({bool reconnectAfterDisconnect = false}) {
     if (_runtimeBusy && _connectionCoordinator.canCancelPrimaryConnect)
       return cancel();
-    if (!_runtimeBusy && retainsProtection && !reconnectAfterDisconnect)
+    if (!_runtimeBusy && retainsProtection && !_canResumeWindowsGuard && !reconnectAfterDisconnect)
       return disconnect();
     if (_runtimeSnapshot?.phase == RuntimePhase.running && !reconnectAfterDisconnect) {
       _suppressAutomaticAndroidNetwork();
@@ -847,7 +857,7 @@ class ConnectionManager extends ChangeNotifier {
     _clearAutomaticAndroidStop();
     return _replaceCommand(() {
       _smartAccessRouteProfile = null;
-      return retainsProtection
+      return retainsProtection && !_canResumeWindowsGuard
           ? _recoverCandidateConnection(_runtimeSnapshot, _activeCandidateRef ?? _candidateRef ?? '')
           : _toggleRuntime(reconnectAfterDisconnect: _runtimeSnapshot?.phase == RuntimePhase.running);
     }, connectBudget: true);
@@ -985,7 +995,7 @@ class ConnectionManager extends ChangeNotifier {
     _clearAutomaticAndroidStop();
     return _replaceCommand(() {
       _smartAccessRouteProfile = null;
-      return retainsProtection
+      return retainsProtection && !_canResumeWindowsGuard
           ? _recoverCandidateConnection(_runtimeSnapshot, _activeCandidateRef ?? _candidateRef ?? '')
           : _toggleRuntime(reconnectAfterDisconnect: true);
     }, connectBudget: true);
@@ -5666,6 +5676,7 @@ class ConnectionManager extends ChangeNotifier {
         primaryConnectEnabled: _canPrimaryConnect(_runtimeSnapshot),
         canCancelConnect: canCancel,
         retainsProtection: retainsProtection,
+        canResumeProtection: _canResumeWindowsGuard,
       );
 
   void _finalizeProvenConnection(RuntimeSnapshot snapshot) {

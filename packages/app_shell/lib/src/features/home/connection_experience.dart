@@ -280,6 +280,7 @@ class ConnectionPresentation {
     required bool primaryConnectEnabled,
     bool canCancelConnect = false,
     bool retainsProtection = false,
+    bool canResumeProtection = false,
   }) {
     final phase = experience.phase;
     final snapshot = experience.snapshot;
@@ -298,6 +299,7 @@ class ConnectionPresentation {
       ConnectionExperiencePhase.reconnecting,
     }.contains(phase);
     final retainedFailure = retainsProtection && !transitioning && !verified;
+    final resumeProtection = retainedFailure && canResumeProtection;
 
     final title = retainedFailure ? 'Соединение требует внимания' : switch (phase) {
       ConnectionExperiencePhase.idle => 'Не защищено',
@@ -312,7 +314,8 @@ class ConnectionPresentation {
       ConnectionExperiencePhase.blocked => 'Не получилось подключиться',
       ConnectionExperiencePhase.failed => 'Не удалось подключиться',
     };
-    final actionLabel = canCancelConnect ? 'Отменить' : retainedFailure ? 'Отключить' : switch (phase) {
+    final actionLabel = canCancelConnect ? 'Отменить' :
+        resumeProtection ? 'Подключить' : retainedFailure ? 'Отключить' : switch (phase) {
       ConnectionExperiencePhase.idle =>
         primaryConnectEnabled ? 'Подключить' : 'Пока недоступно',
       ConnectionExperiencePhase.permissionRequired => 'Разрешить',
@@ -374,7 +377,9 @@ class ConnectionPresentation {
       ConnectionExperiencePhase.reconnecting =>
         ConnectionTone.muted,
     };
-    final subtitle = retainedFailure
+    final subtitle = resumeProtection
+        ? 'Нажми «Подключить», чтобы восстановить защиту.'
+        : retainedFailure
         ? 'Состояние соединения не подтверждено. Попробуй восстановить его или отключи POKROV.'
         : switch (phase) {
       ConnectionExperiencePhase.connectedVerified =>
@@ -402,7 +407,7 @@ class ConnectionPresentation {
       subtitle: subtitle,
       primaryActionLabel: actionLabel,
       primaryActionEnabled: actionEnabled,
-      primaryActionIsDisconnect: !canCancelConnect && (retainedFailure ||
+      primaryActionIsDisconnect: !canCancelConnect && !resumeProtection && (retainedFailure ||
           phase == ConnectionExperiencePhase.connectedUnverified || phase == ConnectionExperiencePhase.connectedVerified),
       discPhase: retainedFailure ? ConnectionDiscPhase.error : discPhase,
       tone: tone,

@@ -803,6 +803,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
   Object? connectFailure;
   Object? stageFailure;
   bool restoredHandoffGuard = false;
+  String restoredGuardFailureKind = 'protected_handoff_failed';
   bool guardPeriodicEgressFailure = false;
   final probeRelease = Completer<void>();
   final probeStarted = Completer<void>();
@@ -1016,7 +1017,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
         lastFailureKind: handoffCalls > 0 && warpEgressFailure && nativeHandoffFailureKind != null
             ? nativeHandoffFailureKind : failedHandoffProfile != null && warpEgressFailure && phase == RuntimePhase.configStaged
             ? 'core_egress_dns_failed' : failFirstActivation && connectCalls == 1 && phase == RuntimePhase.configStaged
-            ? activationFailureKind : restoredHandoffGuard ? 'protected_handoff_failed' : phase == RuntimePhase.running &&
+            ? activationFailureKind : restoredHandoffGuard ? restoredGuardFailureKind : phase == RuntimePhase.running &&
                 warpEgressFailure &&
                 !pendingFirstEgress
             ? periodicFailureKind
@@ -7524,6 +7525,36 @@ void main() {
         report['runtime_phase'] == 'runtime_observed');
     expect((stopped['connectivity'] as Map)['proof_stage'], 'not_running',
         reason: 'the owned Stop response remains valid runtime evidence');
+  });
+
+  test('first Windows click after service restart resumes the retained guard', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows, heldOperation: 'connect')
+      ..phase = RuntimePhase.artifactReady
+      ..restoredHandoffGuard = true
+      ..restoredGuardFailureKind = 'transition_guard_active';
+    final manager = _manager(runtime, _Bootstrapper(),
+      authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed,
+      experienceStore: _CatalogPickerExperience(routeMode: RouteMode.allExceptRu));
+    addTearDown(manager.dispose);
+    await manager.refresh();
+    expect(manager.retainsProtection, isTrue);
+    expect(manager.presentation.primaryActionLabel, 'Подключить');
+    expect(manager.presentation.primaryActionIsDisconnect, isFalse);
+
+    final connecting = manager.toggle();
+    try {
+      await runtime.operationEntered.future.timeout(const Duration(seconds: 2));
+      expect(manager.retainsProtection, isTrue);
+      runtime.restoredHandoffGuard = false;
+    } finally {
+      runtime.releaseOperation.complete();
+      await connecting;
+    }
+
+    expect(runtime.connectCalls, 1);
+    expect(runtime.stagedPayloads.single.routeMode, RouteMode.allExceptRu);
+    expect(runtime.calls, isNot(contains('disconnect')));
+    expect(manager.status.phase, ConnectionPhase.connected, reason: manager.headline);
   });
 
   test('retry after UI restart preserves a guard without in-memory candidate state', () async {

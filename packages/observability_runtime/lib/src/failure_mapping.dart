@@ -228,6 +228,7 @@ abstract final class OperationalFailureMapper {
     'default_network_interface_unresolved': 'ROUTE-005',
     'default_network_index_unresolved': 'ROUTE-005',
     'transition_guard_failed': 'ROUTE-001',
+    'transition_guard_active': 'CONN-008',
     'network_unavailable': 'CONN-003',
     'endpoint_connect_failed': 'CONN-006',
     'endpoint_connect_refused': 'TRANSPORT-002',
