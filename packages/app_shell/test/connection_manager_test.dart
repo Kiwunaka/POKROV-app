@@ -817,6 +817,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
   Future<RuntimeNetworkStatusObservation> Function()? networkAvailabilityProbe;
   String candidateKey = 'network-a';
   String candidateContext = 'context-a';
+  String candidateNetworkClass = 'wifi';
   String? lastStopReason;
   Completer<RuntimeCandidateNetwork>? nextNetworkRead;
   final networkReadEntered = Completer<void>();
@@ -844,7 +845,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
       return gate.future;
     }
     return RuntimeCandidateNetwork(selectionKey: candidateKey, contextRef: candidateContext,
-        networkAvailable: networkAvailable, captivePortal: captivePortal, networkClass: 'wifi');
+        networkAvailable: networkAvailable, captivePortal: captivePortal, networkClass: candidateNetworkClass);
   }
   @override
   Future<RuntimeCandidateProbeResult> probeCandidate({required String probeId,
@@ -1474,7 +1475,8 @@ ConnectionManager _manager(
 
 PokrovWifiNetworkStatus _foregroundWifi(_Runtime runtime, {String? name = 'Cafe',
     bool eligible = true, bool foreground = true, bool suppressed = false}) =>
-  PokrovWifiNetworkStatus(connected: true, name: name, permissionRequired: name == null, reason: null,
+  PokrovWifiNetworkStatus(connected: runtime.candidateNetworkClass == 'wifi', name: name,
+    permissionRequired: name == null, reason: null,
     foreground: foreground, autoConnectEligible: eligible, manualStopSuppressed: suppressed,
     networkContextRef: runtime.candidateContext, networkSelectionKey: runtime.candidateKey, manualStopEpoch: 0);
 
@@ -4173,7 +4175,8 @@ void main() {
         reason: 'an explicit Advanced candidate pin is not migrated into country Auto');
   });
 
-  test('whitelist choices survive a cold start and can be selected with both API origins down', () async {
+  for (final platform in [HostPlatform.android, HostPlatform.windows]) {
+  test('${platform.name} selects cached whitelist routes on Connect and on network change with both API origins down', () async {
     final originalHttpOverrides = HttpOverrides.current;
     HttpOverrides.global = null;
     final originalStorage = FlutterSecureStoragePlatform.instance;
@@ -4247,7 +4250,7 @@ void main() {
                 'transport': entry.$4, 'protection': entry.$5, 'priority': index,
                 'parameters': {'network': entry.$3 == 'bitrix' ? 'udp' : 'tcp', 'flow': ''},
                 'requirements': {'minimum_client_release': '2.1.7', 'minimum_core_release': null,
-                  'platforms': ['android'],
+                  'platforms': [platform.name],
                   'required_features': [entry.$6, if (entry.$3 != 'bitrix') 'singbox_vless_v1']},
               }]},
             'candidate_materials': [for (final entry in entries) {
@@ -4271,22 +4274,81 @@ void main() {
     const mode = RouteMode.fullTunnel;
     final online = bootstrapper();
     final features = RuntimeTransportFeature.values.toSet();
-    await online.resolveManagedProfile(hostPlatform: HostPlatform.android, routeMode: mode,
+    await online.resolveManagedProfile(hostPlatform: platform, routeMode: mode,
         runtimeFeatures: features, selectCandidate: false);
-    final onlineManager = _manager(_Runtime()..supportsCandidates = true, online);
+    final onlineManager = _manager(_Runtime(hostPlatform: platform)..supportsCandidates = true, online);
     addTearDown(onlineManager.dispose);
     onlineManager.selectRouteMode(mode);
     await onlineManager.refresh();
     expect(await onlineManager.refreshTransportCatalog(force: true), isTrue);
     expect(downloads.where((profile) => profile != 'none'), unorderedEquals([bitrix.$2, mts.$2, avito.$2]));
-    await online.resolveManagedProfile(hostPlatform: HostPlatform.android, routeMode: mode,
-        preferredCountryCode: 'DE', runtimeFeatures: features, selectCandidate: false);
 
+    ConnectionManager offlineManager(_Runtime runtime) {
+      final manager = _manager(runtime, bootstrapper(offline: true),
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed,
+          currentWifiProbe: () async => _foregroundWifi(runtime, foreground: false));
+      addTearDown(manager.dispose);
+      return manager;
+    }
+
+    final coldRuntime = _Runtime(hostPlatform: platform)..supportsCandidates = true
+      ..failedProbeCandidates.addAll(catalog.where((candidate) => candidate != avito).map(ref));
+    final cold = offlineManager(coldRuntime);
+    cold.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+        preferredCountryCode: 'ES', firstRouteScopeConfirmed: true, firstRouteScopeMode: mode), const {});
+    await cold.connect();
+    expect(coldRuntime.probedPayloads.map((profile) => profile.materialCandidate!.profileRef),
+        containsAll([mts.$2, avito.$2]), reason: cold.headline);
+    expect(coldRuntime.stagedPayloads.single.materialCandidate?.candidateRef, ref(avito));
+    expect(coldRuntime.connectCalls, 1);
+    expect(cold.presentation.isVerified, isTrue);
+    expect(cold.usingWhitelistTransport, isTrue);
+
+    final movingRuntime = _Runtime(hostPlatform: platform)..supportsCandidates = true..captivePortal = false;
+    final moving = offlineManager(movingRuntime);
+    moving.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+        firstRouteScopeConfirmed: true, firstRouteScopeMode: mode), const {});
+    await moving.connect();
+    expect(movingRuntime.stagedPayloads.single.materialCandidate?.candidateRef, ref(ordinary));
+    expect(movingRuntime.probedPayloads.map((profile) => profile.materialCandidate!.candidateRef), [ref(ordinary)]);
+    movingRuntime
+      ..candidateKey = 'network-mobile'
+      ..candidateContext = 'context-mobile'
+      ..candidateNetworkClass = 'cellular'
+      ..failedProbeCandidates.addAll(catalog.where((candidate) => candidate != mts).map(ref));
+    await moving.refresh().timeout(const Duration(seconds: 5));
+    expect(movingRuntime.handoffCalls, 1);
+    expect(moving.materialCandidate?.candidateRef, ref(mts));
+    expect(movingRuntime.probeContexts.last, 'context-mobile');
+    expect(movingRuntime.calls, isNot(contains('disconnect')));
+    expect(moving.presentation.isVerified, isTrue);
+    expect(moving.usingWhitelistTransport, isTrue);
+    movingRuntime
+      ..candidateKey = 'network-a'
+      ..candidateContext = 'context-wifi-restored'
+      ..candidateNetworkClass = 'wifi'
+      ..failedProbeCandidates.clear();
+    await moving.refresh().timeout(const Duration(seconds: 5));
+    expect(movingRuntime.handoffCalls, 2);
+    expect(moving.materialCandidate?.candidateRef, ref(ordinary));
+    expect(moving.presentation.isVerified, isTrue);
+    expect(moving.usingWhitelistTransport, isFalse);
+
+    final disabledRuntime = _Runtime(hostPlatform: platform)..supportsCandidates = true;
+    final disabled = offlineManager(disabledRuntime);
+    disabled.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+        preferredCountryCode: 'ES', firstRouteScopeConfirmed: true, firstRouteScopeMode: mode), const {});
+    await disabled.setAutoWhitelistEnabled(false);
+    await disabled.connect();
+    expect(disabledRuntime.probedPayloads, isEmpty);
+    expect(disabledRuntime.connectCalls, 0);
+
+    await online.resolveManagedProfile(hostPlatform: platform, routeMode: mode,
+        preferredCountryCode: 'DE', runtimeFeatures: features, selectCandidate: false);
     for (final (choice, expected) in [('auto:${bitrix.$2}', bitrix), (ref(bitrixSecond), bitrixSecond),
       ('auto:${mts.$2}', mts), (ref(avito), avito)]) {
-      final runtime = _Runtime()..supportsCandidates = true;
-      final manager = _manager(runtime, bootstrapper(offline: true));
-      addTearDown(manager.dispose);
+      final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true;
+      final manager = offlineManager(runtime);
       manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
           preferredCountryCode: 'ES', firstRouteScopeConfirmed: true, firstRouteScopeMode: mode), const {});
       await manager.prepareWhitelistConnections();
@@ -4300,6 +4362,7 @@ void main() {
       expect(manager.offlineState, ManagedProfileOfflineState.apiUnavailable);
     }
   });
+  }
 
   test('API outage and failed node use an authorized cached other node through expiry grace', () async {
     final originalHttpOverrides = HttpOverrides.current;
@@ -5652,7 +5715,7 @@ void main() {
     });
   }
 
-  testWidgets('fresh Android selects MTS from Обход БС without starting VPN', (tester) async {
+  testWidgets('Android shows the auto bypass checkbox and keeps manual bypass in Settings', (tester) async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final features = RuntimeTransportFeature.values.map((feature) => feature.wireName).toList()..sort();
@@ -5718,8 +5781,19 @@ void main() {
     )));
     await tester.pumpAndSettle();
     expect(nativeMutations, isEmpty);
+    final checkbox = find.byKey(const ValueKey('home-auto-whitelist'));
+    expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
+    await tester.tap(checkbox);
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+    expect(PokrovClientExperienceState.fromJson(experience.saved.toJson()).autoWhitelistEnabled, isFalse);
     available = true;
-    await tester.tap(find.byKey(const ValueKey('home-whitelist-action')));
+    await tester.tap(find.text('Настройки').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'белых списков');
+    await tester.pumpAndSettle();
+    final whitelistAction = find.text('Обход белых списков');
+    await tester.tap(whitelistAction);
     await tester.pumpAndSettle();
     expect(nativeMutations, ['runtimeEngine.initialize']);
     expect(bootstrapper.refreshedFeatures, isNotEmpty);
@@ -5734,14 +5808,15 @@ void main() {
     await tester.tap(automatic);
     await tester.pumpAndSettle();
     expect(experience.saved.preferredCandidateRef, 'auto:mts_vless');
-    final whitelistAction = find.byKey(const ValueKey('home-whitelist-action'));
-    expect(tester.widget<ui.ConnectionChoiceTile>(whitelistAction).subtitle, 'Тип 1');
+    expect(experience.saved.autoWhitelistEnabled, isTrue);
     await tester.tap(whitelistAction);
     await tester.pumpAndSettle();
     expect(tester.widget<ui.ConnectionChoiceTile>(automatic).selected, isTrue);
     await tester.tap(exit);
     await tester.pumpAndSettle();
     expect(experience.saved.preferredCandidateRef, mts.candidateRef);
+    await tester.tap(find.text('Защита').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('home-tile-country')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('locations-mts-bridge')), findsOneWidget);

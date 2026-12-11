@@ -2,6 +2,8 @@
 
 POKROV is the Android and Windows client for the managed POKROV service. The Flutter shell is shared. Each native host owns permissions and its installed VPN runtime.
 
+Automatic bypass is enabled by default on the main screen. If a normal VPN connection fails, POKROV checks available bypass routes and uses one that passes the traffic check. Saved profiles let it do this while the profile API is unreachable. The client checks the active route when the network changes. Manual bypass selection is in the advanced settings.
+
 - [AGENTS.md](AGENTS.md) sets working rules.
 - [Repository map](docs/architecture/folder-structure.md) locates the code.
 - [Document index](docs/README.md) links contracts and operating procedures.

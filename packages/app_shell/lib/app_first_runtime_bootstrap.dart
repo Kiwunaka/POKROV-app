@@ -3911,6 +3911,13 @@ class AppFirstRuntimeBootstrapper
   Future<List<TransportCandidate>> loadCachedWhitelistCandidates(ManagedProfileCacheInputs inputs, {
     Set<RuntimeTransportFeature>? runtimeFeatures,
     String? coreRelease,
+  }) async => (await loadCachedWhitelistProfiles(inputs,
+      runtimeFeatures: runtimeFeatures, coreRelease: coreRelease))
+      .values.map((payload) => payload.materialCandidate!).toList(growable: false);
+
+  Future<Map<String, ManagedProfilePayload>> loadCachedWhitelistProfiles(ManagedProfileCacheInputs inputs, {
+    Set<RuntimeTransportFeature>? runtimeFeatures,
+    String? coreRelease,
   }) async {
     final groups = await Future.wait(whitelistProfiles.map((profile) async {
       final selection = inputs.forWhitelist(profile);
@@ -3918,20 +3925,19 @@ class AppFirstRuntimeBootstrapper
           runtimeFeatures: runtimeFeatures, coreRelease: coreRelease);
       final catalog = cached?.transportCatalog;
       if (catalog == null) {
-        if (inputs.whitelist != profile) return const <TransportCandidate>[];
+        if (inputs.whitelist != profile) return const <String, ManagedProfilePayload>{};
         final legacy = await loadCachedManagedProfile(inputs,
             runtimeFeatures: runtimeFeatures, coreRelease: coreRelease);
         final candidate = legacy?.materialCandidate;
-        return candidate == null ? const <TransportCandidate>[] : [candidate];
+        return {if (candidate != null) candidate.candidateRef: legacy!};
       }
       final candidates = catalog.candidates.where((candidate) =>
           usesSelectedWhitelistProfile(candidate, selection.preferredCandidateRef));
-      final material = await loadCachedManagedCandidateProfiles(selection,
+      return loadCachedManagedCandidateProfiles(selection,
           candidateRefs: candidates.map((candidate) => candidate.candidateRef).toSet(),
           runtimeFeatures: runtimeFeatures, coreRelease: coreRelease);
-      return candidates.where((candidate) => material.containsKey(candidate.candidateRef)).toList();
     }));
-    return groups.expand((group) => group).toList(growable: false);
+    return {for (final group in groups) ...group};
   }
 
   @override

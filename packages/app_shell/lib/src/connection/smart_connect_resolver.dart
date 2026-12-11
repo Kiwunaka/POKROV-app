@@ -174,6 +174,7 @@ class SmartConnectCandidateSelector {
     bool excludeProbeCleanupFromBudget = false,
     bool serialProbes = false,
     bool mixTcpUdpProbes = false,
+    bool spreadProfiles = false,
   }) async {
     if (network.isEmpty) throw StateError('smart_connect_network_unavailable');
     // Keep one observer owner throughout this selection, including an async
@@ -214,6 +215,21 @@ class SmartConnectCandidateSelector {
       if (b.candidateRef == preferred && a.candidateRef != preferred) return 1;
       return a.priority.compareTo(b.priority);
     });
+    if (spreadProfiles) {
+      // Try each bypass method before trying another exit for that method.
+      final groups = <int, List<TransportCandidate>>{};
+      for (final candidate in candidates) {
+        (groups[priorityGroups[candidate.candidateRef]!] ??= []).add(candidate);
+      }
+      candidates.clear();
+      for (final rows in groups.values) {
+        final seen = <String>{};
+        final firstExits = rows.where((candidate) => seen.add(candidate.profileRef)).toSet();
+        candidates
+          ..addAll(firstExits)
+          ..addAll(rows.where((candidate) => !firstExits.contains(candidate)));
+      }
+    }
     final ipv6Siblings = <String, TransportCandidate>{};
     for (final candidate in candidates.where((item) => item.family == 'ipv4')) {
       for (final sibling in candidates.where((item) => item.family == 'ipv6')) {

@@ -41,7 +41,7 @@ class HomeViewData {
     this.notificationsUnread = 0,
     this.statusLabel,
     this.actionLabel,
-    this.whitelistSelection,
+    this.autoWhitelistEnabled,
     this.errorTitle = 'Не получилось подключиться',
     this.errorMessage,
   });
@@ -55,7 +55,7 @@ class HomeViewData {
   final int notificationsUnread;
   final String? statusLabel;
   final String? actionLabel;
-  final String? whitelistSelection;
+  final bool? autoWhitelistEnabled;
   final String errorTitle;
   final String? errorMessage;
 }

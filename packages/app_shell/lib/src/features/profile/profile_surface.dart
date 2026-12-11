@@ -42,6 +42,8 @@ class _ProfileSection extends StatelessWidget {
     required this.runtimeHeadline,
     required this.onOpenWarp,
     this.onOpenBypass,
+    this.onOpenWhitelist,
+    this.whitelistSelection,
     required this.themeMode,
     required this.onThemeModeChanged,
     this.seasonalTheme = true,
@@ -109,6 +111,8 @@ class _ProfileSection extends StatelessWidget {
   final String? runtimeHeadline;
   final Future<void> Function() onOpenWarp;
   final VoidCallback? onOpenBypass;
+  final VoidCallback? onOpenWhitelist;
+  final String? whitelistSelection;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final bool seasonalTheme;
@@ -356,6 +360,9 @@ class _ProfileSection extends StatelessWidget {
       ui.SettingsEntry(group: app, title: 'О приложении', hint: 'Обновление, оферта и конфиденциальность',
         value: pokrovClientVersion, keywords: 'обновление версия оферта релизы', icon: Icons.info_outline_rounded,
         onTap: () => _about(context)),
+      if (onOpenWhitelist != null) ui.SettingsEntry(group: expert, title: 'Обход белых списков',
+        hint: 'Ручной выбор способа подключения', value: whitelistSelection,
+        keywords: 'бс автообход', icon: Icons.route_outlined, onTap: onOpenWhitelist),
       ui.SettingsEntry(group: expert, title: 'DNS', hint: 'Защищённый DNS, SmartDNS, DNS напрямую',
         keywords: 'doh adguard cloudflare google comss smartdns', icon: Icons.dns_outlined, onTap: rulesExpert),
       ui.SettingsEntry(group: expert, title: 'Локальная сеть', hint: 'Принтер, NAS и телевизор напрямую',

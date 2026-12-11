@@ -131,8 +131,9 @@ void main() {
   testWidgets('home stays readable at 200% text', (tester) async {
     await _pump(tester, Stack(children: [
       HomeScreen(
-        data: PokrovSampleData.home(phase: ConnectionPhase.off, tiles: _tiles()),
+        data: HomeViewData(phase: ConnectionPhase.off, tiles: _tiles(), autoWhitelistEnabled: true),
         onToggle: _noop, onOpenStatus: _noop, onOpenAccess: _noop, onEditTiles: _noop,
+        onAutoWhitelistChanged: (_) {},
       ),
       Align(alignment: Alignment.bottomCenter, child: PokrovTabBar(current: PokrovTab.protection, onSelect: (_) {})),
     ]), textScale: 2);
@@ -140,8 +141,11 @@ void main() {
     final label = find.descendant(of: find.byType(PokrovConnectButton), matching: find.text('Подключить'));
     expect(tester.renderObject<RenderParagraph>(label).didExceedMaxLines, isFalse,
       reason: 'the connect label must stay one word at 200% text');
+    final checkbox = tester.renderObject<RenderParagraph>(find.text('Автоматический обход'));
+    expect(checkbox.didExceedMaxLines, isFalse);
     for (final tab in ['Защита', 'Доступ', 'Помощь', 'Настройки']) {
-      expect(tester.renderObject<RenderParagraph>(find.text(tab)).didExceedMaxLines, isFalse, reason: '$tab must not be clipped');
+      final tabLabel = find.descendant(of: find.byType(PokrovTabBar), matching: find.text(tab));
+      expect(tester.renderObject<RenderParagraph>(tabLabel).didExceedMaxLines, isFalse, reason: '$tab must not be clipped');
     }
   });
 

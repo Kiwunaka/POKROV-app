@@ -41,6 +41,7 @@ class _WhitelistConnectionsSheetState
           final preferred =
               widget.manager._clientExperience.preferredCandidateRef;
           final profile = whitelistProfile(preferred);
+          final automatic = profile.isEmpty && widget.manager._clientExperience.autoWhitelistEnabled;
           final profiles = <String, List<domain.TransportCandidate>>{};
           for (final candidate in widget.manager.whitelistCandidates) {
             (profiles[candidate.profileRef] ??= []).add(candidate);
@@ -55,19 +56,18 @@ class _WhitelistConnectionsSheetState
             ...remainingMethods,
           ];
           return ui.ConnectionPickerSheet(
-            title: 'Обход БС',
+            title: 'Обход белых списков',
             subtitle:
                 'Для сетей, где открываются только сайты из белого списка.',
             children: [
               ui.ConnectionChoiceTile(
-                key: const ValueKey('whitelist-off'),
-                title: 'Обычное подключение',
-                subtitle:
-                    profile.isEmpty ? 'Обход выключен' : 'Выключить обход БС',
+                key: const ValueKey('whitelist-automatic'),
+                title: 'Автоматический выбор',
+                subtitle: 'POKROV подберёт способ под сеть',
                 leading:
                     const ui.IconSquare(icon: Icons.public_rounded, size: 40),
-                selected: profile.isEmpty,
-                onTap: profile.isEmpty
+                selected: automatic,
+                onTap: automatic
                     ? null
                     : () => Navigator.of(context).pop(''),
               ),

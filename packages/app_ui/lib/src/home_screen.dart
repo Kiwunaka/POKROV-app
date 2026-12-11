@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import 'brand.dart';
 import 'connect_button.dart';
-import 'connection_picker.dart';
 import 'models.dart';
 import 'season.dart';
 import 'tokens.dart';
@@ -16,7 +15,7 @@ class HomeScreen extends StatelessWidget {
     required this.data,
     required this.onToggle,
     this.onOpenStatus,
-    this.onOpenWhitelist,
+    this.onAutoWhitelistChanged,
     this.onOpenAccess,
     this.onNotifications,
     this.onEditTiles,
@@ -30,7 +29,7 @@ class HomeScreen extends StatelessWidget {
   final HomeViewData data;
   final VoidCallback? onToggle;
   final VoidCallback? onOpenStatus;
-  final VoidCallback? onOpenWhitelist;
+  final ValueChanged<bool>? onAutoWhitelistChanged;
   final VoidCallback? onOpenAccess;
   final VoidCallback? onNotifications;
   final VoidCallback? onEditTiles;
@@ -62,21 +61,24 @@ class HomeScreen extends StatelessWidget {
           ),
           SizedBox(height: 6),
           Center(child: _StatusPill(data: data, onTap: onOpenStatus)),
+          if (data.autoWhitelistEnabled case final enabled?)
+            Center(
+              child: SizedBox(
+                width: 252,
+                child: CheckboxListTile(
+                  key: const ValueKey('home-auto-whitelist'),
+                  title: const Text('Автоматический обход'),
+                  value: enabled,
+                  onChanged: onAutoWhitelistChanged == null
+                      ? null : (value) => onAutoWhitelistChanged!(value!),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+            ),
           if (connectionPath case final path? when !error) ...[
             const SizedBox(height: 12),
             path,
-          ],
-          if (onOpenWhitelist != null) ...[
-            const SizedBox(height: 12),
-            ConnectionChoiceTile(
-              key: const ValueKey('home-whitelist-action'),
-              title: 'Обход БС',
-              subtitle: data.whitelistSelection ?? 'Выключен',
-              leading: const IconSquare(icon: Icons.route_outlined, size: 40),
-              selected: data.whitelistSelection != null,
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: onOpenWhitelist,
-            ),
           ],
           SizedBox(height: 16),
           if (error) ...[

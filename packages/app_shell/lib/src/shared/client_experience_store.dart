@@ -119,6 +119,7 @@ class PokrovClientExperienceState {
     this.interfaceMode = PokrovInterfaceMode.simple,
     this.preferredCountryCode = '',
     this.preferredCandidateRef = '',
+    this.autoWhitelistEnabled = true,
     this.automaticNodeQuarantineUntil = const <String, String>{},
     this.selectedAppIds = const <String>[],
     this.catalogVerifiedRuPreset = false,
@@ -142,6 +143,7 @@ class PokrovClientExperienceState {
         interfaceMode = PokrovInterfaceMode.simple,
         preferredCountryCode = '',
         preferredCandidateRef = '',
+        autoWhitelistEnabled = true,
         automaticNodeQuarantineUntil = const <String, String>{},
         selectedAppIds = const <String>[],
         catalogVerifiedRuPreset = false,
@@ -163,6 +165,7 @@ class PokrovClientExperienceState {
   final PokrovInterfaceMode interfaceMode;
   final String preferredCountryCode;
   final String preferredCandidateRef;
+  final bool autoWhitelistEnabled;
 
   /// Short-lived device-local exclusions after a confirmed outbound failure.
   final Map<String, String> automaticNodeQuarantineUntil;
@@ -189,6 +192,7 @@ class PokrovClientExperienceState {
     PokrovInterfaceMode? interfaceMode,
     String? preferredCountryCode,
     String? preferredCandidateRef,
+    bool? autoWhitelistEnabled,
     Map<String, String>? automaticNodeQuarantineUntil,
     List<String>? selectedAppIds,
     bool? catalogVerifiedRuPreset,
@@ -215,6 +219,7 @@ class PokrovClientExperienceState {
       preferredCountryCode: preferredCountryCode ?? this.preferredCountryCode,
       preferredCandidateRef:
           preferredCandidateRef ?? this.preferredCandidateRef,
+      autoWhitelistEnabled: autoWhitelistEnabled ?? this.autoWhitelistEnabled,
       automaticNodeQuarantineUntil:
           automaticNodeQuarantineUntil ?? this.automaticNodeQuarantineUntil,
       selectedAppIds: selectedAppIds ?? this.selectedAppIds,
@@ -281,6 +286,7 @@ class PokrovClientExperienceState {
           _experienceCountryCode(json['preferredCountryCode']),
       preferredCandidateRef:
           _experienceCandidateRef(json['preferredCandidateRef']),
+      autoWhitelistEnabled: json['autoWhitelistEnabled'] != false,
       automaticNodeQuarantineUntil: automaticNodeQuarantineUntil,
       selectedAppIds: selectedAppIds,
       catalogVerifiedRuPreset: json['catalogVerifiedRuPreset'] == true,
@@ -317,6 +323,7 @@ class PokrovClientExperienceState {
           'preferredCountryCode': preferredCountryCode,
         if (preferredCandidateRef.isNotEmpty)
           'preferredCandidateRef': preferredCandidateRef,
+        if (!autoWhitelistEnabled) 'autoWhitelistEnabled': false,
         if (preferredNodeCode.isNotEmpty)
           'preferredNodeCode': preferredNodeCode,
         if (preferredNodeCode.isNotEmpty)

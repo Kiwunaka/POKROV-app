@@ -454,7 +454,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         locations: _locationsCatalog,
       ),
     );
-    if (!mounted || selected == null || selected == _clientExperience.preferredCandidateRef) return;
+    if (!mounted || selected == null) return;
     await _connectionManager.setPreferredCandidate(selected, enableManual: true);
   }
 
@@ -4148,14 +4148,16 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final selectedCountry = preferredCandidate?.nodeCountryCode(transportCatalog!.candidates)
         ?? _clientExperience.preferredCountryCode;
     final whitelist = whitelistProfile(_clientExperience.preferredCandidateRef);
+    final supportsWhitelist = const {HostPlatform.android, HostPlatform.windows}
+        .contains(widget.appContext.hostPlatform);
     final sectionBuilders = <WidgetBuilder>[
       (context) => _QuickConnectSection(
             tiles: _homeTileViews(context, selectedCountry),
             onEditTiles: () => _openHomeTilesSheet(context),
-            onOpenWhitelist: const {HostPlatform.android, HostPlatform.windows}
-                .contains(widget.appContext.hostPlatform)
-                ? () => unawaited(_openWhitelistConnections()) : null,
-            whitelistSelection: whitelist.isEmpty ? null : _whitelistMethod(whitelist).name,
+            autoWhitelistEnabled: supportsWhitelist ? _clientExperience.autoWhitelistEnabled : null,
+            onAutoWhitelistChanged: _clientExperienceLoaded && !_runtimeBusy
+                ? (enabled) => unawaited(_connectionManager.setAutoWhitelistEnabled(enabled)) : null,
+            usingWhitelistTransport: _connectionManager.usingWhitelistTransport,
             actionRequired: _connectionManager._activePhase == ConnectionPhase.actionRequired,
             connectionFailureMessage: _connectionManager._connectionFailureMessage,
             retainsProtection: _connectionManager.retainsProtection,
@@ -4268,6 +4270,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           ),
       (context) => _ProfileSection(
             part: _ProfilePart.settings,
+            onOpenWhitelist: supportsWhitelist ? () => unawaited(_openWhitelistConnections()) : null,
+            whitelistSelection: whitelist.isEmpty ? null : _whitelistMethod(whitelist).name,
             onOpenConnectionDiagnostics: _detailedConnectionDiagnostics == null
                 ? null : () => unawaited(_openConnectionDiagnosticsSettings()),
             appContext: widget.appContext,

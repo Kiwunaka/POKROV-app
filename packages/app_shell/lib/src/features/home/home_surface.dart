@@ -4,8 +4,9 @@ class _QuickConnectSection extends StatelessWidget {
   const _QuickConnectSection({
     required this.tiles,
     required this.onEditTiles,
-    required this.onOpenWhitelist,
-    required this.whitelistSelection,
+    required this.autoWhitelistEnabled,
+    required this.onAutoWhitelistChanged,
+    required this.usingWhitelistTransport,
     required this.actionRequired,
     required this.connectionFailureMessage,
     required this.retainsProtection,
@@ -32,8 +33,9 @@ class _QuickConnectSection extends StatelessWidget {
   final SeedAppContext appContext;
   final List<ui.HomeTile> tiles;
   final VoidCallback onEditTiles;
-  final VoidCallback? onOpenWhitelist;
-  final String? whitelistSelection;
+  final bool? autoWhitelistEnabled;
+  final ValueChanged<bool>? onAutoWhitelistChanged;
+  final bool usingWhitelistTransport;
   final bool actionRequired;
   final String? connectionFailureMessage;
   final bool retainsProtection;
@@ -80,7 +82,9 @@ class _QuickConnectSection extends StatelessWidget {
             : _accessShortValue(appContext, bonusSummary, freeProfileAccess, subscriptionInfo),
         connectedCountry: protectionState.locationLabel.split(' · ').first,
         statusLabel: presentation.isVerified
-            ? 'Защищено · ' + protectionState.locationLabel.split(' · ').first
+            ? usingWhitelistTransport
+                ? 'Подключено через обход'
+                : 'Защищено · ' + protectionState.locationLabel.split(' · ').first
             : presentation.isDegraded ? 'Защита требует внимания'
             : presentation.experience.phase == ConnectionExperiencePhase.disconnecting
                 ? 'Отключаем защиту' : null,
@@ -89,7 +93,7 @@ class _QuickConnectSection extends StatelessWidget {
         errorMessage: errorMessage?.isNotEmpty == true ? errorMessage : null,
         notificationsUnread: notificationsUnread,
         tiles: tiles,
-        whitelistSelection: whitelistSelection,
+        autoWhitelistEnabled: autoWhitelistEnabled,
         tip: !pokrovPrivateClient && loginRecoveryRequired ? const ui.NextStepTip(title: 'Нужно восстановить вход',
           text: 'Войди по коду из Telegram или почты аккаунта.', icon: Icons.alternate_email_rounded)
           : showTip ? ui.NextStepTip(title: 'Подпишись на канал',
@@ -108,7 +112,7 @@ class _QuickConnectSection extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: protectionIntents.openConnectionDetails,
           ),
-      onOpenWhitelist: onOpenWhitelist,
+      onAutoWhitelistChanged: onAutoWhitelistChanged,
       onOpenAccess: pokrovPrivateClient ? null : onOpenProfile,
       onNotifications: pokrovPrivateClient ? null : onOpenNotifications,
       noticeBanner: noticeBanner,
