@@ -147,9 +147,10 @@ Uint8List _dpapi(Uint8List bytes, {required bool encrypt}) => using((arena) {
                 input, nullptr, nullptr, nullptr, nullptr, uiForbidden, output)
             : CryptUnprotectData(
                 input, nullptr, nullptr, nullptr, nullptr, uiForbidden, output);
-        if (result == 0)
+        if (result == 0) {
           throw WindowsException(GetLastError(),
               message: 'Cannot access protected storage');
+        }
         return Uint8List.fromList(
             output.ref.pbData.asTypedList(output.ref.cbData));
       } finally {

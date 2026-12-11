@@ -25,11 +25,11 @@ void main() {
         '${directory.path}${Platform.pathSeparator}flutter_secure_storage.dat';
     final handle = using((arena) => CreateFile(
         path.toNativeUtf16(allocator: arena),
-        GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        GENERIC_ACCESS_RIGHTS.GENERIC_READ,
+        FILE_SHARE_MODE.FILE_SHARE_READ | FILE_SHARE_MODE.FILE_SHARE_WRITE,
         nullptr,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
+        FILE_CREATION_DISPOSITION.OPEN_EXISTING,
+        FILE_FLAGS_AND_ATTRIBUTES.FILE_ATTRIBUTE_NORMAL,
         0));
     expect(handle, isNot(INVALID_HANDLE_VALUE));
     try {
