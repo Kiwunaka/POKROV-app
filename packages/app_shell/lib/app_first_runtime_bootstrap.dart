@@ -77,6 +77,11 @@ const _correlationIdHeader = 'X-Correlation-ID';
 const _androidCoreEgressProbeUrl =
     'https://api.pokrov.space/api/public/authenticated-egress-probe';
 const _smartConnectProfileRefreshTimeout = Duration(seconds: 6);
+const _attemptTransports = {
+  'vless_reality', 'vless_grpc_tls', 'xhttp_reality', 'xhttp_tls',
+  'vless_dnstt_noise', 'vless_slipstream_tls', 'vless_mts_noise', 'vless_avito_openflux', 'vless_vk_reality',
+  'bitrix_hy2', 'naive', 'hysteria2', 'awg31', 'warp',
+};
 const _additionalCatalogFeatures = {
   RuntimeTransportFeature.slipstreamVless,
   RuntimeTransportFeature.mtsVless,
@@ -4952,9 +4957,7 @@ class AppFirstRuntimeBootstrapper
       final duration = probe['duration_ms'];
       if (ref is! String || transport is! String || stage != 'probe' || outcome is! bool ||
           duration is! int || !RegExp(r'^[a-z0-9][a-z0-9_.:-]{0,127}$').hasMatch(ref) ||
-          !const {'vless_reality', 'vless_grpc_tls', 'xhttp_reality',
-            'xhttp_tls', 'vless_dnstt_noise', 'vless_slipstream_tls', 'vless_mts_noise', 'vless_avito_openflux',
-            'naive', 'hysteria2', 'awg31', 'warp'}.contains(transport)) continue;
+          !_attemptTransports.contains(transport)) continue;
       if (!outcome && (failure is! String ||
           !RegExp(r'^[a-z][a-z0-9_]{0,31}$').hasMatch(failure))) continue;
       final safeProbe = <String, Object?>{
@@ -5062,9 +5065,7 @@ class AppFirstRuntimeBootstrapper
             safeCarrierName.length <= 80 &&
             !RegExp(r'[\x00-\x1f\x7f]').hasMatch(safeCarrierName))
           'carrier_name': safeCarrierName,
-        if (const {'vless_reality', 'vless_grpc_tls', 'xhttp_reality',
-          'xhttp_tls', 'vless_dnstt_noise', 'vless_slipstream_tls', 'vless_mts_noise', 'vless_avito_openflux',
-          'naive', 'hysteria2', 'awg31', 'warp'}.contains(safeCandidateTransport))
+        if (_attemptTransports.contains(safeCandidateTransport))
           'candidate_transport': safeCandidateTransport,
         if (RegExp(r'^[a-z0-9][a-z0-9_.:-]{0,127}$').hasMatch(safeCandidateRef))
           'candidate_ref': safeCandidateRef,

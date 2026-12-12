@@ -1958,7 +1958,7 @@ void main() {
     const profileRequestId = '11111111-1111-4111-8111-111111111111';
     final report = bootstrapper.reportRuntimeStats(hostPlatform: HostPlatform.windows,
         runtimePhase: 'failed', connected: false, attemptNumber: 1, candidateProbes: [probe, {
-          'candidate_ref': 'de:profile_0', 'candidate_transport': 'vless_reality',
+          'candidate_ref': 'de:bitrix_hy2', 'candidate_transport': 'bitrix_hy2',
           'stage': 'probe', 'connected': false, 'duration_ms': 900,
           'failure_kind': 'timeout', 'probe_error': probeError,
         }],
@@ -2001,7 +2001,7 @@ void main() {
       'awg': awg,
       'preparation': preparation,
     }, {
-      'candidate_ref': 'de:profile_0', 'candidate_transport': 'vless_reality',
+      'candidate_ref': 'de:bitrix_hy2', 'candidate_transport': 'bitrix_hy2',
       'stage': 'probe', 'connected': false, 'duration_ms': 900, 'failure_kind': 'timeout',
       'probe_error': probeError,
     }]);
