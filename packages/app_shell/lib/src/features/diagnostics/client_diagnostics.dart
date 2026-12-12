@@ -579,6 +579,8 @@ abstract final class PokrovDiagnosticsPresenter {
       'vless_vk_reality' => 'VK Звонки',
       'vless_avito_openflux' => 'Авито Код',
       'bitrix_hy2' => 'Звонки Битрикс',
+      'vk_teams_hy2' => 'VK Teams',
+      'yandex_board_hy2' => 'Яндекс Доска',
       'vless_dnstt_noise' => 'VLESS / DNS / Noise',
       'vless_slipstream_tls' => 'DNS-туннель (Slipstream)',
       'naive' => 'Naive HTTPS / H2',

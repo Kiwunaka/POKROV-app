@@ -12,6 +12,8 @@ Use the [release procedure](../docs/operations/cutover-readiness.md) for the seq
 - [build-windows-release.ps1](build-windows-release.ps1) validates the runtime and sidecars, executable versions, installer identity and the requested signing mode. `-SkipBuild` requires matching existing outputs. The [reproducible wrapper](build-windows-release-reproducible.ps1) uses a temporary drive mapping. Use the existing approved certificate configuration for a trusted-signed release.
 - Both production builders require `-TransportTrustDefinesFile` with the signed routing catalog trust settings used by the app and native runtime, and `-CandidateRankerModelPath` for the approved v1 model. They validate the bundled model asset. Keep these build inputs outside the repository. Normal source tests use test assets.
 
+Private paired-room builds use the Core AAR with its embedded arm64 helper on Android. On Windows stage `pokrov-room.exe`, `OpenFlux-LICENSE.txt` and `SCTP-LICENSE.txt` from the same Core build next to `slipstream-client.exe`. The paired installation gets its available methods from the managed catalog. The package contains no invitations or pairing keys.
+
 ## Development checks
 
 Run `flutter analyze` and focused `flutter test` in the affected package or host. [run-tests.ps1](run-tests.ps1) runs the listed workspace and Android flavor checks when the affected scope requires it. [check-release-source-logging.ps1](check-release-source-logging.ps1) checks the release logging boundary. Packaging outputs and signing material stay out of git.

@@ -697,12 +697,12 @@ void main() {
     expect(invalidated.canConnect, isFalse);
   });
 
-  test('Slipstream host readiness gates selection without rewriting the Core inventory', () async {
+  test('Native client directory gates helper selection without rewriting the Core inventory', () async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final inventory = jsonEncode({'schema': 1,
-      'features': ['singbox_vless_v1', 'slipstream_vless_v1']});
+      'features': ['pokrov_room_hy2_v1', 'singbox_vless_v1', 'slipstream_vless_v1']});
     final response = <String, Object?>{
       'phase': 'initialized', 'transportCapabilitiesJson': inventory,
     };
@@ -715,6 +715,7 @@ void main() {
     response['slipstreamClientReady'] = true;
     final ready = await engine.snapshot();
     expect(ready.availableTransportFeatures, contains(RuntimeTransportFeature.slipstreamVless));
+    expect(ready.availableTransportFeatures, contains(RuntimeTransportFeature.roomHy2));
     expect(ready.transportCapabilities?.canonicalJson, inventory);
     expect(unavailable.hasSameStateAs(ready), isFalse);
   });

@@ -318,7 +318,8 @@ class RuntimeSnapshot {
   Set<RuntimeTransportFeature> get availableTransportFeatures {
     final features = transportCapabilities?.features ?? const <RuntimeTransportFeature>{};
     return slipstreamClientReady ? features : Set.unmodifiable(
-      features.where((feature) => feature != RuntimeTransportFeature.slipstreamVless));
+      features.where((feature) => feature != RuntimeTransportFeature.slipstreamVless &&
+          feature != RuntimeTransportFeature.roomHy2));
   }
   /// Native-observed executable/module digest. Never a profile/package hash.
   final String? coreModuleSha256;
@@ -3434,6 +3435,7 @@ void _validateHy2TransportContract(Map<String, Object?> config) {
     'tls',
     'domain_resolver',
     'disable_path_mtu_discovery',
+    if (outbound != null && validPairedRoom(outbound)) 'pokrov_room',
   };
   final contractIsCurrent = outbound != null &&
       _runtimeText(contract['id']) == _pokrovHy2ContractId &&
@@ -3445,6 +3447,7 @@ void _validateHy2TransportContract(Map<String, Object?> config) {
         _runtimeText(contract['generation']),
       ) &&
       outbound.keys.toSet().difference(allowedOutboundFields).isEmpty &&
+      (server != 'room.invalid' || outbound.containsKey('pokrov_room')) &&
       domainResolverValid &&
       (disablePathMtuDiscovery == null || disablePathMtuDiscovery is bool) &&
       tag.isNotEmpty &&

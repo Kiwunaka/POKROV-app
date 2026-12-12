@@ -8,6 +8,8 @@ part of pokrov_app_shell;
       'vk_vless' => (name: 'Тип 4', icon: Icons.call_outlined),
       'avito_vless' => (name: 'Тип 5', icon: Icons.chat_bubble_outline_rounded),
       'bitrix_hy2' => (name: 'Тип 6', icon: Icons.work_outline_rounded),
+      'vk_teams_hy2' => (name: 'Тип 7', icon: Icons.groups_outlined),
+      'yandex_board_hy2' => (name: 'Тип 8', icon: Icons.draw_outlined),
       _ => (name: 'Обход БС', icon: Icons.route_outlined),
     };
 

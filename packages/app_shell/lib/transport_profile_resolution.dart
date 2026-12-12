@@ -106,7 +106,8 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
             (transport == 'slipstream' && protection == 'tls'),
         'awg' => transport == 'udp' && protection == 'awg31',
         'hysteria2' => protection == 'tls' && (transport == 'udp' ||
-            (transport == 'bitrix' && profile == 'bitrix_hy2' && parameters['network'] == 'udp' &&
+            ((transport == 'bitrix' || pairedRoomProviders.contains(transport)) &&
+                profile == '${transport}_hy2' && parameters['network'] == 'udp' &&
                 parameters['flow'] == '' && deliveryId == null)),
         'naive' => transport == 'h2' && protection == 'tls',
         'warp' => warpDirect && transport == 'udp' && protection == 'warp',
@@ -174,7 +175,8 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
       }
       final candidateFeatures = switch (protocol) {
         'awg' => {RuntimeTransportFeature.awg31},
-        'hysteria2' => {RuntimeTransportFeature.hysteria2},
+        'hysteria2' => {RuntimeTransportFeature.hysteria2,
+          if (pairedRoomProviders.contains(transport)) ...{RuntimeTransportFeature.tls, RuntimeTransportFeature.roomHy2}},
         'naive' => {RuntimeTransportFeature.naiveH2, RuntimeTransportFeature.tls},
         'warp' => <RuntimeTransportFeature>{},
         _ => {RuntimeTransportFeature.vless, switch (transport) {
