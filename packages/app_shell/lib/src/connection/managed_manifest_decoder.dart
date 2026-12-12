@@ -166,6 +166,22 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     rejectCarrierRoute(config['dns']);
   }
 
+  void _validateRoomMaterial(Map<String, dynamic> config, TransportCandidate? candidate, Object? access,
+      Set<RuntimeTransportFeature> features, {String kind = ''}) {
+    final outbounds = (config['outbounds'] as List? ?? const []).map(_readMap).toList();
+    final rooms = outbounds.where((row) => row.containsKey('pokrov_room')).toList();
+    if (rooms.isEmpty && !pairedRoomProviders.contains(candidate?.transport) && !pairedRoomProviders.contains(kind)) return;
+    _requirePremiumTransportAccess(access);
+    if (candidate == null || !pairedRoomProviders.contains(candidate.transport) ||
+        !features.contains(RuntimeTransportFeature.roomHy2) ||
+        rooms.length != 1 || !validPairedRoom(rooms.single) ||
+        rooms.single['pokrov_room']['provider'] != candidate.transport ||
+        _readMap(config['route'])['final'] != rooms.single['tag'] ||
+        outbounds.where((row) => row['type'] == 'hysteria2').length != 1) {
+      throw const TransportManifestFailure('transport_catalog_profile_mismatch');
+    }
+  }
+
   void _validateAvitoMaterial(Map<String, dynamic> config, TransportCandidate? candidate, Object? access,
       Set<RuntimeTransportFeature> runtimeFeatures, {required String kind}) {
     try {
@@ -473,6 +489,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
         'awg31' => ('awg', 'udp', 'awg31'),
         'hysteria2' => ('hysteria2', 'udp', 'tls'),
         'bitrix' => ('hysteria2', 'bitrix', 'tls'),
+        'vk_teams' || 'yandex_board' => ('hysteria2', kind, 'tls'),
         'warp_direct' => ('warp', 'udp', 'warp'),
         _ => ('', '', ''),
       }) {
@@ -482,6 +499,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
       _validateDnsttMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
       _validateMtsMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
       _validateAvitoMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
+      _validateRoomMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
       _validateVkMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
       _validateSlipstreamMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
       _validateNaiveMaterial(config, candidate, response['access'], runtimeFeatures, kind: kind);
@@ -578,7 +596,8 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
         revision: _readText(response['profile_revision']),
         origin: RuntimeProfileSourceOrigin.managedManifest,
         protocol: switch (kind) {
-          'awg2' => 'awg2', 'awg31' => 'awg31', 'hysteria2' || 'bitrix' => 'hysteria2',
+          'awg2' => 'awg2', 'awg31' => 'awg31',
+          'hysteria2' || 'bitrix' || 'vk_teams' || 'yandex_board' => 'hysteria2',
           'warp_direct' => 'warp',
           'naive' => 'naive',
           'reality' || 'grpc' || 'xhttp' || 'ru_bridge' || 'dnstt' || 'slipstream' || 'mts' || 'vk' || 'avito' => 'vless',

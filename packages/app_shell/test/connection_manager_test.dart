@@ -4196,13 +4196,25 @@ void main() {
     const bitrixSecond = ('es', 'bitrix_hy2', 'bitrix', 'bitrix', 'tls', 'singbox_hysteria2_v1');
     const mts = ('de', 'mts_vless', 'mts', 'mts', 'noise', 'mts_vless_v1');
     const avito = ('de', 'avito_vless', 'avito', 'avito', 'openflux', 'avito_vless_v1');
-    const catalog = [ordinary, bitrix, bitrixSecond, mts, avito];
+    const teams = ('de', 'vk_teams_hy2', 'vk_teams', 'vk_teams', 'tls', 'pokrov_room_hy2_v1');
+    const board = ('de', 'yandex_board_hy2', 'yandex_board', 'yandex_board', 'tls', 'pokrov_room_hy2_v1');
+    const catalog = [ordinary, bitrix, bitrixSecond, mts, avito, teams, board];
     const fixtureUuid = '11111111-1111-4111-8111-111111111111';
     String ref((String, String, String, String, String, String) entry) => '${entry.$1}:${entry.$2}';
     Map<String, Object?> material(String kind) {
       final avito = kind == 'avito';
       final mts = kind == 'mts';
       final bitrix = kind == 'bitrix';
+      if (kind == teams.$3 || kind == board.$3) {
+        return {'outbounds': [
+          {'type': 'hysteria2', 'tag': 'pokrov-$kind', 'server': 'room.invalid', 'server_port': 443,
+            'disable_path_mtu_discovery': true, 'password': 'fixture',
+            'tls': {'enabled': true, 'server_name': 'fixture.invalid'},
+            'pokrov_room': {'provider': kind, 'pairing': 'f' * 64, 'invitation': kind == teams.$3
+                ? 'https://calls.myteam.mail.ru/join/${'x' * 24}'
+                : 'https://boards.yandex.ru/whiteboard/?hash=${'b' * 32}' }},
+        ], 'route': {'final': 'pokrov-$kind'}};
+      }
       return {'outbounds': [
         if (bitrix)
           {'type': 'hysteria2', 'tag': 'proxy', 'server': '192.0.2.4', 'server_port': 443,
@@ -4247,12 +4259,13 @@ void main() {
               'revision': 'fixture-catalog', 'selected_candidate_ref': ref(selected),
               'candidates': [for (final (index, entry) in catalog.indexed) {
                 'candidate_ref': ref(entry), 'profile_ref': entry.$2, 'node_code': entry.$1,
-                'country_code': entry.$1.toUpperCase(), 'protocol': entry.$3 == 'bitrix' ? 'hysteria2' : 'vless',
+                'country_code': entry.$1.toUpperCase(), 'protocol': entry.$2.endsWith('_hy2') ? 'hysteria2' : 'vless',
                 'transport': entry.$4, 'protection': entry.$5, 'priority': index,
-                'parameters': {'network': entry.$3 == 'bitrix' ? 'udp' : 'tcp', 'flow': ''},
+                'parameters': {'network': entry.$2.endsWith('_hy2') ? 'udp' : 'tcp', 'flow': ''},
                 'requirements': {'minimum_client_release': '2.1.7', 'minimum_core_release': null,
                   'platforms': [platform.name],
-                  'required_features': [entry.$6, if (entry.$3 != 'bitrix') 'singbox_vless_v1']},
+                  'required_features': [entry.$6, if (!entry.$2.endsWith('_hy2')) 'singbox_vless_v1',
+                    if (entry == teams || entry == board) ...['singbox_hysteria2_v1', 'singbox_tls_v1']]},
               }]},
             'candidate_materials': [for (final entry in entries) {
               'candidate_ref': ref(entry), 'transport_kind': entry.$3,
@@ -4282,7 +4295,8 @@ void main() {
     onlineManager.selectRouteMode(mode);
     await onlineManager.refresh();
     expect(await onlineManager.refreshTransportCatalog(force: true), isTrue);
-    expect(downloads.where((profile) => profile != 'none'), unorderedEquals([bitrix.$2, mts.$2, avito.$2]));
+    expect(downloads.where((profile) => profile != 'none'),
+        unorderedEquals([bitrix.$2, mts.$2, avito.$2, teams.$2, board.$2]));
 
     ConnectionManager offlineManager(_Runtime runtime) {
       final manager = _manager(runtime, bootstrapper(offline: true),
@@ -4347,7 +4361,7 @@ void main() {
     await online.resolveManagedProfile(hostPlatform: platform, routeMode: mode,
         preferredCountryCode: 'DE', runtimeFeatures: features, selectCandidate: false);
     for (final (choice, expected) in [('auto:${bitrix.$2}', bitrix), (ref(bitrixSecond), bitrixSecond),
-      ('auto:${mts.$2}', mts), (ref(avito), avito)]) {
+      ('auto:${mts.$2}', mts), (ref(avito), avito), (ref(teams), teams), ('auto:${board.$2}', board)]) {
       final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true;
       final manager = offlineManager(runtime);
       manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
@@ -5779,15 +5793,20 @@ void main() {
       countryCode: 'CH', protocol: 'vless', transport: 'mts', protection: 'noise',
       priority: 1, network: 'tcp', flow: '', minimumClientRelease: '1.5.0',
       minimumCoreRelease: null, platforms: {HostPlatform.android}, requiredFeatures: const {});
+    final rooms = [for (final kind in ['vk_teams', 'yandex_board'])
+      TransportCandidate(candidateRef: 'ch:${kind}_hy2', profileRef: '${kind}_hy2', nodeCode: 'ch',
+        countryCode: 'CH', protocol: 'hysteria2', transport: kind, protection: 'tls',
+        priority: 2, network: 'udp', flow: '', minimumClientRelease: '2.1.7',
+        minimumCoreRelease: null, platforms: {HostPlatform.android}, requiredFeatures: {RuntimeTransportFeature.roomHy2})];
     final bootstrapper = _CatalogPickerBootstrapper((await tester.runAsync(_pickerCatalog))!)
-      ..candidates = [mts]
+      ..candidates = [mts, ...rooms]
       ..materialConfigPayload = jsonEncode({'outbounds': [
         {'type': 'mts', 'tag': 'carrier', 'board_url': 'https://doski.mts-link.ru/boards/board/fixture',
           'public_key': 'fixture-key'},
         {'type': 'vless', 'detour': 'carrier', 'uuid': '00000000-0000-4000-8000-000000000001'},
       ]})
       ..cachedCatalog = TransportCandidateCatalog(revision: 'fresh-mts',
-        selectedCandidateRef: mts.candidateRef, candidates: [mts])
+        selectedCandidateRef: mts.candidateRef, candidates: [mts, ...rooms])
       ..locationsCatalog = ClientLocationsCatalog.fromJson({'countries': [
         {'code': 'CH', 'country': 'Switzerland', 'cities': [
           {'code': 'ch', 'city': 'Switzerland', 'variants': [{'id': 'direct', 'label': 'Обычный'}]},
@@ -5816,6 +5835,7 @@ void main() {
         'phase': running ? 'running' : initialized ? 'initialized' : available ? 'artifactReady' : 'artifactMissing',
         'supportsLiveConnect': true, 'canInitialize': available && !initialized, 'canConnect': false,
         if (initialized) 'coreVersion': '1.2.16',
+        if (initialized) 'slipstreamClientReady': true,
         if (initialized) 'transportCapabilitiesJson': jsonEncode({'schema': 1, 'features': features}),
       };
     });
@@ -5855,6 +5875,12 @@ void main() {
     expect(bootstrapper.refreshedFeatures, isNotEmpty);
     expect(bootstrapper.refreshedFeatures.every((features) => features.contains(RuntimeTransportFeature.mtsVless)), isTrue);
     expect(find.text('Тип 1'), findsOneWidget);
+    for (final (index, room) in rooms.indexed) {
+      expect(find.text('Тип ${index + 7}'), findsOneWidget);
+      await tester.tap(find.byKey(ValueKey('whitelist-method-${room.profileRef}')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey('whitelist-candidate-${room.candidateRef}')), findsOneWidget);
+    }
     final exit = find.byKey(ValueKey('whitelist-candidate-${mts.candidateRef}'));
     final automatic = find.byKey(const ValueKey('whitelist-auto-mts_vless'));
     expect(exit, findsNothing);

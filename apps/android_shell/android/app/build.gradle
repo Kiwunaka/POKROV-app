@@ -130,7 +130,7 @@ android {
             useLegacyPackaging = true
             // Preserve the published Core identity inside APK/AAB packages.
             // Android's strip task otherwise rewrites the Go ELF section table.
-            keepDebugSymbols += ["**/libpokrov-core.so", "**/libslipstream.so"]
+            keepDebugSymbols += ["**/libpokrov-core.so", "**/libslipstream.so", "**/libpokrov_room.so"]
         }
     }
 

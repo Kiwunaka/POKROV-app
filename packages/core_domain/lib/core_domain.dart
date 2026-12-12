@@ -5,6 +5,7 @@ enum RuntimeTransportFeature {
   dnsttVless('dnstt_vless_v1'),
   mtsVless('mts_vless_v1'),
   avitoVless('avito_vless_v1'),
+  roomHy2('pokrov_room_hy2_v1'),
   vkVless('vk_vless_v1'),
   atsLease('pokrov_ats_lease_v1'),
   awg31('pokrov_awg31_endpoint_v1'),
@@ -24,6 +25,25 @@ enum RuntimeTransportFeature {
 
   const RuntimeTransportFeature(this.wireName);
   final String wireName;
+}
+
+const pairedRoomProviders = {'vk_teams', 'yandex_board'};
+
+bool validPairedRoom(Map<String, Object?> leaf) {
+  final room = leaf['pokrov_room'];
+  if (room is! Map || room.length != 3 || leaf['type'] != 'hysteria2' ||
+      leaf['server'] != 'room.invalid' || leaf['server_port'] != 443 ||
+      leaf['disable_path_mtu_discovery'] != true ||
+      leaf['tag'] != 'pokrov-${room['provider']}') return false;
+  final pairing = room['pairing'];
+  final invitation = room['invitation'];
+  if (pairing is! String || !RegExp(r'^[a-f0-9]{64}$').hasMatch(pairing) ||
+      invitation is! String) return false;
+  return switch (room['provider']) {
+    'vk_teams' => RegExp(r'^https://calls\.myteam\.mail\.ru/join/[A-Za-z0-9_-]{20,256}$').hasMatch(invitation),
+    'yandex_board' => RegExp(r'^https://boards\.yandex\.ru/whiteboard/\?hash=[a-f0-9]{32}$').hasMatch(invitation),
+    _ => false,
+  };
 }
 
 enum HostPlatform {
@@ -76,7 +96,7 @@ class TransportCandidate {
   final Set<RuntimeTransportFeature> requiredFeatures;
 
   bool get usesWhitelistTransport =>
-      warpMode == null && const {'mts', 'vk', 'dnstt', 'slipstream', 'avito', 'bitrix'}.contains(transport);
+      warpMode == null && const {'mts', 'vk', 'dnstt', 'slipstream', 'avito', 'bitrix', ...pairedRoomProviders}.contains(transport);
 
   /// Location selection follows the Node; WARP's final exit stays unknown.
   String nodeCountryCode(Iterable<TransportCandidate> catalogCandidates) {

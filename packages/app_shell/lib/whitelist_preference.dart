@@ -7,6 +7,8 @@ const whitelistProfiles = {
   'vk_vless',
   'avito_vless',
   'bitrix_hy2',
+  'vk_teams_hy2',
+  'yandex_board_hy2',
 };
 
 String whitelistProfile(String preference) {

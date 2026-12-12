@@ -80,7 +80,7 @@ const _smartConnectProfileRefreshTimeout = Duration(seconds: 6);
 const _attemptTransports = {
   'vless_reality', 'vless_grpc_tls', 'xhttp_reality', 'xhttp_tls',
   'vless_dnstt_noise', 'vless_slipstream_tls', 'vless_mts_noise', 'vless_avito_openflux', 'vless_vk_reality',
-  'bitrix_hy2', 'naive', 'hysteria2', 'awg31', 'warp',
+  'bitrix_hy2', 'vk_teams_hy2', 'yandex_board_hy2', 'naive', 'hysteria2', 'awg31', 'warp',
 };
 const _additionalCatalogFeatures = {
   RuntimeTransportFeature.slipstreamVless,
@@ -3628,6 +3628,7 @@ class AppFirstRuntimeBootstrapper
     _validateDnsttMaterial(decodedConfig, materialCandidate, value['access'], features);
     _validateMtsMaterial(decodedConfig, materialCandidate, value['access'], features);
     _validateAvitoMaterial(decodedConfig, materialCandidate, value['access'], features, kind: '');
+    _validateRoomMaterial(decodedConfig, materialCandidate, value['access'], features);
     _validateVkMaterial(decodedConfig, materialCandidate, value['access'], features);
     _validateSlipstreamMaterial(decodedConfig, materialCandidate, value['access'], features);
     _validateNaiveMaterial(decodedConfig, materialCandidate, value['access'], features);
