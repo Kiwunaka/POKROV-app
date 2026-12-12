@@ -105,6 +105,7 @@ part 'src/features/profile/profile_sheets.dart';
 part 'src/features/profile/access_labels.dart';
 part 'src/features/rewards/rewards_hub.dart';
 part 'src/features/rules/rules_surface.dart';
+part 'src/features/rules/connection_changes.dart';
 part 'src/features/rules/routing_catalog_preview.dart';
 part 'src/features/rules/catalog_service_selection.dart';
 part 'src/features/rules/routing_controls.dart';

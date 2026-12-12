@@ -5,6 +5,7 @@ class _QuickConnectSection extends StatelessWidget {
     required this.desktop,
     required this.dnsOnly,
     required this.statistics,
+    required this.pendingChanges,
     required this.locations,
     required this.locationsOpen,
     required this.countryCode,
@@ -41,6 +42,7 @@ class _QuickConnectSection extends StatelessWidget {
   final bool desktop;
   final bool dnsOnly;
   final Widget? statistics;
+  final Widget? pendingChanges;
   final Widget? locations;
   final bool locationsOpen;
   final String countryCode;
@@ -93,6 +95,7 @@ class _QuickConnectSection extends StatelessWidget {
       desktop: desktop,
       dnsOnly: dnsOnly,
       statistics: statistics,
+      pendingChanges: pendingChanges,
       locations: locations,
       locationsOpen: locationsOpen,
       countryCode: countryCode,

@@ -12,7 +12,8 @@ class RulesScreen extends StatelessWidget {
     super.key,
     required this.data,
     required this.onSelect,
-    required this.onApply,
+    this.onApply,
+    this.pendingChanges,
     this.onApps,
     this.onPresets,
     this.onExpert,
@@ -24,7 +25,8 @@ class RulesScreen extends StatelessWidget {
 
   final RulesViewData data;
   final ValueChanged<String> onSelect;
-  final VoidCallback onApply;
+  final VoidCallback? onApply;
+  final Widget? pendingChanges;
   final VoidCallback? onApps;
   final VoidCallback? onPresets;
   final VoidCallback? onExpert;
@@ -36,114 +38,151 @@ class RulesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = data.modes.firstWhere((m) => m.id == data.selectedId, orElse: () => data.modes.first);
-    return SafeArea(
-      bottom: false,
-      child: Stack(
-        children: [
-          ListView(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, 190),
-            children: [
-              ScreenHeader(title: 'Что идёт через POKROV', onBack: onBack),
-              SizedBox(height: 4),
-              PokrovCard(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                child: Column(
-                  children: [
-                    for (final (i, m) in data.modes.indexed)
-                      Semantics(
-                        selected: m.id == data.selectedId,
-                        button: true,
-                        child: InkWell(
-                          onTap: () => onSelect(m.id),
-                          child: Container(
-                            constraints: BoxConstraints(minHeight: 54),
-                            padding: EdgeInsets.symmetric(vertical: 6),
-                            decoration: BoxDecoration(
-                              border: i < data.modes.length - 1 ? Border(bottom: BorderSide(color: pokrovColor(context, PokrovColors.line))) : null,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(m.title, style: pokrovTextStyle(context, PokrovText.rowTitle)),
-                                      if (m.recommended) Text('советуем', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pokrovColor(context, PokrovColors.accent))),
-                                    ],
-                                  ),
-                                ),
-                                SelectionCheck(visible: m.id == data.selectedId),
-                              ],
-                            ),
+    final modes = <Widget>[
+      ScreenHeader(title: 'Что идёт через POKROV', onBack: onBack),
+      SizedBox(height: 4),
+      PokrovCard(
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        child: Column(
+          children: [
+            for (final (i, m) in data.modes.indexed)
+              Semantics(
+                selected: m.id == data.selectedId,
+                button: true,
+                child: InkWell(
+                  onTap: () => onSelect(m.id),
+                  child: Container(
+                    constraints: BoxConstraints(minHeight: 54),
+                    padding: EdgeInsets.symmetric(vertical: 6),
+                    decoration: BoxDecoration(
+                      border: i < data.modes.length - 1
+                          ? Border(bottom: BorderSide(color: pokrovColor(context, PokrovColors.line)))
+                          : null,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(m.title, style: pokrovTextStyle(context, PokrovText.rowTitle)),
+                              if (m.recommended)
+                                Text('советуем',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: pokrovColor(context, PokrovColors.accent))),
+                            ],
                           ),
                         ),
-                      ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(8, 8, 8, 6),
-                child: AnimatedSwitcher(
-                  duration: PokrovMotion.quick,
-                  child: Text(selected.description, key: ValueKey(selected.id), style: pokrovTextStyle(context, PokrovText.caption)),
-                ),
-              ),
-              SizedBox(height: 8),
-              PokrovCard(
-                padding: EdgeInsets.symmetric(horizontal: 16),
-                child: Column(
-                  children: [
-                    if (onApps != null) PokrovRow(title: 'Приложения', value: data.appsSummary, onTap: onApps),
-                    if (onPresets != null) PokrovRow(title: 'Готовые наборы', value: data.presetsSummary, onTap: onPresets),
-                    if (onServices != null) PokrovRow(title: 'Выбрать сервисы и режим', onTap: onServices),
-                    if (onExpert != null) PokrovRow(title: 'Для опытных', value: data.expertSummary, onTap: onExpert, divider: false),
-                  ],
-                ),
-              ),
-              if (data.warning != null)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: onWarning,
-                    icon: Container(width: 7, height: 7, decoration: BoxDecoration(color: pokrovColor(context, PokrovColors.warnDot), shape: BoxShape.circle)),
-                    label: Text.rich(
-                      TextSpan(
-                        text: '${data.warning} · ',
-                        style: TextStyle(fontSize: 13, color: pokrovColor(context, PokrovColors.warnStrong), fontWeight: FontWeight.w400),
-                        children: [TextSpan(text: 'Обновить', style: TextStyle(color: pokrovColor(context, PokrovColors.accent), fontWeight: FontWeight.w700))],
-                      ),
+                        SelectionCheck(visible: m.id == data.selectedId),
+                      ],
                     ),
                   ),
                 ),
-              if (expertContent != null) expertContent!,
-            ],
-          ),
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 104,
-            child: AnimatedSlide(
-              offset: data.hasPendingChange ? Offset.zero : Offset(0, 1.6),
-              duration: Duration(milliseconds: 450),
-              curve: PokrovMotion.spring,
-              child: AnimatedOpacity(
-                opacity: data.hasPendingChange ? 1 : 0,
-                duration: PokrovMotion.quick,
-                child: IgnorePointer(
-                  ignoring: !data.hasPendingChange,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(PokrovRadii.button),
-                      boxShadow: [BoxShadow(color: Color(0x4D12805A), blurRadius: 24, offset: Offset(0, 10))],
-                    ),
-                    child: PrimaryButton(label: 'Применить', icon: Icons.check_rounded, onPressed: onApply),
-                  ),
-                ),
+              ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: EdgeInsets.fromLTRB(8, 8, 8, 6),
+        child: AnimatedSwitcher(
+          duration: PokrovMotion.quick,
+          child: Text(selected.description,
+              key: ValueKey(selected.id), style: pokrovTextStyle(context, PokrovText.caption)),
+        ),
+      ),
+      SizedBox(height: 8),
+      PokrovCard(
+        padding: EdgeInsets.symmetric(horizontal: 16),
+        child: Column(
+          children: [
+            if (onApps != null) PokrovRow(title: 'Приложения', value: data.appsSummary, onTap: onApps),
+            if (onPresets != null)
+              PokrovRow(title: 'Готовые наборы', value: data.presetsSummary, onTap: onPresets),
+            if (onServices != null) PokrovRow(title: 'Выбрать сервисы и режим', onTap: onServices),
+            if (onExpert != null)
+              PokrovRow(title: 'Для опытных', value: data.expertSummary, onTap: onExpert, divider: false),
+          ],
+        ),
+      ),
+      if (data.warning != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: onWarning,
+            icon: Container(
+                width: 7,
+                height: 7,
+                decoration:
+                    BoxDecoration(color: pokrovColor(context, PokrovColors.warnDot), shape: BoxShape.circle)),
+            label: Text.rich(
+              TextSpan(
+                text: '${data.warning} · ',
+                style: TextStyle(
+                    fontSize: 13,
+                    color: pokrovColor(context, PokrovColors.warnStrong),
+                    fontWeight: FontWeight.w400),
+                children: [
+                  TextSpan(
+                      text: 'Обновить',
+                      style:
+                          TextStyle(color: pokrovColor(context, PokrovColors.accent), fontWeight: FontWeight.w700))
+                ],
               ),
             ),
           ),
-        ],
-      ),
+        ),
+    ];
+    return SafeArea(
+      bottom: false,
+      child: LayoutBuilder(builder: (context, size) {
+        final split = size.maxWidth >= (MediaQuery.textScalerOf(context).scale(16) > 24 ? 1000 : 830);
+        final compactNav = MediaQuery.sizeOf(context).width < 610;
+        final changes = pendingChanges ??
+            (onApply != null && data.hasPendingChange
+                ? PrimaryButton(label: 'Сохранить настройки', icon: Icons.check_rounded, onPressed: onApply)
+                : null);
+        final controls = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ListView(
+                key: const PageStorageKey('routing-controls'),
+                padding: EdgeInsets.fromLTRB(16, 16, 16, compactNav && changes == null ? 112 : 24),
+                children: [
+                  ...modes,
+                  if (!split && expertContent != null) expertContent!,
+                ],
+              ),
+            ),
+            if (changes != null)
+              Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, compactNav ? 92 : 8),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: size.maxHeight * (split ? .47 : .38)),
+                  child: SingleChildScrollView(primary: false, child: changes),
+                ),
+              ),
+          ],
+        );
+        if (!split) return controls;
+        return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(flex: 5, child: controls),
+          Expanded(
+              flex: 6,
+              child: ListView(
+                primary: false,
+                key: const PageStorageKey('routing-advanced'),
+                padding: const EdgeInsets.fromLTRB(6, 24, 24, 30),
+                children: [
+                  Text('Параметры подключения', style: pokrovTextStyle(context, PokrovText.rowTitle)),
+                  const SizedBox(height: 14),
+                  if (expertContent != null) expertContent!,
+                ],
+              )),
+        ]);
+      }),
     );
   }
 }

@@ -1333,8 +1333,9 @@ class _CatalogPickerExperience extends _ExperienceStore {
 
   @override
   Future<PokrovClientExperienceState> read() async =>
-      const PokrovClientExperienceState.empty().copyWith(
+      saved = const PokrovClientExperienceState.empty().copyWith(
         interfaceMode: interfaceMode, routingPreferences: preferences,
+        selectedAppIds: routeMode == RouteMode.selectedApps ? const ['msedge.exe'] : const [],
         firstRouteScopeConfirmed: routeMode != null, firstRouteScopeMode: routeMode);
 }
 
@@ -2703,6 +2704,8 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(input, findsNothing);
+    expect(store.saved.routingPreferences.dnsPreset, PokrovDnsPreset.automatic);
+    await _saveSettings(tester);
     expect(store.saved.routingPreferences.effectiveDnsAddress, valid);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
@@ -2729,6 +2732,8 @@ void main() {
     await tester.ensureVisible(automatic);
     await tester.tap(automatic);
     await tester.pumpAndSettle();
+    expect(store.saved.routingPreferences.customDnsUrl, saved);
+    await _saveSettings(tester);
     expect(store.saved.routingPreferences.dnsPreset, PokrovDnsPreset.automatic);
     expect(store.saved.routingPreferences.customDnsUrl, isEmpty);
     expect(store.saved.routingPreferences.effectiveDnsTransport, PokrovDnsTransport.vpn);
@@ -2760,6 +2765,8 @@ void main() {
     final control = find.descendant(of: toggle, matching: find.byType(Switch));
     tester.widget<Switch>(control).onChanged!(false);
     await tester.pumpAndSettle();
+    expect(store.saved.routingPreferences.dnsTransport, PokrovDnsTransport.direct);
+    await _saveSettings(tester);
     expect(store.saved.routingPreferences.dnsTransport, PokrovDnsTransport.vpn);
     final dynamic disabledToggle = tester.widget(toggle);
     expect(disabledToggle.enabled, isFalse);
@@ -2809,12 +2816,13 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect((tester.widget(toggle) as dynamic).value, isTrue);
-    expect(store.saved.routingPreferences.localDpiEnabled, isTrue);
+    expect(store.saved.routingPreferences.localDpiEnabled, isFalse);
     final apply = find.byKey(const ValueKey('profile-local-dpi-apply'));
     await tester.ensureVisible(apply);
     await tester.pumpAndSettle();
     await tester.tap(apply);
     await tester.pumpAndSettle();
+    expect(store.saved.routingPreferences.localDpiEnabled, isTrue);
     expect(find.byKey(const ValueKey('rules-local-dpi-card')), findsNothing);
     expect(find.byKey(const ValueKey('rules-advanced-open')), findsNothing);
     expect(store.saved.interfaceMode, PokrovInterfaceMode.simple);
@@ -2877,10 +2885,12 @@ void main() {
     expect(store.saved.selectedAppIds, isEmpty);
     await tester.tap(find.text('Добавить (2)'));
     await tester.pumpAndSettle();
-    expect(store.saved.selectedAppIds, unorderedEquals([disk, music]));
+    expect(store.saved.selectedAppIds, isEmpty);
 
     Navigator.of(tester.element(find.byKey(const ValueKey('rules-selected-app-pick')))).pop();
     await tester.pumpAndSettle();
+    await _saveSettings(tester);
+    expect(store.saved.selectedAppIds, unorderedEquals([disk, music]));
     await tester.tap(find.text('Приложения'));
     await tester.pumpAndSettle();
     expect(find.text('Диск'), findsOneWidget);
@@ -3045,7 +3055,7 @@ void main() {
       if (ready) {
         await tester.tap(find.text('Всё через POKROV'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Применить'));
+        await _saveSettings(tester);
         await tester.pumpAndSettle();
         expect(find.textContaining('YouTube и Discord используют твой обычный IP.'), findsOneWidget);
         expect(find.byKey(const ValueKey('rules-local-dpi')), findsOneWidget);
@@ -3309,7 +3319,7 @@ void main() {
     expect(find.text('Защищённое соединение, адреса сайтов и выход через VPN проверены.'), findsNothing);
   });
 
-  testWidgets('Rules syncs immediate Wi-Fi policy without discarding pending routing edits', (tester) async {
+  testWidgets('Rules applies Wi-Fi policy and routing edits together', (tester) async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final nativeMutations = <String>[];
     var currentWifiName = 'Home';
@@ -3345,7 +3355,7 @@ void main() {
     await tester.tap(find.text('Всё через POKROV'));
     await tester.pumpAndSettle();
     expect(rules().selectedRouteMode, previousMode, reason: 'the UI draft must wait for Apply');
-    await tester.tap(find.text('Применить'));
+    await _saveSettings(tester);
     await tester.pumpAndSettle();
     expect(rules().selectedRouteMode, RouteMode.fullTunnel);
     expect(experienceStore.saved.firstRouteScopeMode, RouteMode.fullTunnel);
@@ -3371,9 +3381,9 @@ void main() {
     await tester.tap(auto);
     await tester.pumpAndSettle();
     expect(autoValue(), isTrue);
-    expect(experienceStore.saved.routingPreferences.autoConnectOnUntrustedWifi, isTrue);
-    expect(find.byKey(const ValueKey('rules-change-summary')), findsNothing);
-    expect(find.byKey(const ValueKey('rules-apply-changes')), findsNothing);
+    expect(experienceStore.saved.routingPreferences.autoConnectOnUntrustedWifi, isFalse);
+    expect(find.byKey(const ValueKey('rules-change-summary')), findsOneWidget);
+    expect(find.byKey(const ValueKey('rules-apply-changes')), findsOneWidget);
     final dynamic dns = tester.widget(find.byWidgetPredicate((widget) => widget.runtimeType.toString() == '_DnsAndLanCard'));
     dns.onChanged((dns.preferences as PokrovRoutingPreferences).copyWith(dnsPreset: PokrovDnsPreset.cloudflare));
     await tester.pumpAndSettle();
@@ -3385,7 +3395,7 @@ void main() {
     expect((pendingDns.preferences as PokrovRoutingPreferences).dnsPreset, PokrovDnsPreset.cloudflare);
     final summary = find.byKey(const ValueKey('rules-change-summary'));
     expect(summary, findsOneWidget);
-    expect(find.descendant(of: summary, matching: find.text('DNS и локальная сеть')), findsOneWidget);
+    expect(find.descendant(of: summary, matching: find.textContaining('Cloudflare', findRichText: true)), findsOneWidget);
     final detectWifi = find.byKey(const ValueKey('rules-trusted-wifi-detect'));
     for (final name in ['Home', 'home', ' Home']) {
       currentWifiName = name;
@@ -3394,13 +3404,16 @@ void main() {
       await tester.tap(detectWifi);
       await tester.pumpAndSettle();
     }
+    expect(experienceStore.saved.routingPreferences.trustedWifiNames, isEmpty);
+    await _saveSettings(tester);
+    expect(experienceStore.saved.routingPreferences.dnsPreset, PokrovDnsPreset.cloudflare);
     expect(experienceStore.saved.routingPreferences.trustedWifiNames, [' Home', 'home', 'Home']);
     expect(nativeMutations, isEmpty);
     rules().onRouteModeSelected(RouteMode.selectiveServices);
     await tester.pumpAndSettle();
     final displayedRules = tester.widget<ui.RulesScreen>(find.byType(ui.RulesScreen));
     expect(displayedRules.data.selectedId, RouteMode.selectiveServices.name);
-    expect(displayedRules.data.appliedId, RouteMode.selectiveServices.name);
+    expect(displayedRules.data.appliedId, RouteMode.fullTunnel.name);
     await tester.scrollUntilVisible(find.text('Только выбранные сервисы'), -400, scrollable: find.descendant(
       of: find.byWidgetPredicate((widget) => widget.runtimeType.toString() == '_RulesSection'),
       matching: find.byType(Scrollable)).first);
@@ -5924,6 +5937,8 @@ void main() {
     await tester.tap(checkbox);
     await tester.pumpAndSettle();
     expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+    expect(experience.saved.autoWhitelistEnabled, isTrue);
+    await _saveSettings(tester);
     expect(PokrovClientExperienceState.fromJson(experience.saved.toJson()).autoWhitelistEnabled, isFalse);
     available = true;
     await tester.tap(find.text('Настройки').last);
@@ -5951,6 +5966,8 @@ void main() {
     expect(experience.saved.preferredCandidateRef, isEmpty);
     await tester.tap(automatic);
     await tester.pumpAndSettle();
+    expect(experience.saved.preferredCandidateRef, isEmpty);
+    await _saveSettings(tester);
     expect(experience.saved.preferredCandidateRef, 'auto:mts_vless');
     expect(experience.saved.autoWhitelistEnabled, isTrue);
     await tester.tap(whitelistAction);
@@ -5958,6 +5975,8 @@ void main() {
     expect(tester.widget<ui.ConnectionChoiceTile>(automatic).selected, isTrue);
     await tester.tap(exit);
     await tester.pumpAndSettle();
+    expect(experience.saved.preferredCandidateRef, 'auto:mts_vless');
+    await _saveSettings(tester);
     expect(experience.saved.preferredCandidateRef, mts.candidateRef);
     await tester.tap(find.text('Защита').last);
     await tester.pumpAndSettle();
@@ -7788,6 +7807,82 @@ void main() {
     expect(runtime.phase, RuntimePhase.configStaged);
   });
 
+  test('connection draft batches a route and country, guards double apply and survives cancellation', () async {
+    final runtime = _Runtime();
+    final store = _ExperienceStore();
+    final bootstrapper = _Bootstrapper();
+    final manager = _manager(runtime, bootstrapper, experienceStore: store);
+    addTearDown(manager.dispose);
+    manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+      firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.allExceptRu), const {});
+    await manager.connect();
+    expect(manager.presentation.isVerified, isTrue);
+    await manager.chooseCountry('DE');
+    expect(runtime.handoffCalls, 1);
+    manager.stageRoute(RouteMode.fullTunnel);
+    manager.stageWarp(true);
+    await manager.chooseCountry('PL');
+    expect(manager.hasPendingSettings, isTrue);
+    expect(runtime.handoffCalls, 1);
+    expect(store.saved.preferredCountryCode, 'DE');
+    manager.discardSettings();
+    expect(store.saved.firstRouteScopeMode, RouteMode.allExceptRu);
+    expect(manager.hasPendingSettings, isFalse);
+    manager.stageRoute(RouteMode.fullTunnel);
+    manager.stageAutoWhitelist(false);
+    await manager.chooseCountry('PL');
+    expect(runtime.handoffCalls, 1);
+    final first = manager.applyPendingSettings();
+    expect(await manager.applyPendingSettings(), isFalse);
+    expect(await first, isTrue);
+    expect(runtime.handoffCalls, 2);
+    expect(runtime.connectCalls, 1);
+    expect(bootstrapper.requestedCountries.last, 'PL');
+    expect(store.saved.firstRouteScopeMode, RouteMode.fullTunnel);
+    expect(store.saved.autoWhitelistEnabled, isFalse);
+    expect(manager.hasPendingSettings, isFalse);
+    await manager.disconnect();
+    manager.stageRoute(RouteMode.allExceptRu);
+    expect(await manager.applyPendingSettings(), isTrue);
+    expect(store.saved.firstRouteScopeMode, RouteMode.allExceptRu);
+    expect(runtime.connectCalls, 1);
+    expect(runtime.handoffCalls, 2);
+  });
+
+  test('connection draft restores only a verified selection for the current account', () async {
+    final runtime = _Runtime();
+    final store = _ExperienceStore();
+    final bootstrapper = _Bootstrapper();
+    final manager = _manager(runtime, bootstrapper, experienceStore: store);
+    addTearDown(manager.dispose);
+    manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+      firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.allExceptRu,
+      favoriteNodeCodes: ['de']), const {});
+    await manager.connect();
+    expect(await manager.restoreWorkingSettings(), isFalse);
+    manager.stageRoute(RouteMode.fullTunnel);
+    await manager.chooseCountry('PL');
+    bootstrapper.failure = const BootstrapFailure('test offline');
+    expect(await manager.applyPendingSettings(), isFalse);
+    expect(manager.canRestoreWorkingSettings, isTrue);
+    expect(store.saved.preferredCountryCode, 'PL');
+    bootstrapper.failure = null;
+    final restore = manager.restoreWorkingSettings();
+    expect(await manager.restoreWorkingSettings(), isFalse);
+    expect(await restore, isTrue);
+    expect(store.saved.firstRouteScopeMode, RouteMode.allExceptRu);
+    expect(store.saved.preferredCountryCode, isEmpty);
+    expect(store.saved.favoriteNodeCodes, ['de']);
+    expect(manager.presentation.isVerified, isTrue);
+    expect(manager.canRestoreWorkingSettings, isFalse);
+    manager.stageRoute(RouteMode.fullTunnel);
+    bootstrapper.failure = const BootstrapFailure('test offline');
+    expect(await manager.applyPendingSettings(), isFalse);
+    expect(manager.canRestoreWorkingSettings, isTrue);
+    await manager.invalidateAccountSession();
+    expect(await manager.restoreWorkingSettings(), isFalse);
+  });
+
   test('location callback retains the running tunnel without catalog capabilities', () async {
     final runtime = _Runtime();
     final manager = _manager(runtime, _Bootstrapper());
@@ -8694,6 +8789,14 @@ void main() {
     expect(manager.status.phase, ConnectionPhase.disconnected);
     expect(manager.busy, isFalse);
   });
+}
+
+Future<void> _saveSettings(WidgetTester tester) async {
+  final apply = find.text('Сохранить настройки');
+  await tester.ensureVisible(apply);
+  await tester.pumpAndSettle();
+  await tester.tap(apply);
+  await tester.pumpAndSettle();
 }
 
 /// Settings → «Что идёт через POKROV» is where the route page opens now.

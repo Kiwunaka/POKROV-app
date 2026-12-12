@@ -84,6 +84,7 @@ class HomeScreen extends StatelessWidget {
           ),
           SizedBox(height: 6),
           Center(child: _StatusPill(data: data, onTap: onOpenStatus)),
+          if (pendingChanges != null) pendingChanges!,
           if (data.autoWhitelistEnabled case final enabled?)
             Center(
               child: SizedBox(

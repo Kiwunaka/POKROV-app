@@ -7,6 +7,7 @@ enum _ProfilePart { access, settings }
 class _ProfileSection extends StatelessWidget {
   const _ProfileSection({
     required this.part,
+    this.pendingChanges,
     required this.appContext,
     required this.freeProfileAccess,
     required this.loginRecoveryRequired,
@@ -118,6 +119,7 @@ class _ProfileSection extends StatelessWidget {
   final bool seasonalTheme;
   final ValueChanged<bool>? onSeasonalThemeChanged;
   final _ProfilePart part;
+  final Widget? pendingChanges;
   final void Function({bool expert}) onOpenRules;
   final VoidCallback onOpenLocations;
   final VoidCallback onOpenHomeTiles;
@@ -255,7 +257,7 @@ class _ProfileSection extends StatelessWidget {
                 Expanded(child: _buildAccess(context, summary, linked)),
               ]),
             )
-          : ui.SettingsScreen(entries: _settingsEntries(context)),
+          : ui.SettingsScreen(entries: _settingsEntries(context), pendingChanges: pendingChanges),
     );
   }
 

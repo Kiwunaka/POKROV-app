@@ -331,7 +331,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   set _connectHintDismissed(bool value) => _connectionManager.setConnectHintDismissed(value);
   String? get _runtimeHeadline => _connectionManager._runtimeHeadline;
   set _runtimeHeadline(String? value) => _connectionManager.setNotice(value);
-  List<String> get _selectedAppIds => List.unmodifiable(_connectionManager._selectedAppIds);
   WarpRuntimePolicy get _managedWarpPolicy => _connectionManager._managedWarpPolicy;
   bool get _warpRuntimeConsent => _connectionManager._warpRuntimeConsent;
   bool get _warpPolicyBusy => _connectionManager._warpPolicyBusy;
@@ -369,17 +368,15 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   Future<_RoutingCatalogPreview?> _loadRoutingCatalogPreview() => _connectionManager._loadRoutingCatalogPreview();
   Future<VerifiedSmartAccessProviderPolicy> _loadSmartDnsProviders() => _connectionManager._loadSmartDnsProviders();
   Future<Set<String>> _loadVerifiedCatalogDirectApps(bool fresh) => _connectionManager._loadVerifiedCatalogDirectApps(fresh);
-  Future<void> _setWarpRuntimeConsent(bool value) { PokrovHaptics.tap(); return _connectionManager.setWarpRuntimeConsent(value); }
+  Future<void> _setWarpRuntimeConsent(bool value) async { PokrovHaptics.tap(); _connectionManager.stageWarp(value); }
   bool _canPrimaryConnect(RuntimeSnapshot? snapshot) => _connectionManager._canPrimaryConnect(snapshot);
 
 
   void _selectRouteMode(RouteMode mode) { PokrovHaptics.tap(); _connectionManager.selectRouteMode(mode); }
-  void _setRoutingPreferences(PokrovRoutingPreferences value) { PokrovHaptics.tap(); _connectionManager.setRoutingPreferences(value); }
-  Future<bool> _applyRoutingPreferences(PokrovRoutingPreferences value) => _connectionManager.applyRoutingPreferences(value);
-  Future<void> _setPreferredLocation(String node, String variant) { PokrovHaptics.tap(); return _connectionManager.setPreferredLocation(node, variant); }
-  void _applyRuAppPreset(RouteMode mode, List<String> apps, bool verified) { PokrovHaptics.tap(); _connectionManager.applyRuAppPreset(mode, apps, verified); }
-  Future<void> _setAutomaticLocation() { PokrovHaptics.tap(); return _connectionManager.setAutomaticLocation(); }
-  void _removeSelectedAppId(String value) => _connectionManager.removeSelectedAppId(value);
+  void _setRoutingPreferences(PokrovRoutingPreferences value) { PokrovHaptics.tap(); _connectionManager.stageRouting(value); }
+  Future<void> _setPreferredLocation(String node, String variant) { PokrovHaptics.tap(); return _connectionManager.chooseServer(node, variant); }
+  void _applyRuAppPreset(RouteMode mode, List<String> apps, bool verified) { PokrovHaptics.tap(); _connectionManager.stageApps(apps, preset: mode, verified: verified); }
+  Future<void> _setAutomaticLocation() { PokrovHaptics.tap(); return _connectionManager.chooseAuto(); }
   void _recordAndroidSelectedAppCount() => _connectionManager._recordAndroidSelectedAppCount();
   void _reconcilePreferredVariantAfterCatalogRefresh(ClientLocationsCatalog catalog) => _connectionManager.reconcilePreferredVariantAfterCatalogRefresh(catalog);
 
@@ -460,7 +457,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       ),
     );
     if (!mounted || selected == null) return;
-    await _connectionManager.setPreferredCandidate(selected, enableManual: true);
+    _connectionManager.stageWhitelist(selected);
   }
 
   Future<void> _openMtsBridge() async {
@@ -602,7 +599,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   bool get _desktop => _useDesktopLayout(widget.appContext.hostPlatform);
   int _rulesExpertRequest = 0;
   List<String>? _homeTiles;
-  bool _localDpiApplying = false;
   late final ManagedProfileBootstrapper _bootstrapper;
   late final AccountSessionCoordinator _accountSessionCoordinator;
   late final Future<void> _clientExperienceRestore;
@@ -1190,59 +1186,24 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   }
 
   void _openLocalDpiControl() {
-    if (_localDpiApplying) return;
     PokrovHaptics.tap();
-    var savedEnabled = _clientExperience.routingPreferences.localDpiEnabled;
-    ui.showPokrovSheet<void>(context, (sheetContext) => StatefulBuilder(
-      builder: (context, setSheetState) {
-        final preferences = _clientExperience.routingPreferences;
-        final connected = _runtimeSnapshot?.phase == RuntimePhase.running;
+    ui.showPokrovSheet<void>(context, (sheetContext) => ListenableBuilder(
+      listenable: _connectionManager,
+      builder: (context, _) {
+        final selection = _connectionManager._editing;
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _LocalDpiCard(preferences: preferences, hostPlatform: widget.appContext.hostPlatform,
-              routeMode: _selectedRouteMode,
+            _LocalDpiCard(preferences: selection.routing, hostPlatform: widget.appContext.hostPlatform,
+              routeMode: selection.mode,
               windowsLocalDpiReady: _runtimeSnapshot?.windowsLocalDpiAdmissionVersion == 1,
-              onChanged: (next) {
-                _setRoutingPreferences(_clientExperience.routingPreferences.copyWith(localDpiEnabled: next.localDpiEnabled));
-                setSheetState(() {});
-              }),
-            if (preferences.localDpiEnabled != savedEnabled || (connected && _managedProfileDirty))
-              FilledButton.icon(
-                key: const ValueKey('profile-local-dpi-apply'),
-                onPressed: _localDpiApplying ? null : () async {
-                  final next = _clientExperience.routingPreferences;
-                  setSheetState(() => _localDpiApplying = true);
-                  var applied = false;
-                  try {
-                    applied = await _applyRoutingPreferences(next);
-                  } on Object {
-                    if (sheetContext.mounted) {
-                      showPokrovSnack(sheetContext, 'Не удалось применить правила. Попробуй ещё раз.',
-                        tone: PokrovSnackTone.danger);
-                    }
-                  } finally {
-                    _localDpiApplying = false;
-                  }
-                  if (!sheetContext.mounted) return;
-                  if (applied) {
-                    savedEnabled = next.localDpiEnabled;
-                    if (_clientExperience.routingPreferences.localDpiEnabled == savedEnabled) {
-                      Navigator.of(sheetContext).pop();
-                      return;
-                    }
-                  }
-                  setSheetState(() {});
-                },
-                icon: Icon(connected ? Icons.sync_rounded : Icons.check_rounded),
-                label: Text(connected ? 'Применить и переподключить' : 'Сохранить изменения'),
-              ),
+              onChanged: _setRoutingPreferences),
+            if (_settingsPanel(sheet: sheetContext) case final panel?) panel,
           ]),
         );
       },
     ));
   }
-
   void _openRulesForSelectedApps() {
     unawaited(_connectionManager.setInterfaceMode(PokrovInterfaceMode.advanced));
     setState(() {
@@ -2389,6 +2350,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   }
 
   void _clearAccountExperience() {
+    _connectionManager._clearSettings();
     _accountUiRevision += 1;
     _notificationsRefreshTimer?.cancel();
     _notificationsRefreshTimer = null;
@@ -3958,14 +3920,16 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     await showModalBottomSheet<void>(context: context, isScrollControlled: true,
       showDragHandle: true, builder: (_) => _CatalogServiceSelectionSheet(
         runtimeChanges: _protectionRuntimeSnapshot,
-        initialSelection: _clientExperience.routingPreferences.selectedCatalogServiceIds,
+        initialSelection: _connectionManager._editing.routing.selectedCatalogServiceIds,
         load: _loadCatalogServiceSelection,
         onSave: (data, selection) {
           if (!mounted || _runtimeBusy || !_selectiveServicesAvailable ||
               data.profileRevision != _managedProfileRevision ||
               data.accessState != _connectionManager._catalogSelectionAccessState) return false;
           PokrovHaptics.tap();
-          _connectionManager.selectCatalogServices(selection);
+          final draft = _connectionManager._editing;
+          _connectionManager._stage(draft.edit(mode: RouteMode.selectiveServices,
+            routing: draft.routing.copyWith(selectedCatalogServiceIds: selection)));
           return true;
         },
       ));
@@ -3999,15 +3963,16 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       context,
       lifecycle: PokrovWarpLifecycle.resolve(
         policy: _managedWarpPolicy,
-        consented: _warpRuntimeConsent,
+        consented: _connectionManager._editing.warp,
         busy: _warpPolicyBusy,
         runtimeActive: _warpRuntimeIsActive,
       ),
-      enabled: _warpRuntimeConsent,
+      enabled: _connectionManager._editing.warp,
       onChanged: _setWarpRuntimeConsent,
-      transport: _clientExperience.routingPreferences.connectionHelper,
+      transport: _connectionManager._editing.routing.connectionHelper,
       availableTransports: _connectionManager.availableConnectionHelpers,
-      onTransportChanged: _connectionManager.setConnectionHelper,
+      onTransportChanged: (value) async => _setRoutingPreferences(
+          _connectionManager._editing.routing.copyWith(connectionHelper: value)),
     );
   }
 
@@ -4243,10 +4208,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final whitelist = whitelistProfile(_clientExperience.preferredCandidateRef);
     final supportsWhitelist = const {HostPlatform.android, HostPlatform.windows}
         .contains(widget.appContext.hostPlatform);
+    final draft = _connectionManager._editing;
     late final List<WidgetBuilder> sectionBuilders;
     sectionBuilders = <WidgetBuilder>[
       (context) => _QuickConnectSection(
             desktop: _desktop,
+            pendingChanges: _settingsPanel(),
             dnsOnly: _dnsOnly,
             statistics: pokrovPrivateClient || _dnsOnly ? null : _TrafficPanel(
               session: _connectionManager.trafficSession,
@@ -4261,9 +4228,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             routeLabel: _routeModeShortLabel(_selectedRouteMode),
             tiles: _homeTileViews(context, selectedCountry),
             onEditTiles: () => _openHomeTilesSheet(context),
-            autoWhitelistEnabled: supportsWhitelist ? _clientExperience.autoWhitelistEnabled : null,
+            autoWhitelistEnabled: supportsWhitelist ? draft.profile.autoWhitelistEnabled : null,
             onAutoWhitelistChanged: _clientExperienceLoaded && !_runtimeBusy
-                ? (enabled) => unawaited(_connectionManager.setAutoWhitelistEnabled(enabled)) : null,
+                ? _connectionManager.stageAutoWhitelist : null,
             usingWhitelistTransport: _connectionManager.usingWhitelistTransport,
             actionRequired: _connectionManager._activePhase == ConnectionPhase.actionRequired,
             connectionFailureMessage: _connectionManager._connectionFailureMessage,
@@ -4377,6 +4344,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           ),
       (context) => _ProfileSection(
             part: _ProfilePart.settings,
+            pendingChanges: _settingsPanel(),
             onOpenWhitelist: supportsWhitelist ? () => unawaited(_openWhitelistConnections()) : null,
             whitelistSelection: whitelist.isEmpty ? null : _whitelistMethod(whitelist).name,
             onOpenConnectionDiagnostics: _detailedConnectionDiagnostics == null
@@ -4409,7 +4377,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onSpinWheel: _spinBonusWheelInApp,
             onCheckInCalendar: _checkInBonusCalendarInApp,
             warpPolicy: _managedWarpPolicy,
-            warpRuntimeConsent: _warpRuntimeConsent,
+            warpRuntimeConsent: draft.warp,
             warpBusy: _warpPolicyBusy,
             connectionPresentation: connectionPresentation,
             runtimeHeadline: _runtimeHeadline,
@@ -4451,15 +4419,15 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onShowAll: _desktop && _selectedIndex == SeedTab.protection.index
                 ? protectionIntents.openLocations : null,
             activeNode: connectionPresentation.isVerified ? _activeNodeCode : '',
+            pending: _connectionManager.hasPendingSettings,
             appContext: widget.appContext,
-            interfaceMode: _clientExperience.interfaceMode,
-            onEnableManualConnection: () => _connectionManager.setInterfaceMode(PokrovInterfaceMode.advanced),
+            interfaceMode: draft.profile.interfaceMode,
             onBack: _closePage,
-            preferredCountryCode: _clientExperience.preferredCountryCode,
-            preferredCandidateRef: _clientExperience.preferredCandidateRef,
+            preferredCountryCode: draft.profile.preferredCountryCode,
+            preferredCandidateRef: draft.profile.preferredCandidateRef,
             transportCatalog: _connectionManager.transportCatalog,
-            onPreferredCountrySelected: _connectionManager.setPreferredCountry,
-            onPreferredCandidateSelected: _connectionManager.setPreferredCandidate,
+            onPreferredCountrySelected: _connectionManager.chooseCountry,
+            onPreferredCandidateSelected: _connectionManager.chooseProtocol,
             selectedRouteMode: _selectedRouteMode,
             hasProvisionedAccess: hasProvisionedAccess,
             smartConnectProfile: _smartConnectProfile,
@@ -4473,9 +4441,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onRefreshLocationsCatalog: () {
               unawaited(_refreshLocationsCatalog(measureDevice: true, forceTransportCatalog: true));
             },
-            preferredNodeCode: _preferredNodeCode,
-            preferredVariantId: _preferredVariantId,
-            nodePreferenceBusy: _nodePreferenceBusy,
+            preferredNodeCode: draft.profile.preferredNodeCode,
+            preferredVariantId: draft.profile.preferredVariantId,
+            nodePreferenceBusy: _nodePreferenceBusy || _connectionManager._applyingSettings || _runtimeBusy,
             onAutomaticLocationSelected: _setAutomaticLocation,
             onPreferredNodeSelected: _setPreferredLocation,
             favoriteNodeCodes: _clientExperience.favoriteNodeCodes,
@@ -4490,13 +4458,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onBack: _closePage,
             expertRequest: _rulesExpertRequest,
             selectedRouteMode: _selectedRouteMode,
-            selectedAppIds: _selectedAppIds,
-            routingPreferences: _clientExperience.routingPreferences,
-            onRouteModeSelected: (mode) {
-              _selectRouteMode(mode);
-            },
-            onSelectedAppsAdded: _connectionManager.addSelectedAppIds,
-            onSelectedAppRemoved: _removeSelectedAppId,
+            draftMode: draft.mode,
+            pendingChanges: _settingsPanel(rules: true),
+            selectedAppIds: draft.apps,
+            routingPreferences: draft.routing,
+            onRouteModeSelected: _connectionManager.stageRoute,
+            onSelectedAppsAdded: _connectionManager.stageApps,
+            onSelectedAppRemoved: _connectionManager.unstageApp,
             onRuAppPresetApplied: _applyRuAppPreset,
             loadVerifiedCatalogApps: _routingCatalogEnabled && widget.appContext.hostPlatform == HostPlatform.android
                 ? _loadVerifiedCatalogDirectApps : null,
@@ -4516,7 +4484,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                 !_managedProfileDirty && _runtimeSnapshot?.phase == RuntimePhase.running &&
                 (_connectionManager._connectionCoordinator.activeSmartAccessLeases?.leases.isNotEmpty ?? false),
             onRoutingPreferencesChanged: _setRoutingPreferences,
-            onRoutingPreferencesApply: _applyRoutingPreferences,
             connectionActive: _runtimeSnapshot?.phase == RuntimePhase.running,
             windowsLocalDpiReady: _runtimeSnapshot?.windowsLocalDpiAdmissionVersion == 1,
             onReadCurrentWifi: _readCurrentWifi,

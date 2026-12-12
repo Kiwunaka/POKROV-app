@@ -285,7 +285,7 @@ class _CatalogServiceSelectionSheetState extends State<_CatalogServiceSelectionS
           const SizedBox(height: 8),
           const Text('Шлюз выбранного сервиса может видеть IP-адрес, домен, время и объём соединения. Содержимое корректного HTTPS он не расшифровывает.'),
           const SizedBox(height: 8),
-          const Text('Выбор сохранится для следующего подключения. Текущее соединение останется без изменений. Ручные правила имеют приоритет.'),
+          const Text('Проверь выбор и примени изменения на экране маршрута или на главной. Ручные правила имеют приоритет.'),
           if (data?.runtimeObservedAt != null) ...[
             const SizedBox(height: 8),
             Text('Выбор шлюза на ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(data!.runtimeObservedAt!.toLocal()))}. Обнови список, чтобы прочитать состояние снова.'),
@@ -331,7 +331,7 @@ class _CatalogServiceSelectionSheetState extends State<_CatalogServiceSelectionS
           SizedBox(width: double.infinity, child: FilledButton(
             key: const ValueKey('selective-save'),
             onPressed: !_saving && validNow && compiled != null ? _save : null,
-            child: Text(_saving ? 'Сохраняем…' : 'Сохранить режим и сервисы'),
+            child: Text(_saving ? 'Проверяем…' : 'Выбрать сервисы'),
           )),
         ],
       )),

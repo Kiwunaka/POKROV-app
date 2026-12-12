@@ -53,13 +53,13 @@ extension _HomeTiles on _PokrovSeedShellState {
             : _connectionPresentation.isVerified ? 'Авто · $location' : 'Авто', () => _selectTab(SeedTab.locations)),
         'route' => tile(id, _routeModeShortLabel(_selectedRouteMode), _openRulesPage),
         'bypass' => tile(id, _clientExperience.routingPreferences.localDpiEnabled ? 'Включён' : 'Выключен', _openLocalDpiControl),
-        'warp' => tile(id, _warpRuntimeConsent ? 'Включится при подключении' : 'Если сайты не открываются', () {
+        'warp' => tile(id, _connectionManager._editing.warp ? 'Выбран запасной путь' : 'Если сайты не открываются', () {
             if (_managedWarpPolicy.canOfferRuntime && !_warpPolicyBusy) {
-              unawaited(_setWarpRuntimeConsent(!_warpRuntimeConsent));
+              unawaited(_setWarpRuntimeConsent(!_connectionManager._editing.warp));
             } else {
               unawaited(_openWarpControl());
             }
-          }, toggled: _warpRuntimeConsent),
+          }, toggled: _connectionManager._editing.warp),
         'access' => tile(id, _accountSessionCoordinator.loginRecoveryRequired ? 'Восстановить вход'
             : _accessShortValue(widget.appContext, _bonusSummary, _accountSessionCoordinator.freeProfileAccessForDisplay, _subscriptionInfo),
             () => _selectTab(SeedTab.access)),

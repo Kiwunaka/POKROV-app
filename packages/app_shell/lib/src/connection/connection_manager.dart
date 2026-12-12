@@ -111,6 +111,13 @@ class ConnectionManager extends ChangeNotifier {
   final SeedAppContext _appContext;
   final PokrovRuntimeEngine _runtimeEngine;
   final trafficSession = TunnelSession();
+  _VpnSettings? _pendingSettings;
+  _VpnSettings? _workingSettings;
+  bool _applyingSettings = false;
+  bool _settingsFailed = false;
+  int _settingsCommand = 0;
+  bool _restoringSettings = false;
+  int _settingsOwner = 0;
   ClientLocationsCatalog? _locationsCatalog;
   bool _nodePreferenceBusy = false;
   AppFirstNodePreferenceService? get _nodePreferenceService =>
@@ -128,6 +135,7 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   Future<void> invalidateAccountSession() async {
+    _clearSettings();
     trafficSession.stop();
     _connectionDiagnostic = null;
     _managedProfileDirty = true;
@@ -380,7 +388,8 @@ class ConnectionManager extends ChangeNotifier {
             _appContext.runtimeProfile.supportedRouteModes.contains(mode))) {
       _selectedRouteMode = mode;
     }
-    if (value.preferredNodeCode.isNotEmpty ||
+    if ((value.preferredNodeCode.isNotEmpty && (value.interfaceMode != PokrovInterfaceMode.advanced ||
+            value.preferredCandidateRef.isNotEmpty || value.preferredCountryCode.isNotEmpty)) ||
         (value.interfaceMode == PokrovInterfaceMode.simple && value.preferredCandidateRef.isNotEmpty)) {
       final previous = _managedProfileCacheInputs;
       final node = value.preferredCandidateRef.isNotEmpty
@@ -874,6 +883,8 @@ class ConnectionManager extends ChangeNotifier {
     }, connectBudget: true);
   }
   Future<void> disconnect() {
+    _settingsFailed = false;
+    _settingsCommand++;
     _suppressAutomaticAndroidNetwork();
     return _replaceCommand(() async {
         _activeFirstProviderQa = null;
@@ -4499,13 +4510,14 @@ class ConnectionManager extends ChangeNotifier {
     if (_warpRuntimeConsent) await setWarpRuntimeConsent(true);
   }
 
-  Future<void> setWarpRuntimeConsent(bool value) async {
+  Future<void> setWarpRuntimeConsent(bool value, {bool reconnect = true, WarpRuntimeTransport? transport}) async {
     if (_warpPolicyBusy) {
       return;
     }
     final wasConnected = _runtimeSnapshot?.phase == RuntimePhase.running;
+    final owner = _settingsOwner;
     final localPolicy = _managedWarpPolicy.withClientLocalDefaults().withTransport(
-        _clientExperience.routingPreferences.connectionHelper);
+        transport ?? _clientExperience.routingPreferences.connectionHelper);
     final helperLabel = localPolicy.transport == WarpRuntimeTransport.psiphon ? 'Psiphon' : 'WARP';
     if (value && !availableConnectionHelpers.contains(localPolicy.transport)) {
       _notify('Обнови POKROV, чтобы включить выбранный способ подключения.', tone: PokrovSnackTone.danger);
@@ -4562,7 +4574,7 @@ class ConnectionManager extends ChangeNotifier {
               source: 'client_local',
             );
       final enabled = requestedEnabled && nextPolicy.canOfferRuntime;
-      if (_disposed) {
+      if (_disposed || owner != _settingsOwner) {
         return;
       }
       _update(() {
@@ -4580,7 +4592,7 @@ class ConnectionManager extends ChangeNotifier {
                 : '$helperLabel выключен для следующих подключений.';
       });
       _invalidateQuickSettingsProfile();
-      if (wasConnected) {
+      if (wasConnected && reconnect) {
         await _reconnectAfterManagedProfileChange(
           progressMessage: enabled ? 'Включаем $helperLabel…' : 'Выключаем $helperLabel…',
           successMessage: enabled ? '$helperLabel включён.' : '$helperLabel выключен.',
@@ -5738,6 +5750,10 @@ class ConnectionManager extends ChangeNotifier {
       );
 
   void _finalizeProvenConnection(RuntimeSnapshot snapshot) {
+    if (_isConnectionProven(snapshot) && !_managedProfileDirty) {
+      _workingSettings = _savedSettings;
+      _settingsFailed = false;
+    }
     if (_runtimeStatsSnapshotAttempt == _connectionAttemptNumber && _isConnectionProven(snapshot)) {
       _connectionDiagnostic?.recordRuntime(snapshot);
       _connectionDiagnostic?.confirmPermission();
@@ -7100,10 +7116,10 @@ class ConnectionManager extends ChangeNotifier {
     ));
   }
 
-  Future<void> setPreferredCandidate(String value, {bool enableManual = false}) async {
+  Future<void> setPreferredCandidate(String value, {bool enableManual = false, bool fromPicker = false}) async {
     final candidateRef = value.trim();
     if (_nodePreferenceBusy ||
-        (!enableManual && _clientExperience.interfaceMode != PokrovInterfaceMode.advanced)) return;
+        (!enableManual && !fromPicker && _clientExperience.interfaceMode != PokrovInterfaceMode.advanced)) return;
     if (candidateRef.isEmpty && enableManual) {
       final clearManual = whitelistProfile(_clientExperience.preferredCandidateRef).isNotEmpty;
       await _saveConnectionPreference(_clientExperience.copyWith(
@@ -7126,8 +7142,10 @@ class ConnectionManager extends ChangeNotifier {
 
   Future<void> setPreferredLocation(
     String nodeCode,
-    String variantId,
-  ) async {
+    String variantId, {
+    bool reconnect = true,
+    bool? withWarp,
+  }) async {
     final smartConnect = _smartConnectProfile;
     final normalized = nodeCode.trim().toLowerCase();
     final normalizedVariant = normalizeClientLocationVariantId(variantId);
@@ -7161,7 +7179,7 @@ class ConnectionManager extends ChangeNotifier {
       return;
     }
     if (normalizedVariant != 'direct' &&
-        _warpRuntimeConsent &&
+        (withWarp ?? _warpRuntimeConsent) &&
         _managedWarpPolicy.canOfferRuntime) {
       const message =
           'WARP пока нельзя использовать с вариантом «Через мост». Выключи WARP или выбери «Обычный».';
@@ -7181,6 +7199,7 @@ class ConnectionManager extends ChangeNotifier {
     final previousManagedProfileDirty = _managedProfileDirty;
     final previousHeadline = _runtimeHeadline;
     final experienceAtRequest = _clientExperience;
+    final owner = _settingsOwner;
     _update(() {
       _nodePreferenceBusy = true;
     });
@@ -7217,6 +7236,7 @@ class ConnectionManager extends ChangeNotifier {
       if (_disposed) {
         return;
       }
+      if (owner != _settingsOwner) return;
       final confirmedVariant =
           confirmed == normalized ? normalizedVariant : 'direct';
       final recentCodes = <String>[
@@ -7231,8 +7251,8 @@ class ConnectionManager extends ChangeNotifier {
         _managedProfileDirty = true;
         _cachedProfileFallbackGate.markUserChange();
         _runtimeHeadline = wasConnected
-            ? 'Локация сохранена. Переподключи POKROV, чтобы применить.'
-            : 'Локация сохранена. Подключи POKROV, чтобы применить.';
+            ? 'Переключаем сервер…'
+            : 'Сервер выбран. Он будет использован при подключении.';
         _clientExperience = _clientExperience.copyWith(
           recentNodeCodes: recentCodes,
           interfaceMode: PokrovInterfaceMode.advanced,
@@ -7244,6 +7264,7 @@ class ConnectionManager extends ChangeNotifier {
       });
       _invalidateQuickSettingsProfile();
       _queueClientExperienceWrite();
+      if (!reconnect) return;
       if (wasConnected) {
         await _reconnectAfterManagedProfileChange(
           progressMessage: 'Переключаем локацию…',
@@ -7438,7 +7459,7 @@ class ConnectionManager extends ChangeNotifier {
       _managedProfileDirty = true;
       _cachedProfileFallbackGate.markUserChange();
       _runtimeHeadline = wasConnected
-          ? 'Автоматический выбор включен. Переподключи POKROV, чтобы применить.'
+          ? 'Подбираем страну и сервер…'
           : 'Автоматический выбор включен. Подключи POKROV, чтобы применить.';
       _clientExperience = _clientExperience.copyWith(
         preferredNodeCode: '',

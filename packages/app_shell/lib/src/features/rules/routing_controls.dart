@@ -15,6 +15,7 @@ class _LocalDpiCard extends StatelessWidget {
     final runtimeReady = hostPlatform != HostPlatform.windows || windowsLocalDpiReady;
     return _SectionCard(
       key: const ValueKey('rules-local-dpi-card'),
+      tone: preferences.localDpiEnabled ? _SectionTone.accent : _SectionTone.neutral,
       title: 'Обход блокировок',
       lines: [
         hostPlatform == HostPlatform.windows ? 'Windows: Zapret2.' : 'Android 10 и новее: ByeDPI.',

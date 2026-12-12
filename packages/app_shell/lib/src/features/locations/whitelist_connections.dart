@@ -41,9 +41,9 @@ class _WhitelistConnectionsSheetState
         listenable: widget.manager,
         builder: (context, _) {
           final preferred =
-              widget.manager._clientExperience.preferredCandidateRef;
+              widget.manager._editing.profile.preferredCandidateRef;
           final profile = whitelistProfile(preferred);
-          final automatic = profile.isEmpty && widget.manager._clientExperience.autoWhitelistEnabled;
+          final automatic = profile.isEmpty && widget.manager._editing.profile.autoWhitelistEnabled;
           final profiles = <String, List<domain.TransportCandidate>>{};
           for (final candidate in widget.manager.whitelistCandidates) {
             (profiles[candidate.profileRef] ??= []).add(candidate);

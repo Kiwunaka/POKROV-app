@@ -10,9 +10,10 @@ const String pokrovExpertGroup = 'Для опытных';
 /// «Настройки»: one search over every entry, then the entries by group.
 /// The query is the only state here; entries and actions come from the app.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.entries});
+  const SettingsScreen({super.key, required this.entries, this.pendingChanges});
 
   final List<SettingsEntry> entries;
+  final Widget? pendingChanges;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -86,6 +87,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide(color: pokrovColor(context, PokrovColors.line))),
             ),
           )),
+          if (widget.pendingChanges != null) widget.pendingChanges!,
         ],
         trailing: settings(),
         wideLeading: [

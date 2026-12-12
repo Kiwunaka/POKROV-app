@@ -239,7 +239,7 @@ void main() {
     expect((back, manual, bridge), (1, 1, 1));
     await _pump(tester, RulesScreen(data: PokrovSampleData.rules(selected: 'all'), onSelect: (_) {}, onApply: _noop, onBack: () => back++));
     expect(find.text('Что идёт через POKROV'), findsOneWidget);
-    expect(find.text('Применить'), findsOneWidget);
+    expect(find.text('Сохранить настройки'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.arrow_back_rounded));
     expect(back, 2);
   });

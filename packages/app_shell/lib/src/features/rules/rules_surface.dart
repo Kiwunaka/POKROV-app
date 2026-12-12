@@ -6,6 +6,8 @@ class _RulesSection extends StatefulWidget {
     required this.onBack,
     this.expertRequest = 0,
     required this.selectedRouteMode,
+    required this.draftMode,
+    required this.pendingChanges,
     required this.selectedAppIds,
     required this.routingPreferences,
     required this.onRouteModeSelected,
@@ -21,7 +23,6 @@ class _RulesSection extends StatefulWidget {
     this.catalogServicesBusy = false,
     this.smartDnsActive = false,
     required this.onRoutingPreferencesChanged,
-    required this.onRoutingPreferencesApply,
     required this.connectionActive,
     this.windowsLocalDpiReady = false,
     required this.onReadCurrentWifi,
@@ -36,6 +37,8 @@ class _RulesSection extends StatefulWidget {
   final int expertRequest;
   final SeedAppContext appContext;
   final RouteMode selectedRouteMode;
+  final RouteMode draftMode;
+  final Widget? pendingChanges;
   final List<String> selectedAppIds;
   final PokrovRoutingPreferences routingPreferences;
   final ValueChanged<RouteMode> onRouteModeSelected;
@@ -51,7 +54,6 @@ class _RulesSection extends StatefulWidget {
   final bool catalogServicesBusy;
   final bool smartDnsActive;
   final ValueChanged<PokrovRoutingPreferences> onRoutingPreferencesChanged;
-  final Future<bool> Function(PokrovRoutingPreferences) onRoutingPreferencesApply;
   final bool connectionActive;
   final bool windowsLocalDpiReady;
   final PokrovWifiProbe onReadCurrentWifi;
@@ -64,13 +66,7 @@ class _RulesSection extends StatefulWidget {
 }
 
 class _RulesSectionState extends State<_RulesSection> {
-  late RouteMode _draftMode = widget.selectedRouteMode;
-
-  @override
-  void didUpdateWidget(covariant _RulesSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.selectedRouteMode != widget.selectedRouteMode) _draftMode = widget.selectedRouteMode;
-  }
+  RouteMode get _draftMode => widget.draftMode;
 
   void _apps() {
     var selected = List<String>.of(widget.selectedAppIds);
@@ -112,7 +108,7 @@ class _RulesSectionState extends State<_RulesSection> {
     final choices = [
       ...widget.appContext.runtimeProfile.supportedRouteModes,
       if (widget.onEditCatalogServices != null ||
-          widget.selectedRouteMode == RouteMode.selectiveServices)
+          _draftMode == RouteMode.selectiveServices || widget.selectedRouteMode == RouteMode.selectiveServices)
         RouteMode.selectiveServices,
     ];
     return ui.RulesScreen(
@@ -134,8 +130,8 @@ class _RulesSectionState extends State<_RulesSection> {
         appsSummary: widget.selectedAppIds.isEmpty ? 'не выбраны' : widget.selectedAppIds.length.toString(),
         presetsSummary: 'Российские сервисы',
       ),
-      onSelect: (id) => setState(() => _draftMode = choices.firstWhere((mode) => mode.name == id)),
-      onApply: () => widget.onRouteModeSelected(_draftMode),
+      onSelect: (id) => widget.onRouteModeSelected(choices.firstWhere((mode) => mode.name == id)),
+      pendingChanges: widget.pendingChanges,
       onApps: choices.contains(RouteMode.selectedApps) || choices.contains(RouteMode.excludedApps) ? _apps : null,
       onPresets: widget.loadCatalogPreview != null || widget.loadVerifiedCatalogApps != null ? _presets : null,
       onServices: widget.catalogServicesBusy ? null : widget.onEditCatalogServices,
@@ -144,8 +140,8 @@ class _RulesSectionState extends State<_RulesSection> {
         expertRequest: widget.expertRequest,
         hostPlatform: widget.appContext.hostPlatform, loadSmartDnsProviders: widget.loadSmartDnsProviders,
         smartDnsEligible: widget.smartDnsEligible,
-        preferences: widget.routingPreferences, fallbackMode: widget.selectedRouteMode,
-        onChanged: widget.onRoutingPreferencesChanged, onApply: widget.onRoutingPreferencesApply,
+        preferences: widget.routingPreferences, fallbackMode: _draftMode,
+        onChanged: widget.onRoutingPreferencesChanged,
         connectionActive: widget.connectionActive, windowsLocalDpiReady: widget.windowsLocalDpiReady,
         onReadCurrentWifi: widget.onReadCurrentWifi, onRequestWifiPermission: widget.onRequestWifiPermission,
         onOpenVpnSettings: widget.onOpenVpnSettings, onRoutingLessonCompleted: widget.onRoutingLessonCompleted,
@@ -163,7 +159,6 @@ class _RulesAdvancedSection extends StatefulWidget {
     required this.preferences,
     required this.fallbackMode,
     required this.onChanged,
-    required this.onApply,
     required this.connectionActive,
     this.windowsLocalDpiReady = false,
     required this.onReadCurrentWifi,
@@ -179,7 +174,6 @@ class _RulesAdvancedSection extends StatefulWidget {
   final PokrovRoutingPreferences preferences;
   final RouteMode fallbackMode;
   final ValueChanged<PokrovRoutingPreferences> onChanged;
-  final Future<bool> Function(PokrovRoutingPreferences) onApply;
   final bool connectionActive;
   final bool windowsLocalDpiReady;
   final PokrovWifiProbe onReadCurrentWifi;
@@ -193,84 +187,20 @@ class _RulesAdvancedSection extends StatefulWidget {
 
 class _RulesAdvancedSectionState extends State<_RulesAdvancedSection> {
   late bool _expanded = widget.expertRequest > 0;
-  bool _applying = false;
-  late PokrovRoutingPreferences _appliedPreferences;
-  late PokrovRoutingPreferences _draftPreferences;
-
-  @override
-  void initState() {
-    super.initState();
-    _appliedPreferences = widget.preferences;
-    _draftPreferences = widget.preferences;
-  }
+  PokrovRoutingPreferences get _draftPreferences => widget.preferences;
 
   @override
   void didUpdateWidget(covariant _RulesAdvancedSection oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.expertRequest != oldWidget.expertRequest) _expanded = true;
-    // This policy applies immediately, independently of pending routing edits.
-    final autoConnect = widget.preferences.autoConnectOnUntrustedWifi;
-    _appliedPreferences = _appliedPreferences.copyWith(autoConnectOnUntrustedWifi: autoConnect);
-    _draftPreferences = _draftPreferences.copyWith(autoConnectOnUntrustedWifi: autoConnect);
-    if (_sameRoutingPreferences(widget.preferences, _draftPreferences)) {
-      return;
-    }
-    if (_sameRoutingPreferences(_draftPreferences, _appliedPreferences)) {
-      _appliedPreferences = widget.preferences;
-      _draftPreferences = widget.preferences;
-    }
   }
 
-  void _stage(PokrovRoutingPreferences next) {
-    // Service selection is edited outside this advanced-settings draft.
-    // A modal opened earlier must not replace that newer selection on save.
-    final merged = next.copyWith(
-      selectedCatalogServiceIds: widget.preferences.selectedCatalogServiceIds,
-    );
-    setState(() {
-      _draftPreferences = merged;
-      _appliedPreferences = _appliedPreferences.copyWith(
-        autoConnectOnUntrustedWifi: merged.autoConnectOnUntrustedWifi,
-      );
-    });
-    widget.onChanged(merged);
-  }
-
-  Future<void> _apply() async {
-    if (_applying || _sameRoutingPreferences(_draftPreferences, _appliedPreferences)) {
-      return;
-    }
-    PokrovHaptics.tap();
-    final next = _draftPreferences;
-    setState(() => _applying = true);
-    var applied = false;
-    try {
-      applied = await widget.onApply(next);
-    } on Object {
-      if (mounted) {
-        showPokrovSnack(context, 'Не удалось применить правила. Попробуй ещё раз.',
-          tone: PokrovSnackTone.danger);
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _applying = false;
-          if (applied) {
-            _appliedPreferences = next.copyWith(
-              autoConnectOnUntrustedWifi: _draftPreferences.autoConnectOnUntrustedWifi,
-            );
-          }
-        });
-      }
-    }
-  }
+  void _stage(PokrovRoutingPreferences next) => widget.onChanged(next.copyWith(
+    selectedCatalogServiceIds: widget.preferences.selectedCatalogServiceIds,
+  ));
 
   @override
   Widget build(BuildContext context) {
-    final changes = _routingPreferenceChangeLabels(
-      _appliedPreferences,
-      _draftPreferences,
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -334,37 +264,10 @@ class _RulesAdvancedSectionState extends State<_RulesAdvancedSection> {
                   ],
                 ),
         ),
-        if (changes.isNotEmpty)
-          _SectionCard(
-            key: const ValueKey('rules-change-summary'),
-            title: 'Изменения готовы',
-            tone: _SectionTone.accent,
-            lines: [
-              changes.join(' · '),
-              widget.connectionActive
-                  ? 'Одно применение переподключит VPN.'
-                  : 'Изменения вступят в силу при следующем подключении.',
-            ],
-            child: FilledButton.icon(
-              key: const ValueKey('rules-apply-changes'),
-              onPressed: _applying ? null : _apply,
-              icon: Icon(
-                widget.connectionActive
-                    ? Icons.sync_rounded
-                    : Icons.check_rounded,
-              ),
-              label: Text(
-                widget.connectionActive
-                    ? 'Применить и переподключить'
-                    : 'Сохранить изменения',
-              ),
-            ),
-          ),
       ],
     );
   }
 }
-
 bool _sameRoutingPreferences(
   PokrovRoutingPreferences left,
   PokrovRoutingPreferences right,
@@ -378,6 +281,7 @@ bool _sameRoutingPreferences(
     left.dnsTransport == right.dnsTransport &&
     left.customDnsUrl == right.customDnsUrl &&
     left.smartDnsProviderId == right.smartDnsProviderId &&
+    left.connectionHelper == right.connectionHelper &&
     left.localDpiEnabled == right.localDpiEnabled &&
     left.allowLan == right.allowLan &&
     listEquals(left.lanSubnets, right.lanSubnets) &&
@@ -388,33 +292,6 @@ bool _sameRoutingPreferences(
     left.windowsConnectionMode == right.windowsConnectionMode &&
     left.tunStack == right.tunStack;
 
-List<String> _routingPreferenceChangeLabels(
-  PokrovRoutingPreferences applied,
-  PokrovRoutingPreferences draft,
-) =>
-    <String>[
-      if (applied.localDpiEnabled != draft.localDpiEnabled) 'прямой доступ к сервисам',
-      if (applied.dnsPreset != draft.dnsPreset ||
-          applied.dnsTransport != draft.dnsTransport ||
-          applied.customDnsUrl != draft.customDnsUrl ||
-          applied.smartDnsProviderId != draft.smartDnsProviderId ||
-          applied.allowLan != draft.allowLan ||
-          !listEquals(applied.lanSubnets, draft.lanSubnets))
-        'DNS и локальная сеть',
-      if (!setEquals(applied.purposeRoutes, draft.purposeRoutes))
-        'готовые маршруты',
-      if (!listEquals(
-        applied.overrides.map((item) => item.id).toList(growable: false),
-        draft.overrides.map((item) => item.id).toList(growable: false),
-      ))
-        'свои правила',
-      if (!listEquals(applied.trustedWifiNames, draft.trustedWifiNames) ||
-          applied.pauseOnTrustedWifi != draft.pauseOnTrustedWifi)
-        'доверенный Wi-Fi',
-      if (applied.windowsConnectionMode != draft.windowsConnectionMode ||
-          applied.tunStack != draft.tunStack)
-        'подключение Windows',
-    ];
 
 class _RuAppsPresetCard extends StatefulWidget {
   const _RuAppsPresetCard({
@@ -578,7 +455,7 @@ class _RuAppsPresetCardState extends State<_RuAppsPresetCard> with WidgetsBindin
                       child: FilledButton(
                         key: const ValueKey('rules-ru-preset-confirm'),
                         onPressed: () => Navigator.of(sheetContext).pop(true),
-                        child: const Text('Применить'),
+                        child: const Text('Выбрать набор'),
                       ),
                     ),
                   ],

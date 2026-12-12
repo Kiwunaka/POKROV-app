@@ -4,9 +4,9 @@ class _LocationsSection extends StatefulWidget {
   const _LocationsSection({
     this.onShowAll,
     required this.activeNode,
+    required this.pending,
     required this.appContext,
     required this.interfaceMode,
-    required this.onEnableManualConnection,
     required this.onBack,
     required this.preferredCountryCode,
     required this.preferredCandidateRef,
@@ -36,13 +36,13 @@ class _LocationsSection extends StatefulWidget {
   });
 
   final SeedAppContext appContext;
+  final PokrovInterfaceMode interfaceMode;
   final VoidCallback? onShowAll;
   final String activeNode;
-  final PokrovInterfaceMode interfaceMode;
+  final bool pending;
 
   /// Manual connection choice is honoured by the runtime only with this
   /// stored flag on; picking a connection turns it on first.
-  final Future<void> Function() onEnableManualConnection;
   final VoidCallback onBack;
   final String preferredCountryCode;
   final String preferredCandidateRef;
@@ -103,10 +103,6 @@ class _LocationsSectionState extends State<_LocationsSection> {
 
   Future<void> _selectConnection() async {
     if (widget.nodePreferenceBusy) return;
-    if (widget.interfaceMode != PokrovInterfaceMode.advanced) {
-      await widget.onEnableManualConnection();
-      if (!mounted) return;
-    }
     final catalog = widget.transportCatalog!;
     final countryCode = _selectedCountryCode;
     final scoped = countryCode.isNotEmpty && countryCode != 'ZZ';
@@ -287,7 +283,9 @@ class _LocationsSectionState extends State<_LocationsSection> {
         notice: widget.locationsCatalogBusy ? 'Загружаем страны…'
             : (widget.locationsCatalogError ?? '').isNotEmpty
                 ? widget.locationsCatalogError
-                : countries.isEmpty ? 'Пока доступен автоматический выбор.' : null,
+                : countries.isEmpty ? 'Пока доступен автоматический выбор.'
+                : widget.pending ? 'Страна изменится вместе с настройками. Примени изменения на главной.'
+                : null,
       );
     if (widget.onShowAll case final show?) {
       final recent = <String>{
@@ -311,7 +309,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
       onSelectConnection: (!pokrovPrivateClient || pokrovPrivateTools) && protocolAvailable
           ? _selectConnection : null,
       onBack: widget.onBack,
-      selectedConnectionLabel: whitelist.isNotEmpty ? 'Обход БС · ${_whitelistMethod(whitelist).name}'
+      selectedConnectionLabel: whitelist.isNotEmpty ? 'Обход белых списков · ${_whitelistMethod(whitelist).name}'
           : preferredCandidate == null ? null : _locationCandidateProtocol(preferredCandidate),
       onMtsBridge: const {'mts', 'vk'}.contains(preferredCandidate?.transport) || widget.mtsBridgeRunning
           ? widget.onMtsBridge : null,

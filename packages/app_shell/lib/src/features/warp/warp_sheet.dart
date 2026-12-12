@@ -191,7 +191,7 @@ class _WarpConsentSheet extends StatelessWidget {
                   title: lifecycle.phase == PokrovWarpPhase.active
                       ? '$helperLabel активен в текущем подключении.'
                       : enabled
-                          ? '$helperLabel включится при следующем подключении.'
+                          ? '$helperLabel включится после применения настроек.'
                           : 'Включи $helperLabel, чтобы использовать его при подключении.',
                   value: '',
                   foreground: foreground,
@@ -200,7 +200,7 @@ class _WarpConsentSheet extends StatelessWidget {
                 ),
                 _WarpInfoRow(
                   icon: Icons.undo_rounded,
-                  title: 'Его можно выключить в любой момент.',
+                  title: 'Примени изменения на главной или в настройках.',
                   value: '',
                   foreground: foreground,
                   muted: secondary,
