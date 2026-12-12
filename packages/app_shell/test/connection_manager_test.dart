@@ -4362,6 +4362,22 @@ void main() {
       expect(runtime.stagedPayloads.single.materialCandidate?.candidateRef, ref(expected));
       expect(manager.offlineState, ManagedProfileOfflineState.apiUnavailable);
     }
+    if (platform == HostPlatform.android) {
+      final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true
+        ..failedProbeCandidates.addAll([ref(avito), ref(bitrix), ref(bitrixSecond)]);
+      final manager = offlineManager(runtime);
+      manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+          firstRouteScopeConfirmed: true, firstRouteScopeMode: mode,
+          interfaceMode: PokrovInterfaceMode.advanced, preferredCandidateRef: 'auto:${avito.$2}'), const {});
+      await manager.connect();
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (!manager.presentation.isVerified && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
+      expect(runtime.stagedPayloads.single.materialCandidate?.candidateRef, ref(mts));
+      expect(runtime.probedPayloads.where((p) => p.materialCandidate?.candidateRef == ref(avito)), hasLength(1));
+    }
   });
   }
 

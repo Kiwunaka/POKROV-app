@@ -1530,8 +1530,8 @@ class ConnectionManager extends ChangeNotifier {
       if (candidate.transport == 'dnstt' && candidate.protection == 'noise') return 'vless_dnstt_noise';
       if (candidate.transport == 'slipstream' && candidate.protection == 'tls') return 'vless_slipstream_tls';
     }
-    if (candidate.protocol == 'hysteria2' &&
-        const {'udp', 'bitrix'}.contains(candidate.transport)) return 'hysteria2';
+    if (candidate.protocol == 'hysteria2' && candidate.transport == 'bitrix') return 'bitrix_hy2';
+    if (candidate.protocol == 'hysteria2' && candidate.transport == 'udp') return 'hysteria2';
     if (candidate.protocol == 'awg' && candidate.protection == 'awg31') return 'awg31';
     return '';
   }
@@ -3693,6 +3693,10 @@ class ConnectionManager extends ChangeNotifier {
       requireCurrent();
       materials = await _readAutomaticWhitelistCache(inputs);
       requireCurrent();
+    }
+    if (excludedCandidateRefs.any(isAutomaticWhitelistPreference)) {
+      materials = Map.of(materials)..removeWhere((ref, _) =>
+          excludedCandidateRefs.contains(automaticWhitelistPreference(whitelistProfile(ref))));
     }
     if (materials.isEmpty || !_canUseAutomaticWhitelist(inputs)) return null;
     _update(() => _runtimeHeadline = 'Подбираем способ обхода…');
@@ -6292,14 +6296,19 @@ class ConnectionManager extends ChangeNotifier {
       ManagedProfilePayload? payload;
       var triedBypass = false;
       if (!refreshBitrixEndpoint && !refreshLimitedCatalog && (confirmedFailure || preferCachedProfile)) {
+        // A failed manual bypass still leaves the other saved bypass methods available.
+        if (rolledBackWhitelist) {
+          triedBypass = true;
+          payload = await recoverWithBypass();
+        }
         try {
           // Network movement can make the API unreachable. Probe authorized saved
           // material first; only a confirmed failure excludes the current route.
-          if (!pickedAutomaticBypass) payload = await recoverCached();
+          if (payload == null && !pickedAutomaticBypass) payload = await recoverCached();
         } on BootstrapFailure catch (error) {
           if (error.code != 'candidate_selection_exhausted') rethrow;
         }
-        if (payload == null) {
+        if (payload == null && !triedBypass) {
           triedBypass = true;
           payload = await recoverWithBypass();
         }
