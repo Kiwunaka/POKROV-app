@@ -3,7 +3,7 @@
     "repository": "Kiwunaka/pokrov-core",
     "version": "1.2.23",
     "release_tag": "v1.2.23",
-    "source_commit": "289c5091f075284e690e80f4269c37b920dcd452",
+    "source_commit": "81ae47fbb6d44e23230b37fad2d6d29dff4fb419",
     "android_package": "space.pokrov.core",
     "desktop_abi": {
       "version": 2
@@ -11,29 +11,39 @@
     "assets": {
       "android": {
         "entry": "pokrov-core.aar",
-        "size": 88168166,
-        "sha256": "4ce598d4af36dcd8a6cd63d4bbf00614dfff9e409e7e056ec403ea96d46e389e",
-        "sync_destination": "apps/android_shell/android/app/libs"
+        "size": 97216961,
+        "sha256": "a48a30b98d8aa12796bda6630d0774c95732aad73df82cb9c43cb13edb2913c3",
+        "sync_destination": "apps/android_shell/android/app/libs",
+        "runtime_dependencies": []
       },
       "windows": {
         "entry": "pokrov-core.dll",
-        "size": 58333184,
-        "sha256": "ba576c30eb3bf6a0eeab16496f17b6b311766cc4f7ff34b746544e25b6004da4",
+        "size": 59469824,
+        "sha256": "be6544dbff3065817b001ace053c96e79d8dbc1cf66ca780ac0c78f64d0abe4e",
         "sync_destination": "apps/windows_shell/windows/runner/resources/runtime",
         "runtime_dependencies": [
           "libcronet.dll",
           "slipstream-client.exe",
-          "slipstream-LICENSE.txt"
+          "slipstream-LICENSE.txt",
+          "pokrov-room.exe",
+          "OpenFlux-LICENSE.txt",
+          "SCTP-LICENSE.txt"
         ],
         "runtime_dependency_size": {
           "libcronet.dll": 9529344,
           "slipstream-client.exe": 5696512,
-          "slipstream-LICENSE.txt": 11565
+          "slipstream-LICENSE.txt": 11565,
+          "pokrov-room.exe": 21568512,
+          "OpenFlux-LICENSE.txt": 35149,
+          "SCTP-LICENSE.txt": 1093
         },
         "runtime_dependency_sha256": {
           "libcronet.dll": "3217c6260fbca5f16072e0b79735742f40109a63bb0ff88fd6b96dd6b54a2928",
-          "slipstream-client.exe": "d058d4b5a073d5d674c6ecbcb742e19b5c8b4794eeb786f5f2ba3ffdc9f1be41",
-          "slipstream-LICENSE.txt": "cacf078b978a768b9696928cde383db0846ff797a4917acd29b0093a86a876c6"
+          "slipstream-client.exe": "567694dfa2b2255c3eb76a3a4fbf4c74b38ee6b51efa703d0f03f279301cf33e",
+          "slipstream-LICENSE.txt": "cacf078b978a768b9696928cde383db0846ff797a4917acd29b0093a86a876c6",
+          "pokrov-room.exe": "00f5c7929f14a5f798e18bc73cde54d41623e3de0833f2304e9b7fbe8fe3b60f",
+          "OpenFlux-LICENSE.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "SCTP-LICENSE.txt": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
         }
       }
     }

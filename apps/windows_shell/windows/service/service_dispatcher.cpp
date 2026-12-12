@@ -268,6 +268,7 @@ void RuntimeDispatcher::CheckRunningEgress() {
   if (!egress_schedule_.IsDue(now, network_.Revision())) return;
   auto cancelled = std::make_shared<std::atomic<bool>>(false);
   egress_check_cancelled_ = cancelled;
+  egress_traffic_ = runtime_->RunningTrafficCore();
   state.unlock();
   const auto deadline = now + runtime_->EgressCheckBudgetMs();
   const auto result = runtime_->RecheckEgress([cancelled] {
@@ -278,8 +279,26 @@ void RuntimeDispatcher::CheckRunningEgress() {
     egress_schedule_.Checked(::GetTickCount64(), result.status == Status::kOk);
     snapshot_ = runtime_->Snapshot();
   }
+  egress_traffic_ = nullptr;
   egress_check_cancelled_.reset();
   watch_changed_.notify_all();
+}
+
+// Readers that require the final verified state may join a periodic check.
+// Never interrupt it or wait for a competing connection change.
+void RuntimeDispatcher::WaitForEgressRead(std::unique_lock<std::mutex>& execution, ULONGLONG deadline) {
+  if (execution.owns_lock()) return;
+  std::unique_lock<std::mutex> state(state_lock_);
+  const auto check = egress_check_cancelled_;
+  const auto now = ::GetTickCount64();
+  if (check && now < deadline) {
+    watch_changed_.wait_for(state, std::chrono::milliseconds(deadline - now), [&] {
+      return closing_ || egress_check_cancelled_ != check;
+    });
+  }
+  if (!closing_ && (!check || !check->load()) && !egress_check_cancelled_ && ::GetTickCount64() < deadline) {
+    (void)execution.try_lock();
+  }
 }
 
 RuntimeResult RuntimeDispatcher::Cancel(const std::string& body) {
@@ -336,8 +355,18 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
                                          ULONGLONG deadline, HANDLE client_pipe) {
   if (request.command == Command::kReadTunnelTraffic) {
     std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
-    if (!execution.owns_lock()) return {Status::kNotReady, {}};
-    auto totals = runtime_->ReadTunnelTraffic();
+    std::unique_lock<std::mutex> state(state_lock_, std::defer_lock);
+    CoreRuntime* core = nullptr;
+    if (execution.owns_lock()) {
+      core = runtime_->RunningTrafficCore();
+    } else {
+      // CheckRunningEgress holds execution throughout. Pin its read-only
+      // counter source until the call returns, without reading host state.
+      state.lock();
+      if (!closing_ && egress_check_cancelled_ && !egress_check_cancelled_->load()) core = egress_traffic_;
+    }
+    if (!core) return {Status::kNotReady, {}};
+    auto totals = core->ReadTunnelTraffic();
     return {totals.empty() ? Status::kNotReady : Status::kOk, std::move(totals)};
   }
   if (request.command == Command::kConnectionSpeedTest) {
@@ -346,6 +375,7 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
     ConnectionSpeedTest test;
     {
       std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
+      WaitForEgressRead(execution, deadline);
       if (execution.owns_lock()) test = runtime_->PrepareConnectionSpeedTest(request.body);
     }
     if (!test) return {Status::kNotReady, "speed_test_unavailable"};
@@ -361,6 +391,7 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
     };
     auto result = test(interrupted);
     std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
+    if (!result.empty()) WaitForEgressRead(execution, deadline);
     if (result.empty() || !execution.owns_lock() || interrupted() != OperationInterruption::kNone ||
         !runtime_->PrepareConnectionSpeedTest(request.body)) return {Status::kNotReady, "speed_test_incomplete"};
     return {Status::kOk, std::move(result)};
@@ -434,19 +465,7 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
   const bool control_read = request.command == Command::kReadSmartAccessRestrictions ||
                             request.command == Command::kReadSmartAccessLeases;
   if (!execution.owns_lock() && control_read) {
-    std::unique_lock<std::mutex> state(state_lock_);
-    const auto check = egress_check_cancelled_;
-    const auto now = ::GetTickCount64();
-    if (check && now < deadline) {
-      // Protected replacement needs the current restriction journal and leases.
-      // Let the active health check finish; never queue these reads behind another mutation.
-      watch_changed_.wait_for(state, std::chrono::milliseconds(deadline - now), [&] {
-        return closing_ || egress_check_cancelled_ != check;
-      });
-    }
-    if (!closing_ && (!check || !check->load()) && !egress_check_cancelled_ && ::GetTickCount64() < deadline) {
-      (void)execution.try_lock();
-    }
+    WaitForEgressRead(execution, deadline);
   } else if (!execution.owns_lock()) {
     bool checking_egress = false;
     bool stopping_dpi_maintenance = false;

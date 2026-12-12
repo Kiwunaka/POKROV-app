@@ -29,9 +29,7 @@ class _DesktopShell extends StatelessWidget {
     return PopScope(
       canPop: !subpage,
       onPopInvokedWithResult: (popped, _) { if (!popped) onClosePage(); },
-      child: CallbackShortcuts(
-        bindings: {if (subpage) const SingleActivator(LogicalKeyboardKey.escape): onClosePage},
-        child: LayoutBuilder(builder: (context, size) {
+      child: LayoutBuilder(builder: (context, size) {
           final collapsed = size.maxWidth < 1120 || MediaQuery.textScalerOf(context).scale(16) > 20;
           final compact = size.maxWidth < 610;
           return Center(child: ConstrainedBox(
@@ -89,8 +87,7 @@ class _DesktopShell extends StatelessWidget {
                 onSelect: (tab) => onSelected(tab.index)),
             ]),
           ));
-        }),
-      ),
+      }),
     );
   }
 }

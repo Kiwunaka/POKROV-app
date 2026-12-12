@@ -27,6 +27,7 @@ class ProbeCore final : public CoreRuntime {
   std::string CoreModuleSHA256() const override { return std::string(64, 'a'); }
   int SmartAccessRuntimeControlVersion() const override { return 1; }
   int SmartAccessProbeVersion() const override { return 1; }
+  std::string ReadTunnelTraffic() override { return "1024;2048;1000"; }
   int ConfigureSmartAccessRuntimeControl(const std::string&, const std::string&) override { return 1; }
   std::string ProbeSmartAccess(const std::string&, bool periodic, const CheckInterruption& interrupted) override {
     ++smart_probes;
@@ -138,6 +139,8 @@ void TestPeriodicEgressLifecycle(const std::filesystem::path& root, HANDLE stop)
   Expect(call(Command::kStatus).body.find("core_egress_validated=1") != std::string::npos &&
              health->active == 1 && observed->stops == 0,
          "periodic check blocked status, overlapped, or stopped the TUN");
+  Expect(call(Command::kReadTunnelTraffic).body == "1024;2048;1000" && health->active == 1,
+         "periodic egress verification interrupted live tunnel measurements");
   const auto stop_started = ::GetTickCount64();
   Expect(call(Command::kDisconnect).status == Status::kOk &&
              ::GetTickCount64() - stop_started < 500 && health->active == 0 &&
@@ -147,6 +150,8 @@ void TestPeriodicEgressLifecycle(const std::filesystem::path& root, HANDLE stop)
   Expect(health->calls == 2 &&
              call(Command::kStatus).body.find("phase=config_staged;") == 0,
          "periodic check survived explicit disconnect");
+  Expect(call(Command::kReadTunnelTraffic).status == Status::kNotReady,
+         "a stopped tunnel still returned live measurements");
 
   health->mode = 0;
   Expect(call(Command::kConnect, ProfileDigest(profile)).status == Status::kOk,

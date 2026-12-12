@@ -71,7 +71,7 @@ class _ConnectionSpeedController extends ChangeNotifier {
       if (readRoute() != route) {
         message = 'Подключение изменилось. Запусти замер ещё раз.';
       } else if (result == null) {
-        message = 'Замер не завершился. Попробуй ещё раз.';
+        message = 'Не удалось измерить скорость. Проверь соединение и повтори тест.';
       } else {
         lastTest = (result: result, time: DateTime.now(), route: route);
       }
@@ -118,7 +118,7 @@ class _ConnectionSpeedCard extends StatelessWidget {
                           ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.speed_rounded, size: 20),
                       label: Text(controller.running ? 'Измеряем…'
-                          : result == null ? 'Измерить скорость' : 'Измерить снова'),
+                          : result == null && controller.message == null ? 'Измерить скорость' : 'Измерить снова'),
                     ),
                 ]),
               const SizedBox(height: 6),

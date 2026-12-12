@@ -101,6 +101,7 @@ class RuntimeDispatcher {
   void RetireConnect();  // caller holds state_lock_; native cleanup has ended
   void WatchBoundConnect();
   void CheckRunningEgress();
+  void WaitForEgressRead(std::unique_lock<std::mutex>& execution, ULONGLONG deadline);
   void RefreshBoundNetwork(const std::shared_ptr<ActiveConnect>& operation);
   RuntimeResult ProjectBoundState(RuntimeResult result);  // state_lock_ held
   RuntimeHost* runtime_;
@@ -117,6 +118,7 @@ class RuntimeDispatcher {
   bool closing_ = false;
   EgressCheckSchedule egress_schedule_;  // execution_lock_ held
   std::shared_ptr<std::atomic<bool>> egress_check_cancelled_;  // state_lock_ held
+  CoreRuntime* egress_traffic_ = nullptr;  // state_lock_ held, only while the health check owns execution
   std::thread watcher_;
   std::mutex probes_lock_;
   std::vector<std::shared_ptr<ActiveProbe>> probes_;

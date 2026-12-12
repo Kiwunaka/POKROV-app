@@ -378,6 +378,7 @@ ExchangeResult Exchange(Command command, const std::string& body,
   }
   const DWORD ipc_wait_ms = command == Command::kConfigureBoundSmartAccessRuntimeControl ? kBoundRuntimeControlIpcWaitMs
       : recovery_read ? kRecoveryReadIpcWaitMs
+      : command == Command::kConnectionSpeedTest ? 75000
       : command == Command::kObserveNetworkContext ? 7000 : short_control ? 3000
       : (command == Command::kConnect || command == Command::kReplaceManagedProfile) ? kStandardConnectIpcWaitMs
       : bound_wait_ms.value_or(30000);

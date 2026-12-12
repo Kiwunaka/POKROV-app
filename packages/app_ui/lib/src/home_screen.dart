@@ -32,6 +32,7 @@ class HomeScreen extends StatelessWidget {
     this.onRoute,
     this.statistics,
     this.pendingChanges,
+    this.showErrorCard = true,
     this.connectionPath,
     this.noticeBanner,
     this.adSlot,
@@ -48,6 +49,7 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback? onRoute;
   final Widget? statistics;
   final Widget? pendingChanges;
+  final bool showErrorCard;
   final VoidCallback? onToggle;
   final VoidCallback? onOpenStatus;
   final ValueChanged<bool>? onAutoWhitelistChanged;
@@ -85,7 +87,7 @@ class HomeScreen extends StatelessWidget {
           const SizedBox(height: 8),
           _MobileProtection(home: this),
           if (pendingChanges != null) pendingChanges!,
-          if (error) _HomeProblem(home: this),
+          if (error && showErrorCard) _HomeProblem(home: this),
           if (statistics != null) statistics!,
           if (noticeBanner case final banner?) ...[const SizedBox(height: 8), banner],
           if (data.tiles.isNotEmpty || onEditTiles != null) _QuickActions(home: this),

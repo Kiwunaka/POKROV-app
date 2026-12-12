@@ -2485,6 +2485,11 @@ void main() {
     await tester.tap(all, kind: PointerDeviceKind.mouse);
     await tester.pumpAndSettle();
     final search = find.byKey(const ValueKey('country-search'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(search, findsNothing, reason: 'Escape also closes the panel before the search field receives focus');
+    await tester.tap(all, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
     await tester.enterText(search, 'Поль');
     await tester.pumpAndSettle();
     for (final width in [960.0, 720.0, 1600.0, 1280.0]) {

@@ -27,7 +27,10 @@
     "data/app.so",
     "data/icudtl.dat",
     "slipstream-client.exe",
-    "slipstream-LICENSE.txt"
+    "slipstream-LICENSE.txt",
+    "pokrov-room.exe",
+    "OpenFlux-LICENSE.txt",
+    "SCTP-LICENSE.txt"
   ],
   "metadata": {
     "company_name": "space.pokrov",
@@ -42,7 +45,10 @@
     "runtime_dependencies": [
       "libcronet.dll",
       "slipstream-client.exe",
-      "slipstream-LICENSE.txt"
+      "slipstream-LICENSE.txt",
+      "pokrov-room.exe",
+      "OpenFlux-LICENSE.txt",
+      "SCTP-LICENSE.txt"
     ],
     "release_tag": "v1.2.23",
     "desktop_abi": 2

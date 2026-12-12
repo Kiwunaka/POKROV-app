@@ -4219,6 +4219,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       (context) => _QuickConnectSection(
             desktop: _desktop,
             pendingChanges: _settingsPanel(),
+            settingsFailed: _connectionManager._settingsFailed,
             dnsOnly: _dnsOnly,
             statistics: pokrovPrivateClient || _dnsOnly ? null : _TrafficPanel(
               session: _connectionManager.trafficSession,
@@ -4569,6 +4570,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           child: Focus(
             key: const ValueKey('desktop-shell-focus-root'),
             autofocus: true,
+            onKeyEvent: isDesktopShell && _selectedIndex >= SeedTab.locations.index ? (_, event) {
+              if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
+                _closePage();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            } : null,
             child: AnnotatedRegion<SystemUiOverlayStyle>(
               value: overlayStyle,
               child: Scaffold(

@@ -6,6 +6,7 @@ class _QuickConnectSection extends StatelessWidget {
     required this.dnsOnly,
     required this.statistics,
     required this.pendingChanges,
+    required this.settingsFailed,
     required this.locations,
     required this.locationsOpen,
     required this.countryCode,
@@ -43,6 +44,7 @@ class _QuickConnectSection extends StatelessWidget {
   final bool dnsOnly;
   final Widget? statistics;
   final Widget? pendingChanges;
+  final bool settingsFailed;
   final Widget? locations;
   final bool locationsOpen;
   final String countryCode;
@@ -96,6 +98,7 @@ class _QuickConnectSection extends StatelessWidget {
       dnsOnly: dnsOnly,
       statistics: statistics,
       pendingChanges: pendingChanges,
+      showErrorCard: !settingsFailed,
       locations: locations,
       locationsOpen: locationsOpen,
       countryCode: countryCode,
@@ -113,9 +116,15 @@ class _QuickConnectSection extends StatelessWidget {
             ? dnsOnly ? 'SmartDNS работает' : usingWhitelistTransport
                 ? 'Подключено через обход'
                 : 'Защищено · ' + protectionState.locationLabel.split(' · ').first
-            : presentation.isDegraded ? 'Защита требует внимания'
+            : presentation.isDegraded ? 'Соединение не подтверждено'
+            : presentation.experience.phase == ConnectionExperiencePhase.connectedUnverified
+                ? 'Проверяем соединение…'
+            : presentation.experience.phase == ConnectionExperiencePhase.reconnecting
+                ? 'Переподключаемся…'
+            : presentation.experience.phase == ConnectionExperiencePhase.preparing && snapshot == null
+                ? 'Проверяем состояние VPN…'
             : presentation.experience.phase == ConnectionExperiencePhase.disconnecting
-                ? 'Отключаем защиту' : null,
+                ? 'Отключаем VPN…' : null,
         actionLabel: presentation.primaryActionLabel,
         errorTitle: presentation.isDegraded ? presentation.title : 'Не получилось подключиться',
         errorMessage: errorMessage?.isNotEmpty == true ? errorMessage : null,

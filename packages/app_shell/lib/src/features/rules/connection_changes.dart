@@ -380,6 +380,9 @@ extension _SettingsPresentation on _PokrovSeedShellState {
     if (prefs.preferredCandidateRef.isNotEmpty) {
       final candidate = _connectionManager._reportedCandidate(prefs.preferredCandidateRef);
       if (candidate == null) return 'Ручной выбор';
+      if (candidate.usesWhitelistTransport) {
+        return '${_locationCountryDisplayName(candidate.countryCode, candidate.countryCode)} · обход белых списков';
+      }
       final code = candidate.countryCode;
       return '${_locationCountryDisplayName(code, code)} · ${_locationCandidateProtocol(candidate)}';
     }
@@ -466,7 +469,7 @@ extension _SettingsPresentation on _PokrovSeedShellState {
         !manager._settingsFailed ||
         !before.sameAs(manager._savedSettings) ||
         manager.hasPendingSettings) return;
-    if (identical(previous, manager._workingSettings)) await manager.restoreWorkingSettings();
+    if (manager._workingSettings?.sameAs(previous) == true) await manager.restoreWorkingSettings();
   }
 
   Widget? _settingsPanel({bool rules = false, BuildContext? sheet}) {
@@ -488,7 +491,7 @@ extension _SettingsPresentation on _PokrovSeedShellState {
             : failed && manager.presentation.isVerified
                 ? 'VPN подключён. Не все изменения применены'
                 : failed
-                    ? 'Не удалось подтвердить подключение'
+                    ? 'Настройки сохранены. VPN не подтвердил подключение'
                     : 'Изменения не применены';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -500,12 +503,14 @@ extension _SettingsPresentation on _PokrovSeedShellState {
           Text(heading, style: ui.pokrovTextStyle(context, ui.PokrovText.rowTitle)),
           for (final change in changes)
             Padding(padding: const EdgeInsets.only(top: 5), child: _changeLine(change)),
-          if (running && !applying) ...[
+          if (manager.presentation.isVerified && !applying) ...[
             const SizedBox(height: 6),
             Text('Связь может ненадолго прерваться.', style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
           ],
           const SizedBox(height: 10),
-          if (draft != null || running || applying)
+          if (applying && manager._restoringSettings)
+            const LinearProgressIndicator()
+          else if (draft != null || running || applying)
             FilledButton(
               key: ValueKey(sheet != null
                   ? 'profile-local-dpi-apply'
@@ -520,7 +525,8 @@ extension _SettingsPresentation on _PokrovSeedShellState {
                       if (ok && sheet != null && sheet.mounted && !manager.hasPendingSettings)
                         Navigator.of(sheet).pop();
                     },
-              child: Text(running || applying ? 'Применить и переподключить' : 'Сохранить настройки',
+              child: Text(applying ? 'Применяем…' : failed && draft == null && !manager.presentation.isVerified
+                  ? 'Подключить' : running ? 'Применить и переподключить' : 'Сохранить настройки',
                   textAlign: TextAlign.center),
             ),
           if (draft != null)

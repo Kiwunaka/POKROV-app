@@ -38,7 +38,7 @@ class _DesktopHome extends StatelessWidget {
                   _ConnectionBanner(home: home),
                   if (home.pendingChanges case final pending?) pending,
                   if (home.noticeBanner case final notice?) notice,
-                  if (data.phase == ConnectionPhase.error)
+                  if (data.phase == ConnectionPhase.error && home.showErrorCard)
                     _HomeProblem(home: home),
                   if (home.statistics case final stats?) stats,
                   if (home.connectionPath case final path?) ...[

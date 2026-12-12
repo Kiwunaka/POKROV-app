@@ -28,6 +28,7 @@ String _locationCityDisplayName(
     return raw;
   }
   if (raw.toUpperCase() == country.code.trim().toUpperCase() ||
+      _locationCountryCodeFromNode('', raw) == country.code.toUpperCase() ||
       raw.toLowerCase() == 'unknown') {
     return _locationCountryDisplayName(country.code, country.country);
   }
@@ -96,6 +97,8 @@ String _locationCountryCodeFromNode(String nodeCode, String country) {
     'netherlands': 'NL',
     'poland': 'PL',
     'russia': 'RU',
+    'spain': 'ES',
+    'iceland': 'IS',
     'switzerland': 'CH',
     'usa': 'US',
     'united kingdom': 'GB',
