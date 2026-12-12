@@ -2998,6 +2998,28 @@ class ConnectionManager extends ChangeNotifier {
         .toSet();
   }
 
+  // A single Teams pair has no second peer to probe. Closing a disposable
+  // connection disconnects the node just before Android needs the same room.
+  // Let the actual VPN perform the mandatory HTTPS and payload checks once.
+  ManagedProfilePayload? _manualTeamsConnection(
+    String profile,
+    List<domain.TransportCandidate> candidates,
+    Map<String, ManagedProfilePayload> material,
+    Set<String> excluded,
+  ) {
+    if (_appContext.hostPlatform != HostPlatform.android || profile != 'vk_teams_hy2' ||
+        candidates.length != 1 || retainsProtection || _runtimeSnapshot?.phase == RuntimePhase.running) {
+      return null;
+    }
+    final ref = candidates.single.candidateRef;
+    final exact = material[ref];
+    if (excluded.contains(ref) || exact == null || !exact.coreEgressProbeRequired ||
+        exact.materialCandidate?.candidateRef != ref || exact.materialCandidate?.profileRef != profile) {
+      return null;
+    }
+    return exact;
+  }
+
   Future<ManagedProfilePayload> _resolveManagedProfile({
     Duration? deadline,
     ManagedProfileCacheInputs? cacheInputs,
@@ -3224,6 +3246,12 @@ class ConnectionManager extends ChangeNotifier {
       BootstrapFailure? apiFailure;
       for (final group in groups) {
         if (group.isEmpty) continue;
+        final teams = _manualTeamsConnection(manualWhitelistProfile, group, materialized, excludedCandidateRefs);
+        if (teams != null) {
+          payload = teams;
+          selectedCandidate = true;
+          break;
+        }
         final alternateHelper = identical(group, warpCandidates) &&
             candidateWarpPolicy.transport != WarpRuntimeTransport.wireguard;
         final twoWaveWarp = coldConnect && _appContext.hostPlatform == HostPlatform.android &&
@@ -3541,6 +3569,13 @@ class ConnectionManager extends ChangeNotifier {
         var found = false;
         for (final group in groups) {
           if (group.isEmpty) continue;
+          final teams = automaticWhitelist ? null :
+              _manualTeamsConnection(manualWhitelistProfile, group, available, excludedCandidateRefs);
+          if (teams != null) {
+            selected = teams;
+            found = true;
+            break;
+          }
           final alternateHelper = identical(group, warpCandidates) &&
               helperTransport != WarpRuntimeTransport.wireguard;
           final helperTimeout = Duration(seconds: helperTransport == WarpRuntimeTransport.psiphon ? 60 : 30);
