@@ -1,0 +1,208 @@
+part of 'home_screen.dart';
+
+class _DesktopHome extends StatelessWidget {
+  const _DesktopHome({required this.home});
+  final HomeScreen home;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = home.data;
+    final scale = MediaQuery.textScalerOf(context).scale(16);
+    return LayoutBuilder(builder: (context, size) {
+      final split = size.maxWidth >= (scale > 22 ? 1040 : 830);
+      final side = split ? (size.maxWidth * 0.335).clamp(324.0, 414.0) : size.maxWidth;
+      final compact = MediaQuery.sizeOf(context).width < 610;
+      final padding = size.maxWidth > 960 ? 24.0 : 16.0;
+      final showSide = split || home.locationsOpen;
+      final shortcuts = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (!home.locationsOpen && home.locations != null) home.locations!,
+        const Divider(height: 34),
+        _QuickActions(home: home),
+      ]);
+      return Stack(fit: StackFit.expand, children: [
+        Padding(
+          padding: EdgeInsets.only(right: split ? side : 0),
+          child: Offstage(
+            offstage: home.locationsOpen && !split,
+            child: ExcludeFocus(
+              excluding: home.locationsOpen && !split,
+              child: ListView(
+                key: const PageStorageKey('desktop-connection'),
+                primary: false,
+                padding: EdgeInsets.all(padding),
+                children: [
+                  if (compact) Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _Header(accessBadge: data.accessBadge, onAccess: home.onOpenAccess,
+                      onNotifications: home.onNotifications, unread: data.notificationsUnread)),
+                  _ConnectionBanner(home: home),
+                  if (home.pendingChanges case final pending?) pending,
+                  if (home.noticeBanner case final notice?) notice,
+                  if (data.phase == ConnectionPhase.error)
+                    _HomeProblem(home: home),
+                  if (home.statistics case final stats?) stats,
+                  if (home.connectionPath case final path?) ...[
+                    const SizedBox(height: 14), path,
+                  ],
+                  if (data.autoWhitelistEnabled case final enabled?)
+                    CheckboxListTile(
+                      key: const ValueKey('home-auto-whitelist'),
+                      title: const Text('Автоматический обход'),
+                      value: enabled, controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                      onChanged: home.onAutoWhitelistChanged == null ? null :
+                          (value) => home.onAutoWhitelistChanged!(value!),
+                    ),
+                  if (!split && !home.locationsOpen) shortcuts,
+                  if (data.tip != null && home.onTip != null)
+                    _TipCard(tip: data.tip!, onTap: home.onTip),
+                  if (data.showAdSlot && home.adSlot != null) home.adSlot!,
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (showSide) Align(
+          alignment: Alignment.centerRight,
+          child: SizedBox(width: side, height: double.infinity, child: Material(
+            color: pokrovColor(context, PokrovColors.surface),
+            child: home.locationsOpen
+                ? FocusScope(autofocus: true, child: home.locations!)
+                : ListView(
+                    key: const PageStorageKey('desktop-actions'),
+                    primary: false,
+                    padding: EdgeInsets.symmetric(horizontal: side < 352 ? 14 : 22, vertical: 18),
+                    children: [shortcuts],
+                  ),
+          )),
+        ),
+      ]);
+    });
+  }
+}
+
+class _QuickActions extends StatelessWidget {
+  const _QuickActions({required this.home});
+  final HomeScreen home;
+
+  @override
+  Widget build(BuildContext context) {
+    final tiles = home.data.tiles;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text('Быстрые действия', style: pokrovTextStyle(context, PokrovText.heading)
+          .copyWith(fontSize: 17), textScaler: pokrovTitleScaler(context))),
+        if (home.onEditTiles != null)
+          IconButton(key: const ValueKey('home-edit-tiles'), tooltip: 'Изменить виджеты',
+            icon: const Icon(Icons.tune_rounded), onPressed: home.onEditTiles),
+      ]),
+      for (final tile in tiles)
+        Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: PokrovEntryRow(
+          key: ValueKey('home-tile-${tile.id}'), title: tile.title, icon: tile.icon, hint: tile.value,
+          toggled: tile.toggled, onTap: tile.onTap, divider: false)),
+    ]);
+  }
+}
+
+class _HomeProblem extends StatelessWidget {
+  const _HomeProblem({required this.home});
+  final HomeScreen home;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: WarnCard(
+      title: home.data.errorTitle,
+      body: home.data.errorMessage ?? 'Проверь интернет или выбери другую страну.',
+      actions: [
+        if (home.onHelp != null) _SmallButton(label: 'Помощь', onTap: home.onHelp),
+      ],
+    ),
+  );
+}
+
+/// Only a verified connection can reach the on state. The action and
+/// the current state are separate targets, including for a screen reader.
+class _ConnectionBanner extends StatelessWidget {
+  const _ConnectionBanner({required this.home});
+  final HomeScreen home;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = home.data;
+    final phase = data.phase;
+    final verified = phase == ConnectionPhase.on;
+    final status = switch (phase) {
+      ConnectionPhase.on => home.dnsOnly ? 'SmartDNS включён' : 'VPN подключён',
+      ConnectionPhase.off => 'VPN выключен',
+      ConnectionPhase.connecting => data.statusLabel ?? 'Подключаемся…',
+      ConnectionPhase.error => data.statusLabel ?? 'VPN не подключён',
+    };
+    final label = home.dnsOnly ? 'Выбрать страну' : data.connectedCountry == 'Автоматически' || data.connectedCountry.isEmpty
+        ? 'Авто' : data.connectedCountry;
+    return LayoutBuilder(builder: (context, size) {
+      final compact = size.maxWidth < 480;
+      final enlarged = MediaQuery.textScalerOf(context).scale(16) > 24;
+      final stacked = size.maxWidth < 310 || (enlarged && size.maxWidth < 520);
+      final titleSize = compact ? 24.0 : size.maxWidth > 640 ? 40.0 : 32.0;
+      final diameter = stacked ? 132.0 : compact ? 106.0 : size.maxWidth > 620 ? 146.0 : 130.0;
+      final action = PokrovConnectButton(
+        key: const ValueKey('connect-action'),
+        phase: phase,
+        label: data.actionLabel,
+        diameter: diameter,
+        onPressed: home.onToggle,
+        onBanner: true,
+      );
+      final title = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Semantics(liveRegion: true, child: Tooltip(
+          message: 'Сведения о подключении',
+          child: InkWell(
+            key: const ValueKey('home-status'),
+            borderRadius: BorderRadius.circular(12), onTap: home.onOpenStatus,
+            child: Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Text(
+              status, textScaler: pokrovTitleScaler(context),
+              style: TextStyle(color: Colors.white, fontSize: titleSize, letterSpacing: -0.8,
+                height: 1.09, fontWeight: FontWeight.w800))),
+          ),
+        )),
+        const SizedBox(height: 10),
+        OutlinedButton(
+          key: const ValueKey('home-country-picker'),
+          onPressed: home.onLocations,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.white, backgroundColor: const Color(0x30294139),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            side: const BorderSide(color: Colors.white54),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            minimumSize: const Size(48, 48)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (!compact || stacked) ...[
+              if (home.countryCode.isNotEmpty && !verified)
+                FlagTile(code: home.countryCode, size: 25)
+              else Icon(label == 'Авто' ? Icons.bolt_rounded : Icons.language_rounded, size: 20),
+              const SizedBox(width: 8),
+            ],
+            Flexible(child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16))),
+            const SizedBox(width: 4), const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+          ]),
+        ),
+        if (home.routeLabel.isNotEmpty) TextButton(
+          onPressed: home.onRoute, style: TextButton.styleFrom(
+            foregroundColor: Colors.white, padding: EdgeInsets.zero, alignment: Alignment.centerLeft,
+            textStyle: const TextStyle(fontFamily: pokrovFontFamily, fontSize: 14, fontWeight: FontWeight.w600)),
+          child: Text(home.dnsOnly ? 'Только DNS · трафик идёт напрямую' : home.routeLabel),
+        ),
+      ]);
+      return PokrovBanner(
+        warning: phase == ConnectionPhase.error, connected: verified,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(compact ? 17 : 28, compact ? 13 : 26,
+              compact ? 11 : 26, compact ? 8 : 20),
+          child: stacked ? Column(children: [title, action])
+            : Row(children: [Expanded(child: title), const SizedBox(width: 6), action]),
+        ),
+      );
+    });
+  }
+}

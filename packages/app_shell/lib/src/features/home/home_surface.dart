@@ -2,6 +2,12 @@ part of pokrov_app_shell;
 
 class _QuickConnectSection extends StatelessWidget {
   const _QuickConnectSection({
+    required this.desktop,
+    required this.dnsOnly,
+    required this.locations,
+    required this.locationsOpen,
+    required this.countryCode,
+    required this.routeLabel,
     required this.tiles,
     required this.onEditTiles,
     required this.autoWhitelistEnabled,
@@ -31,6 +37,12 @@ class _QuickConnectSection extends StatelessWidget {
   });
 
   final SeedAppContext appContext;
+  final bool desktop;
+  final bool dnsOnly;
+  final Widget? locations;
+  final bool locationsOpen;
+  final String countryCode;
+  final String routeLabel;
   final List<ui.HomeTile> tiles;
   final VoidCallback onEditTiles;
   final bool? autoWhitelistEnabled;
@@ -76,19 +88,29 @@ class _QuickConnectSection extends StatelessWidget {
     final showTip = !pokrovPrivateClient && bonusSummary?.channelBonusEligible == true &&
         bonusSummary?.channelBonusClaimed != true && onTelegramBonus != null;
     return ui.HomeScreen(
+      desktop: desktop,
+      dnsOnly: dnsOnly,
+      locations: locations,
+      locationsOpen: locationsOpen,
+      countryCode: countryCode,
+      routeLabel: routeLabel,
+      onLocations: protectionIntents.openLocations,
+      onRoute: protectionIntents.openRules,
       data: ui.HomeViewData(
         phase: stoppedFailure ? ui.ConnectionPhase.error : _homeUiPhase(presentation),
         accessBadge: loginRecoveryRequired ? 'Восстановить вход'
             : _accessShortValue(appContext, bonusSummary, freeProfileAccess, subscriptionInfo),
-        connectedCountry: protectionState.locationLabel.split(' · ').first,
+        connectedCountry: !presentation.isVerified && countryCode.isNotEmpty
+            ? _locationCountryDisplayName(countryCode, countryCode)
+            : protectionState.locationLabel.split(' · ').first,
         statusLabel: presentation.isVerified
-            ? usingWhitelistTransport
+            ? dnsOnly ? 'SmartDNS работает' : usingWhitelistTransport
                 ? 'Подключено через обход'
                 : 'Защищено · ' + protectionState.locationLabel.split(' · ').first
             : presentation.isDegraded ? 'Защита требует внимания'
             : presentation.experience.phase == ConnectionExperiencePhase.disconnecting
                 ? 'Отключаем защиту' : null,
-        actionLabel: presentation.isVerified ? null : presentation.primaryActionLabel,
+        actionLabel: presentation.primaryActionLabel,
         errorTitle: presentation.isDegraded ? presentation.title : 'Не получилось подключиться',
         errorMessage: errorMessage?.isNotEmpty == true ? errorMessage : null,
         notificationsUnread: notificationsUnread,

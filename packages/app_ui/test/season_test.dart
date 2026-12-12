@@ -61,7 +61,7 @@ void main() {
           expect(tester.widget<CustomPaint>(find.byKey(const ValueKey('season-backdrop'))).painter, isNotNull);
           expect(tester.widget<CustomPaint>(find.byKey(const ValueKey('season-decor'))).painter, isNotNull);
         }
-        expect(find.text('Защищено'), findsOneWidget);
+        expect(find.text('Отключить'), findsOneWidget);
         expect(find.text('Защищено · Германия'), findsOneWidget);
       });
     }
@@ -88,7 +88,7 @@ void main() {
         of: find.byKey(const ValueKey('season-backdrop')), matching: find.byType(AnimatedOpacity)));
     expect(fade.opacity, 0);
     expect(find.text('Не получилось подключиться'), findsOneWidget);
-    expect(find.text('Повторить'), findsOneWidget);
+    expect(find.textContaining('Подключиться'), findsOneWidget);
     expect(find.text('Не получилось'), findsOneWidget);
     expect(tester.binding.transientCallbackCount, 0);
   });

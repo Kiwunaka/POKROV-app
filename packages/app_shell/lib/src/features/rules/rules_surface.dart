@@ -625,7 +625,7 @@ class _RuAppsPresetCardState extends State<_RuAppsPresetCard> with WidgetsBindin
           }
           if (snapshot.hasError) {
             return _SettingsRow(icon: Icons.refresh_rounded,
-              title: 'Не удалось проверить приложения', value: 'Повторить', onTap: _refresh);
+              title: 'Не удалось проверить приложения', value: 'Проверить снова', onTap: _refresh);
           }
           final candidates = snapshot.data?.apps ?? const <_SelectedAppCandidate>[];
           if (candidates.isEmpty) {

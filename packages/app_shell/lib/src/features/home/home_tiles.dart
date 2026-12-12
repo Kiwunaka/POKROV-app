@@ -2,11 +2,11 @@ part of pokrov_app_shell;
 
 /// Widgets the person can put on the main screen, in catalog order.
 const _homeTileIds = <String>[
-  'country', 'route', 'bypass', 'warp', 'access', 'help', 'devices', 'bonuses',
+  'country', 'route', 'check', 'bypass', 'warp', 'access', 'help', 'devices', 'bonuses',
   'notifications', 'tgproxy', 'diagnostics', 'history', 'wifi', 'dns',
 ];
 
-const _homeTileDefaults = <String>['country', 'route', 'bypass', 'warp'];
+const _homeTileDefaults = <String>['route', 'check', 'devices'];
 
 const _homeTileOptions = <String, (String, String, IconData)>{
   'country': ('Страна', 'Авто или конкретная страна', Icons.public_rounded),
@@ -15,11 +15,12 @@ const _homeTileOptions = <String, (String, String, IconData)>{
   'warp': ('WARP', 'Если сайты не открываются', Icons.cloud_outlined),
   'access': ('Доступ', 'Сколько осталось', Icons.vpn_key_outlined),
   'help': ('Помощь', 'ИИ и человек', Icons.help_outline_rounded),
-  'devices': ('Устройства', '«Код для входа» для нового', Icons.devices_rounded),
+  'devices': ('Мои устройства', 'Подключить или отвязать устройство', Icons.devices_rounded),
+  'check': ('Проверить соединение', 'Если сайты не открываются', Icons.monitor_heart_outlined),
   'bonuses': ('Бонусы', 'Дни к доступу', Icons.card_giftcard_rounded),
   'notifications': ('Уведомления', 'Новости и ответы', Icons.notifications_none_rounded),
   'tgproxy': ('Telegram-прокси', 'Бесплатно', Icons.send_rounded),
-  'diagnostics': ('Проверка', 'Код для поддержки', Icons.health_and_safety_outlined),
+  'diagnostics': ('Отчёт для поддержки', 'Сводка и код проверки', Icons.health_and_safety_outlined),
   'history': ('История и скорость', 'Ярлыки после подключения', Icons.history_rounded),
   'wifi': ('Доверенный Wi-Fi', 'Пауза дома', Icons.wifi_rounded),
   'dns': ('DNS', 'Защищённый DNS', Icons.dns_outlined),
@@ -34,7 +35,10 @@ extension _HomeTiles on _PokrovSeedShellState {
 
   List<String> get _shownHomeTileIds =>
       pokrovPrivateClient && !pokrovPrivateTools ? const ['country', 'help'] :
-      [for (final id in _homeTiles ?? _homeTileDefaults) if (_availableHomeTileIds.contains(id)) id];
+      [for (final id in _homeTiles ?? _defaultsForDevice) if (_availableHomeTileIds.contains(id)) id];
+
+  List<String> get _defaultsForDevice => _desktop ? _homeTileDefaults
+      : const ['country', 'route', 'bypass', 'warp'];
 
   List<ui.HomeTile> _homeTileViews(BuildContext context, String selectedCountry) {
     final country = selectedCountry.trim();
@@ -66,7 +70,8 @@ extension _HomeTiles on _PokrovSeedShellState {
             _selectTab(SeedTab.help);
           }
         }),
-        'devices' => tile(id, '«Код для входа» для нового', () => _showDevicesSheet(context,
+        'check' => tile(id, 'Если сайты не открываются', _openProtectionCenter),
+        'devices' => tile(id, 'Добавить телефон, ТВ или ПК', () => _showDevicesSheet(context,
             currentPlatformLabel: widget.appContext.hostPlatform.label,
             onFetchDevices: _fetchClientDevices, onRevokeDevice: _revokeClientDevice,
             onIssuePairingCode: _issueDevicePairingCode, onCancelPairingCode: _cancelDevicePairingCode)),
@@ -91,7 +96,7 @@ extension _HomeTiles on _PokrovSeedShellState {
           ui.HomeTileOption(id: id, title: _homeTileOptions[id]!.$1, hint: _homeTileOptions[id]!.$2, icon: _homeTileOptions[id]!.$3),
       ],
       selected: _shownHomeTileIds,
-      defaults: [for (final id in _homeTileDefaults) if (_availableHomeTileIds.contains(id)) id],
+      defaults: [for (final id in _defaultsForDevice) if (_availableHomeTileIds.contains(id)) id],
       onChanged: _setHomeTiles,
     ));
   }

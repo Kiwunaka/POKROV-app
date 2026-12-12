@@ -94,7 +94,7 @@ void main() {
     expect(tester.binding.transientCallbackCount, greaterThan(0));
     await tester.pump(const Duration(seconds: 7));
     expect(tester.binding.transientCallbackCount, 0);
-    expect(find.text('Защищено'), findsOneWidget);
+    expect(find.text('Отключить'), findsOneWidget);
   });
 
   testWidgets('home shows the observed failure and the available action', (tester) async {
@@ -106,7 +106,8 @@ void main() {
       onToggle: () => actions++, onOpenStatus: _noop, onOpenAccess: _noop,
     ));
     expect(find.text('Сервер ещё не подготовил подключение.'), findsOneWidget);
-    await tester.tap(find.descendant(of: find.byType(WarnCard), matching: find.text('Отключить')));
+    expect(find.text('Отключить'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('connect-action')));
     expect(actions, 1);
   });
 
@@ -259,6 +260,10 @@ void main() {
       ]),
       onAuto: _noop, onSelect: (_) {}, onBack: _noop,
     ));
+    expect(find.text('Работает'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('expand-servers-DE')));
+    await tester.pump();
+    expect(selected, isFalse);
     expect(find.text('Работает'), findsOneWidget);
     expect(find.text('Техработы · до 18:00'), findsOneWidget);
     expect(find.text('Недоступен'), findsOneWidget);
@@ -311,7 +316,7 @@ void main() {
       SettingsEntry(group: 'Приложение', title: 'Тема', icon: Icons.palette_outlined, onTap: () => opened.add('theme')),
       SettingsEntry(group: pokrovExpertGroup, title: 'Доверенный Wi-Fi', hint: 'Пауза дома', keywords: 'wifi сеть', icon: Icons.wifi_rounded, onTap: () => opened.add('wifi')),
     ]));
-    expect(find.textContaining('Если не знаешь, зачем это'), findsOneWidget);
+    expect(find.textContaining('Оставь текущие настройки'), findsOneWidget);
     await tester.tap(find.text('WARP'));
     await tester.enterText(find.byKey(const ValueKey('settings-search')), 'wifi');
     await tester.pump();

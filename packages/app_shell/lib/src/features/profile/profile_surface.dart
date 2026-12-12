@@ -272,6 +272,13 @@ class _ProfileSection extends StatelessWidget {
           icon: Icons.alternate_email_rounded), () => _account(context)),
     ];
     return ui.AccessScreen(
+      devicePanel: appContext.hostPlatform == HostPlatform.windows
+          ? ui.PokrovCard(padding: const EdgeInsets.symmetric(vertical: 14), child: _DevicesSheet(
+            key: ValueKey(subscriptionInfo),
+            embedded: true, onFetchDevices: onFetchDevices, onRevokeDevice: onRevokeDevice,
+            onIssuePairingCode: onIssuePairingCode, onCancelPairingCode: onCancelPairingCode,
+          ))
+          : null,
       data: ui.AccessViewData(
         accessBadge: 'Доступ',
         accessTitle: loginRecoveryRequired ? 'Нужно восстановить вход'

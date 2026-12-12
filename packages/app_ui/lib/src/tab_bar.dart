@@ -3,6 +3,13 @@ import 'package:flutter/material.dart';
 import 'models.dart';
 import 'tokens.dart';
 
+const pokrovTabs = <(PokrovTab, String, IconData, IconData)>[
+  (PokrovTab.protection, 'Защита', Icons.shield_outlined, Icons.shield_rounded),
+  (PokrovTab.access, 'Доступ', Icons.vpn_key_outlined, Icons.vpn_key_rounded),
+  (PokrovTab.help, 'Помощь', Icons.help_outline_rounded, Icons.help_rounded),
+  (PokrovTab.settings, 'Настройки', Icons.settings_outlined, Icons.settings_rounded),
+];
+
 /// Floating bottom bar: «Защита · Доступ · Помощь · Настройки».
 class PokrovTabBar extends StatelessWidget {
   const PokrovTabBar({super.key, required this.current, required this.onSelect});
@@ -12,12 +19,6 @@ class PokrovTabBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const tabs = <(PokrovTab, String, IconData, IconData)>[
-      (PokrovTab.protection, 'Защита', Icons.shield_outlined, Icons.shield_rounded),
-      (PokrovTab.access, 'Доступ', Icons.vpn_key_outlined, Icons.vpn_key_rounded),
-      (PokrovTab.help, 'Помощь', Icons.help_outline_rounded, Icons.help_rounded),
-      (PokrovTab.settings, 'Настройки', Icons.settings_outlined, Icons.settings_rounded),
-    ];
     return SafeArea(
       top: false,
       minimum: EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -32,7 +33,7 @@ class PokrovTabBar extends StatelessWidget {
         ),
         child: Row(
           children: [
-            for (final (tab, label, icon, activeIcon) in tabs)
+            for (final (tab, label, icon, activeIcon) in pokrovTabs)
               Expanded(
                 child: Semantics(
                   key: ValueKey('nav-${tab.name}'),

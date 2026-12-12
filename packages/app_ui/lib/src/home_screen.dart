@@ -7,6 +7,8 @@ import 'season.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
+part 'desktop_home.dart';
+
 /// «Защита»: the big button, a plain status line and the widgets the person
 /// chose for this screen. The next step and the ad slot follow the widgets.
 class HomeScreen extends StatelessWidget {
@@ -21,12 +23,32 @@ class HomeScreen extends StatelessWidget {
     this.onEditTiles,
     this.onTip,
     this.onHelp,
+    this.desktop = false,
+    this.dnsOnly = false,
+    this.locations,
+    this.locationsOpen = false,
+    this.routeLabel = '',
+    this.countryCode = '',
+    this.onLocations,
+    this.onRoute,
+    this.statistics,
+    this.pendingChanges,
     this.connectionPath,
     this.noticeBanner,
     this.adSlot,
   });
 
   final HomeViewData data;
+  final bool desktop;
+  final bool dnsOnly;
+  final Widget? locations;
+  final bool locationsOpen;
+  final String routeLabel;
+  final String countryCode;
+  final VoidCallback? onLocations;
+  final VoidCallback? onRoute;
+  final Widget? statistics;
+  final Widget? pendingChanges;
   final VoidCallback? onToggle;
   final VoidCallback? onOpenStatus;
   final ValueChanged<bool>? onAutoWhitelistChanged;
@@ -42,6 +64,7 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final error = data.phase == ConnectionPhase.error;
+    if (desktop) return _DesktopHome(home: this);
     return PokrovSeasonBackdrop(phase: data.phase, child: SafeArea(
       bottom: false,
       child: ListView(
@@ -86,8 +109,6 @@ class HomeScreen extends StatelessWidget {
               title: data.errorTitle,
               body: data.errorMessage ?? 'Причину установить не удалось. Попробуй ещё раз или напиши в поддержку.',
               actions: [
-                Expanded(child: _SmallButton(label: data.actionLabel ?? 'Попробовать снова', primary: true, onTap: onToggle)),
-                SizedBox(width: 8),
                 if (onHelp != null) _SmallButton(label: 'Помощь', onTap: onHelp),
               ],
             ),
@@ -334,21 +355,20 @@ class _TipCard extends StatelessWidget {
 }
 
 class _SmallButton extends StatelessWidget {
-  const _SmallButton({required this.label, required this.onTap, this.primary = false});
+  const _SmallButton({required this.label, required this.onTap});
 
   final String label;
   final VoidCallback? onTap;
-  final bool primary;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 46,
+      height: 48,
       child: TextButton(
         onPressed: onTap,
         style: TextButton.styleFrom(
-          backgroundColor: primary ? pokrovColor(context, PokrovColors.accent) : pokrovColor(context, PokrovColors.surface),
-          foregroundColor: primary ? pokrovOnAccent(context) : pokrovColor(context, PokrovColors.ink),
+          backgroundColor: pokrovColor(context, PokrovColors.surface),
+          foregroundColor: pokrovColor(context, PokrovColors.ink),
           padding: EdgeInsets.symmetric(horizontal: 16),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: TextStyle(fontFamily: pokrovFontFamily, fontSize: 15, fontWeight: FontWeight.w700),

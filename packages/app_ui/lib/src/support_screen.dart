@@ -9,6 +9,7 @@ import 'widgets.dart';
 class SupportScreen extends StatefulWidget {
   const SupportScreen({super.key, required this.data, required this.onSend, required this.onBack,
     this.onTopic, this.onHuman, this.onAnswerAction, this.onRetry, this.onAssistant,
+    this.retryLabel = 'Загрузить переписку',
     this.onReport, this.onFeedback, this.composer, this.composerFocus, this.scrollController, this.adSlot});
 
   final SupportViewData data;
@@ -18,6 +19,7 @@ class SupportScreen extends StatefulWidget {
   final VoidCallback? onHuman;
   final ValueChanged<String>? onAnswerAction;
   final VoidCallback? onRetry;
+  final String retryLabel;
   final VoidCallback? onAssistant;
   final VoidCallback? onReport;
   final VoidCallback? onFeedback;
@@ -65,7 +67,7 @@ class _SupportScreenState extends State<SupportScreen> {
                 : _AssistantBubble(message: message, onAction: widget.onAnswerAction)),
           if (widget.data.busy) Padding(padding: EdgeInsets.all(12), child: Text(widget.data.busyLabel)),
           if (widget.data.notice != null) Text(widget.data.notice!, style: pokrovTextStyle(context, PokrovText.caption)),
-          if (widget.onRetry != null) LinkButton(label: 'Попробовать снова', onPressed: widget.onRetry),
+          if (widget.onRetry != null) LinkButton(label: widget.retryLabel, onPressed: widget.onRetry),
           if (widget.onHuman != null) SecondaryButton(label: 'Позвать человека', onPressed: widget.onHuman),
           if (widget.onAssistant != null) LinkButton(label: 'Спросить ИИ-помощника', onPressed: widget.onAssistant),
           if (widget.onReport != null) LinkButton(label: 'Диагностика для поддержки', onPressed: widget.onReport),

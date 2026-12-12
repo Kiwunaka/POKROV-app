@@ -20,6 +20,8 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _query = TextEditingController();
+  final _searchKey = GlobalKey();
+  String? _selectedGroup;
 
   @override
   void dispose() {
@@ -38,14 +40,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
     for (final entry in shown) {
       (groups[entry.group] ??= []).add(entry);
     }
-    return SafeArea(
-      bottom: false,
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(16, 12, 16, 112),
-        children: [
+    final current = groups.containsKey(_selectedGroup) ? _selectedGroup : groups.keys.firstOrNull;
+    List<Widget> settings({bool single = false}) => [
+      if (shown.isEmpty) Padding(
+        padding: const EdgeInsets.only(top: 20),
+        child: Text('Ничего не нашли. Попробуй другое слово или открой «Помощь».', style: pokrovTextStyle(context, PokrovText.body)),
+      ),
+      for (final MapEntry(key: group, value: entries) in groups.entries)
+        if (!single || group == current) ...[
+          SectionLabel(group),
+          if (group == pokrovExpertGroup && q.isEmpty) Padding(
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+            child: Text('Оставь текущие настройки, если всё работает.', style: pokrovTextStyle(context, PokrovText.caption)),
+          ),
+          PokrovCard(child: Column(children: [
+            for (final (i, entry) in entries.indexed) PokrovEntryRow(
+              key: ValueKey('settings-${entry.title}'),
+              icon: entry.icon, title: entry.title, hint: entry.hint, value: entry.value,
+              toggled: entry.toggled, onTap: entry.onTap, divider: i < entries.length - 1,
+            ),
+          ])),
+        ],
+    ];
+    return PokrovPageColumns(
+        leadingFlex: 4,
+        leading: [
           Text('Настройки', style: pokrovTextStyle(context, PokrovText.title), textScaler: pokrovTitleScaler(context)),
           SizedBox(height: 12),
-          TextField(
+          KeyedSubtree(key: _searchKey, child: TextField(
             key: const ValueKey('settings-search'),
             controller: _query,
             onChanged: (_) => setState(() {}),
@@ -63,27 +85,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide(color: pokrovColor(context, PokrovColors.line))),
               enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide(color: pokrovColor(context, PokrovColors.line))),
             ),
-          ),
-          if (shown.isEmpty) Padding(
-            padding: EdgeInsets.only(top: 20),
-            child: Text('Ничего не нашли. Попробуй другое слово или спроси во вкладке «Помощь».', style: pokrovTextStyle(context, PokrovText.body)),
-          ),
-          for (final MapEntry(key: group, value: entries) in groups.entries) ...[
-            SectionLabel(group),
-            if (group == pokrovExpertGroup && q.isEmpty) Padding(
-              padding: EdgeInsets.fromLTRB(6, 0, 6, 8),
-              child: Text('Если не знаешь, зачем это, ничего не меняй: POKROV работает и без этих настроек.', style: pokrovTextStyle(context, PokrovText.caption)),
-            ),
-            PokrovCard(child: Column(children: [
-              for (final (i, entry) in entries.indexed) PokrovEntryRow(
-                key: ValueKey('settings-${entry.title}'),
-                icon: entry.icon, title: entry.title, hint: entry.hint, value: entry.value,
-                toggled: entry.toggled, onTap: entry.onTap, divider: i < entries.length - 1,
-              ),
-            ])),
-          ],
+          )),
         ],
-      ),
+        trailing: settings(),
+        wideLeading: [
+          const SizedBox(height: 18),
+          if (q.isEmpty) for (final group in groups.keys) Material(
+            color: Colors.transparent,
+            child: ListTile(
+            selected: group == current,
+            selectedTileColor: pokrovColor(context, PokrovColors.accentSoft),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            title: Text(group), trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => setState(() => _selectedGroup = group),
+          )),
+        ],
+        wideTrailing: settings(single: q.isEmpty),
     );
   }
 }

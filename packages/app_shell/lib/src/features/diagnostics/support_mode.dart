@@ -97,7 +97,7 @@ final class PokrovPersistentSupportModeBanner extends StatelessWidget {
                 TextButton(
                   key: const ValueKey('persistent-support-mode-disable'),
                   onPressed: onDisable,
-                  child: Text(view.disablePending ? 'Повторить' : 'Выключить'),
+                  child: Text(view.disablePending ? 'Повторить отключение' : 'Выключить'),
                 ),
               ],
             ),

@@ -1719,7 +1719,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1200));
     double homeOpacity() {
-      final label = find.text('POKROV VPN');
+      final label = find.byKey(const ValueKey('connect-action'));
       expect(label, findsOneWidget);
       var opacity = 1.0;
       tester.element(label).visitAncestorElements((element) {
@@ -1748,6 +1748,8 @@ void main() {
     for (final tab in ['nav-protection', 'nav-access', 'nav-help', 'nav-settings']) {
       expect(find.byKey(ValueKey(tab)), findsOneWidget);
     }
+    await tester.tap(find.text('Приложение'));
+    await tester.pumpAndSettle();
     await Scrollable.ensureVisible(tester.element(find.text('Тема')), alignment: 0.3);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Тема'));

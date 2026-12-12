@@ -515,6 +515,10 @@ class _SmartDnsBootstrapper extends _QaProfileFailureBootstrapper {
   int leaseRequests = 0;
 
   @override
+  Future<ClientLocationsCatalog> fetchLocationsCatalog({required HostPlatform hostPlatform, String query = ''}) async =>
+      ClientLocationsCatalog.fromJson({'countries': []});
+
+  @override
   Future<String?> notificationCacheOwner({required HostPlatform hostPlatform}) async => null;
   @override
   Future<ClientNotificationInbox> fetchClientNotifications({required HostPlatform hostPlatform,
@@ -2445,6 +2449,58 @@ void main() {
     expect(profile().subscriptionInfo, same(renewed));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('Windows keeps country search and focus while the window changes size', (tester) async {
+    final bootstrapper = _CatalogPickerBootstrapper((await tester.runAsync(_pickerCatalog))!)
+      ..locationsCatalog = ClientLocationsCatalog.fromJson({'countries': [
+        for (final (code, name) in [('DE', 'Germany'), ('PL', 'Poland')])
+          {'code': code, 'country': name, 'cities': [{'code': code.toLowerCase(), 'city': name}]},
+      ]});
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final mutations = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (const {'runtimeEngine.stageManagedProfile', 'runtimeEngine.connect', 'runtimeEngine.disconnect'}
+        .contains(call.method)) mutations.add(call.method);
+      return {'phase': 'initialized', 'supportsLiveConnect': true, 'canInitialize': false, 'canConnect': true};
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      tester.view.reset();
+    });
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    final experience = _CatalogPickerExperience();
+    await tester.pumpWidget(MaterialApp(theme: ui.pokrovUiTheme(), home: PokrovSeedShell(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.windows),
+      bootstrapper: bootstrapper, firstLaunchStore: _FirstLaunchStore(), clientExperienceStore: experience,
+      themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
+    )));
+    await tester.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('connect-action'));
+    final all = find.byKey(const ValueKey('all-countries'));
+    expect(tester.getTopRight(toggle).dx, lessThan(tester.getTopLeft(all).dx));
+    await tester.tap(all, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('country-search'));
+    await tester.enterText(search, 'Поль');
+    await tester.pumpAndSettle();
+    for (final width in [960.0, 720.0, 1600.0, 1280.0]) {
+      tester.view.physicalSize = Size(width, 720);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, 'Поль');
+      expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+      expect(find.byKey(const ValueKey('locations-country-DE')), findsNothing);
+      expect(find.byKey(const ValueKey('locations-country-PL')), findsOneWidget);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(search, findsNothing);
+    expect(all, findsOneWidget);
+    expect(mutations, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 
   testWidgets('Windows access button refreshes with a mouse and reports the fresh result', (tester) async {
@@ -5618,7 +5674,8 @@ void main() {
     expect(find.textContaining('Похоже, сеть мешает'), findsNothing);
     expect(nativeConnects, 0);
     final previousAttempts = bootstrapper.resolutions.length;
-    await tester.tap(find.descendant(of: card, matching: find.text('Подключить')));
+    expect(find.text('Подключить'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('connect-action')));
     await tester.pumpAndSettle();
     expect(bootstrapper.resolutions.length, previousAttempts + 1);
     expect(nativeConnects, 0);
@@ -5655,7 +5712,8 @@ void main() {
     expect(home.data.phase, ui.ConnectionPhase.error);
     expect(home.data.actionLabel, 'Отключить');
     expect(find.text('Соединение требует внимания'), findsOneWidget);
-    await tester.tap(find.descendant(of: find.byType(ui.WarnCard), matching: find.text('Отключить')));
+    expect(find.text('Отключить'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('connect-action')));
     await tester.pumpAndSettle();
     expect(disconnects, 1);
   });
@@ -6022,7 +6080,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Защита'));
     await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byKey(const ValueKey('home-tile-country')),
+    expect(find.descendant(of: find.byKey(const ValueKey('home-country-picker')),
         matching: find.text('Швейцария')), findsOneWidget);
     await _openLocations(tester);
     await tester.pumpAndSettle();
@@ -6044,7 +6102,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Защита'));
     await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byKey(const ValueKey('home-tile-country')),
+    expect(find.descendant(of: find.byKey(const ValueKey('home-country-picker')),
         matching: find.text('Исландия')), findsOneWidget);
     expect(nativeMutations, isEmpty);
 

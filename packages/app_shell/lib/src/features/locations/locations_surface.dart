@@ -2,6 +2,8 @@ part of pokrov_app_shell;
 
 class _LocationsSection extends StatefulWidget {
   const _LocationsSection({
+    this.onShowAll,
+    required this.activeNode,
     required this.appContext,
     required this.interfaceMode,
     required this.onEnableManualConnection,
@@ -34,6 +36,8 @@ class _LocationsSection extends StatefulWidget {
   });
 
   final SeedAppContext appContext;
+  final VoidCallback? onShowAll;
+  final String activeNode;
   final PokrovInterfaceMode interfaceMode;
 
   /// Manual connection choice is honoured by the runtime only with this
@@ -214,7 +218,8 @@ class _LocationsSectionState extends State<_LocationsSection> {
         : starts != null && starts.isAfter(now) ? 'Техработы с ${timeLabel(starts)}' : null;
     final selectable = server.selectable && !widget.nodePreferenceBusy &&
         state != ui.LocationServerState.maintenance &&
-        state != ui.LocationServerState.unavailable && city != null;
+        state != ui.LocationServerState.unavailable && city != null &&
+        (city.variants.isEmpty || city.variants.any((variant) => variant.available));
     final variant = city?.variants.where((variant) => variant.available).firstOrNull?.id ?? 'direct';
     return ui.LocationServerOption(
       code: server.code,
@@ -222,6 +227,8 @@ class _LocationsSectionState extends State<_LocationsSection> {
       state: state,
       detail: details,
       selected: server.code == widget.preferredNodeCode,
+      connected: widget.activeNode == server.code,
+      pingMs: !widget.locationsUsingCache && (city?.latencyMs ?? 0) > 0 ? city!.latencyMs : null,
       onTap: selectable ? () => widget.onPreferredNodeSelected(server.code, variant) : null,
     );
   }
@@ -267,19 +274,36 @@ class _LocationsSectionState extends State<_LocationsSection> {
     final whitelist = whitelistProfile(widget.preferredCandidateRef);
     final protocolAvailable = widget.transportCatalog?.candidates
         .any((candidate) => !candidate.usesWhitelistTransport) ?? false;
-    return ui.LocationsScreen(
-      data: ui.LocationsViewData(
-        selectedCode: automatic ? null : _selectedCountryCode,
+    final selectedNodeCountry = widget.locationsCatalog?.countries.where((country) =>
+        country.cities.any((city) => city.code == widget.preferredNodeCode)).firstOrNull?.code;
+    final data = ui.LocationsViewData(
+        selectedCode: automatic ? null : _selectedCountryCode.isNotEmpty
+            ? _selectedCountryCode : selectedNodeCountry?.toUpperCase(),
         countries: [for (final country in countries.entries) ui.CountryOption(
           code: country.key, name: country.value.$1,
-          available: !widget.nodePreferenceBusy && country.value.$2,
+          available: country.value.$2,
           servers: servers[country.key] ?? const [],
         )],
         notice: widget.locationsCatalogBusy ? 'Загружаем страны…'
             : (widget.locationsCatalogError ?? '').isNotEmpty
                 ? widget.locationsCatalogError
                 : countries.isEmpty ? 'Пока доступен автоматический выбор.' : null,
-      ),
+      );
+    if (widget.onShowAll case final show?) {
+      final recent = <String>{
+        if (data.selectedCode != null) data.selectedCode!,
+        for (final node in widget.recentNodeCodes)
+          for (final country in widget.locationsCatalog?.countries ?? const <ClientLocationCountry>[])
+            if (country.cities.any((city) => city.code == node)) country.code.toUpperCase(),
+      };
+      return ui.QuickCountries(data: data, recent: recent,
+        onOpen: show, connected: widget.activeNode.isNotEmpty,
+        onAuto: widget.nodePreferenceBusy ? null : widget.onAutomaticLocationSelected,
+        onSelect: widget.nodePreferenceBusy ? null : widget.onPreferredCountrySelected);
+    }
+    return ui.LocationsScreen(
+      data: data,
+      busy: widget.nodePreferenceBusy,
       onAuto: widget.nodePreferenceBusy ? null : widget.onAutomaticLocationSelected,
       onSelect: widget.onPreferredCountrySelected,
       onRefresh: widget.onRefreshLocationsCatalog,

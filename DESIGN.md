@@ -11,19 +11,22 @@ and Unbounded for titles and the wordmark; titles grow with system text up to
 140% so single words stay whole. Feature-local adapters in `app_shell` supply
 real view data and existing callbacks. The UI package has no runtime, network
 or storage access; fake data and simulated connections belong to its example
-and tests only. Android and Windows share a centered column up to 480 logical
-pixels wide, including pushed screens. System/light/dark choice is persisted.
+and tests only. Android uses a compact layout. Windows adapts to the available
+width with a persistent sidebar, a connection pane and a separate country and
+shortcuts pane. The sidebar collapses to icons when needed. System/light/dark
+choice is persisted.
 
 ## Screens and actions
 
-- The tab bar always shows four tabs named by task: «Защита», «Доступ»,
+- Navigation has four destinations named by task: «Защита», «Доступ»,
   «Помощь», «Настройки». There is no Simple/Advanced switch. Home keeps one
   connection action, the status line and sheet, the notification bell, the
   channel-bonus next step and the widgets the person chose (default: country,
-  route, bypass, WARP; the choice and order are saved in
-  `pokrov-home-tiles.txt`). WARP switches in place; other widgets open their
-  existing screen or sheet. Country and route open as full pages over the tab
-  they came from, with a back button and system back. The first-connect scope
+  route, bypass, WARP on Android and route, connection check and devices on
+  Windows). The choice and order are saved in
+  `pokrov-home-tiles.txt`, including an intentionally empty list.
+  Windows keeps the connection action visible next to the country picker on
+  wide screens. Escape or Back returns to the previous section. The first-connect scope
   sheet is gone: the saved route is confirmed and changed in Settings.
 - «Доступ» holds the access card and renewal, the next useful step, devices,
   «Код для входа», «Код активации», Telegram and mail, bonuses, the Telegram
@@ -31,7 +34,9 @@ pixels wide, including pushed screens. System/light/dark choice is persisted.
   for the AI helper, a person, the report, history and feedback. «Настройки»
   has one search over every entry; expert entries open the route page with
   «Для опытных» expanded.
-- Locations shows Auto and API countries, with an explicit refresh. Country
+- Locations shows Auto, search and API countries, with an explicit refresh.
+  A country row selects the country. Its independent server button expands
+  the list without changing the route. Country
   selection retains existing admission, manual pin and bridge policies.
   Missing measurements never become fabricated ping or speed labels.
 - Rules keeps its route choice in a local draft until Apply invokes the existing

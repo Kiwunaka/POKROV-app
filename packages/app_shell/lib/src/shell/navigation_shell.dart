@@ -1,5 +1,100 @@
 part of pokrov_app_shell;
 
+class _DesktopShell extends StatelessWidget {
+  const _DesktopShell({
+    required this.selectedIndex,
+    required this.tabIndex,
+    required this.sectionBuilders,
+    required this.onSelected,
+    required this.onClosePage,
+    required this.access,
+    required this.onNotifications,
+    required this.unread,
+  });
+
+  final int selectedIndex;
+  final int tabIndex;
+  final List<WidgetBuilder> sectionBuilders;
+  final ValueChanged<int> onSelected;
+  final VoidCallback onClosePage;
+  final String access;
+  final VoidCallback onNotifications;
+  final int unread;
+
+  @override
+  Widget build(BuildContext context) {
+    final subpage = selectedIndex >= SeedTab.locations.index;
+    // Keep the dashboard mounted while the country picker occupies its side pane.
+    final visible = selectedIndex == SeedTab.locations.index && tabIndex == 0 ? 0 : selectedIndex;
+    return PopScope(
+      canPop: !subpage,
+      onPopInvokedWithResult: (popped, _) { if (!popped) onClosePage(); },
+      child: CallbackShortcuts(
+        bindings: {if (subpage) const SingleActivator(LogicalKeyboardKey.escape): onClosePage},
+        child: LayoutBuilder(builder: (context, size) {
+          final collapsed = size.maxWidth < 1120 || MediaQuery.textScalerOf(context).scale(16) > 20;
+          final compact = size.maxWidth < 610;
+          return Center(child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1780),
+            child: Column(children: [
+              Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (!compact) Material(
+                  color: ui.pokrovColor(context, ui.PokrovColors.surface),
+                  child: PokrovDesktopSidebar(
+                    collapsed: collapsed, selectedIndex: tabIndex, onSelected: onSelected,
+                    destinations: [
+                      for (final (tab, label, icon, active) in ui.pokrovTabs)
+                        PokrovSidebarDestination(itemKey: ValueKey('nav-${tab.name}'),
+                          label: label, icon: icon, selectedIcon: active),
+                    ],
+                    footer: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      const Divider(),
+                      TextButton(
+                        onPressed: onNotifications,
+                        style: TextButton.styleFrom(padding: const EdgeInsets.all(8)),
+                        child: Tooltip(message: 'Уведомления', child: Row(
+                          mainAxisAlignment: collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
+                          children: [
+                            Badge.count(count: unread, isLabelVisible: unread > 0,
+                              child: const Icon(Icons.notifications_none_rounded)),
+                            if (!collapsed) const Expanded(child: Padding(
+                              padding: EdgeInsets.only(left: 12), child: Text('Уведомления'))),
+                          ],
+                        )),
+                      ),
+                      TextButton(
+                        onPressed: () => onSelected(SeedTab.access.index),
+                        style: TextButton.styleFrom(padding: const EdgeInsets.all(8)),
+                        child: Tooltip(message: 'Мой аккаунт · $access', child: Row(
+                          mainAxisAlignment: collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.person_outline_rounded),
+                            if (!collapsed) Expanded(child: Padding(padding: const EdgeInsets.only(left: 12),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                const Text('Мой аккаунт'),
+                                Text(access, style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
+                              ]))),
+                          ],
+                        )),
+                      ),
+                    ]),
+                  ),
+                ),
+                Expanded(key: const ValueKey('desktop-content'), child: _TabTransition(
+                  index: visible,
+                  child: _LazyIndexedStack(index: visible, builders: sectionBuilders),
+                )),
+              ])),
+              if (compact) ui.PokrovTabBar(current: ui.PokrovTab.values[tabIndex],
+                onSelect: (tab) => onSelected(tab.index)),
+            ]),
+          ));
+        }),
+      ),
+    );
+  }
+}
+
 class _MobileShell extends StatelessWidget {
   const _MobileShell({required this.selectedIndex, required this.tabIndex,
     required this.sectionBuilders, required this.onSelected, required this.onClosePage});
@@ -164,12 +259,12 @@ class _LazyIndexedStackState extends State<_LazyIndexedStack> {
         for (final entry in _children.indexed)
           Offstage(
             offstage: entry.$1 != widget.index,
-            child: TickerMode(
+            child: ExcludeFocus(excluding: entry.$1 != widget.index, child: TickerMode(
               enabled: entry.$1 == widget.index,
               child: RepaintBoundary(
                 child: entry.$2 ?? const SizedBox.shrink(),
               ),
-            ),
+            )),
           ),
       ],
     );

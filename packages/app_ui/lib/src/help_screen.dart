@@ -45,14 +45,11 @@ class HelpScreen extends StatelessWidget {
       if (onHistory != null) (Icons.history_rounded, 'История и скорость', 'Когда пропадало соединение, ярлыки', onHistory),
       if (onFeedback != null) (Icons.lightbulb_outline_rounded, 'Предложить идею', 'Идеи и замечания попадут команде', onFeedback),
     ];
-    return SafeArea(
-      bottom: false,
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(16, 12, 16, 112),
-        children: [
+    return PokrovPageColumns(
+        leading: [
           Text('Помощь', style: pokrovTextStyle(context, PokrovText.title), textScaler: pokrovTitleScaler(context)),
           SizedBox(height: 4),
-          Text('Сначала ответит ИИ-помощник. Если не поможет, позови человека.', style: pokrovTextStyle(context, PokrovText.body)),
+          Text('Выбери тему, чтобы спросить помощника, или напиши в поддержку.', style: pokrovTextStyle(context, PokrovText.body)),
           SizedBox(height: 14),
           PokrovCard(
             color: phase == ConnectionPhase.error ? PokrovColors.warnBg : PokrovColors.surface,
@@ -76,6 +73,8 @@ class HelpScreen extends StatelessWidget {
               ),
             ]),
           ],
+        ],
+        trailing: [
           if (rows.isNotEmpty) ...[
             SizedBox(height: 14),
             PokrovCard(child: Column(children: [
@@ -84,7 +83,6 @@ class HelpScreen extends StatelessWidget {
             ])),
           ],
         ],
-      ),
     );
   }
 }

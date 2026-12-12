@@ -659,6 +659,7 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
           onOpenHandoff: widget.onOpenHandoff, onPromoEvent: widget.onPromoEvent),
 
         onSend: (_) => unawaited(_sendMessage()),
+        retryLabel: _conversation.sendError != null ? 'Отправить сообщение снова' : 'Загрузить переписку',
         onRetry: _conversation.sendError != null ? () => unawaited(_sendMessage())
             : _conversation.lifecycle == SupportConversationLifecycle.offline ? _conversation.retry : null,
         onAssistant: widget.askAssistant == null ? null : () => unawaited(_openAssistantSheet()),
@@ -1073,6 +1074,7 @@ class _AssistantChatSheetState extends State<_AssistantChatSheet> {
     onSend: (_) => unawaited(_send()),
     onTopic: (topic) { _composer.text = topic; unawaited(_send()); },
     onHuman: _openHumanSupport,
+    retryLabel: 'Задать вопрос снова',
     onRetry: _failedQuestion == null || _thinking ? null : () => unawaited(_send(retryQuestion: _failedQuestion)),
     onAnswerAction: (key) {
       for (final message in _messages.reversed) {

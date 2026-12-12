@@ -10,11 +10,13 @@ import 'tokens.dart';
 ///
 /// connecting: an arc spins around the circle;
 /// on: the circle fills green and soft waves leave it;
-/// error: the ring turns amber and the label says «Повторить».
+/// error: the ring turns amber and the label names the action.
 /// With reduced motion the ring stays still. A holiday season adds its
 /// decoration around the ring; it is hidden on an error.
 class PokrovConnectButton extends StatefulWidget {
-  const PokrovConnectButton({super.key, required this.phase, required this.onPressed, this.diameter = 232, this.label});
+  const PokrovConnectButton({super.key, required this.phase, required this.onPressed, this.diameter = 232, this.label, this.onBanner = false});
+
+  final bool onBanner;
 
   final ConnectionPhase phase;
   final VoidCallback? onPressed;
@@ -82,8 +84,8 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
     final label = widget.label ?? switch (phase) {
       ConnectionPhase.off => 'Подключить',
       ConnectionPhase.connecting => 'Подключаемся…',
-      ConnectionPhase.on => 'Защищено',
-      ConnectionPhase.error => 'Повторить',
+      ConnectionPhase.on => 'Отключить',
+      ConnectionPhase.error => 'Подключиться снова',
     };
     final semantics = widget.label ?? switch (phase) {
       ConnectionPhase.off => 'Включить защиту',
@@ -95,7 +97,8 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
     final dark = Theme.of(context).brightness == Brightness.dark;
     PokrovSeasonButtonPainter? decor({bool face = false}) => season == null || error ? null
         : PokrovSeasonButtonPainter(season: season, phase: phase, dark: dark, clock: _season, face: face);
-    final iconColor = on ? pokrovOnAccent(context) : (error ? pokrovColor(context, PokrovColors.warnIcon) : pokrovColor(context, PokrovColors.accent));
+    final iconColor = widget.onBanner ? (error ? const Color(0xff923927) : const Color(0xff00774e))
+        : on ? pokrovOnAccent(context) : (error ? pokrovColor(context, PokrovColors.warnIcon) : pokrovColor(context, PokrovColors.accent));
 
     return SizedBox(
       width: ring,
@@ -110,8 +113,8 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
                 spin: _spin,
                 waves: _waves,
                 innerRadius: widget.diameter / 2,
-                accent: pokrovColor(context, PokrovColors.accent),
-                track: pokrovColor(context, PokrovColors.track),
+                accent: widget.onBanner ? Colors.white70 : pokrovColor(context, PokrovColors.accent),
+                track: widget.onBanner ? Colors.white24 : pokrovColor(context, PokrovColors.track),
               ),
             ),
           ),
@@ -128,7 +131,7 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
               height: widget.diameter,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: on ? pokrovColor(context, PokrovColors.accent) : pokrovColor(context, PokrovColors.surface),
+                color: widget.onBanner ? Colors.white : on ? pokrovColor(context, PokrovColors.accent) : pokrovColor(context, PokrovColors.surface),
                 boxShadow: [
                   BoxShadow(
                     color: on ? pokrovColor(context, PokrovColors.accent).withValues(alpha: 0.35) : Color(0x1F103D2E),
@@ -153,7 +156,7 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
                             duration: PokrovMotion.quick,
                             transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
                             child: Icon(
-                              Icons.power_settings_new_rounded,
+                              error && label.contains('снова') ? Icons.refresh_rounded : Icons.power_settings_new_rounded,
                               key: ValueKey(iconColor),
                               size: widget.diameter * 0.23,
                               color: iconColor,
@@ -164,15 +167,17 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
                             duration: PokrovMotion.state,
                             style: TextStyle(
                               fontFamily: pokrovFontFamily,
-                              fontSize: widget.diameter * 0.09,
+                              fontSize: widget.onBanner ? 15 : widget.diameter * 0.09,
                               fontWeight: FontWeight.w800,
-                              color: on ? pokrovOnAccent(context) : pokrovColor(context, PokrovColors.ink),
+                              color: widget.onBanner ? const Color(0xff093729)
+                                  : on ? pokrovOnAccent(context) : pokrovColor(context, PokrovColors.ink),
                             ),
                             // Large text shrinks the label to fit the circle
                             // instead of breaking the word.
                             child: ConstrainedBox(
                               constraints: BoxConstraints(maxWidth: widget.diameter * 0.8),
-                              child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1)),
+                              child: FittedBox(fit: BoxFit.scaleDown,
+                                child: Text(label.replaceFirst(' снова', '\nснова'), textAlign: TextAlign.center, maxLines: 2)),
                             ),
                           ),
                         ],

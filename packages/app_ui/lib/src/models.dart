@@ -98,6 +98,8 @@ class LocationServerOption {
     required this.state,
     this.detail,
     this.selected = false,
+    this.connected = false,
+    this.pingMs,
     this.onTap,
   });
 
@@ -106,6 +108,8 @@ class LocationServerOption {
   final LocationServerState state;
   final String? detail;
   final bool selected;
+  final bool connected;
+  final int? pingMs;
   final VoidCallback? onTap;
 }
 

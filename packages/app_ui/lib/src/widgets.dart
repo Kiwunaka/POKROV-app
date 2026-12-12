@@ -3,7 +3,42 @@ import 'package:flutter/material.dart';
 
 import 'tokens.dart';
 
-/// White rounded card with the hairline border used everywhere in the frame.
+/// Groups that belong together stay in reading order on compact screens.
+/// Desktop panes scroll independently so the primary action stays visible.
+class PokrovPageColumns extends StatelessWidget {
+  const PokrovPageColumns({super.key, required this.leading, required this.trailing,
+    this.wideLeading = const [], this.wideTrailing, this.leadingFlex = 5});
+  final List<Widget> leading;
+  final List<Widget> trailing;
+  final List<Widget> wideLeading;
+  final List<Widget>? wideTrailing;
+  final int leadingFlex;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    bottom: false,
+    child: LayoutBuilder(builder: (context, size) {
+      final split = size.maxWidth >= (MediaQuery.textScalerOf(context).scale(16) > 24 ? 1000 : 780);
+      if (!split) return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 112),
+        children: [...leading, ...trailing],
+      );
+      return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(flex: leadingFlex, child: ListView(
+          primary: false,
+          padding: const EdgeInsets.fromLTRB(26, 24, 12, 30),
+          children: [...leading, ...wideLeading],
+        )),
+        Expanded(flex: 11 - leadingFlex, child: ListView(
+          primary: false,
+          padding: const EdgeInsets.fromLTRB(12, 24, 26, 30),
+          children: wideTrailing ?? trailing,
+        )),
+      ]);
+    }),
+  );
+}
+
 class PokrovCard extends StatelessWidget {
   const PokrovCard({super.key, required this.child, this.padding = const EdgeInsets.symmetric(horizontal: 16), this.color = PokrovColors.surface, this.borderColor = PokrovColors.line, this.radius = PokrovRadii.card});
 

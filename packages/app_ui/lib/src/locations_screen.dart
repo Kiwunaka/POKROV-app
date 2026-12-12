@@ -10,7 +10,9 @@ import 'widgets.dart';
 class LocationsScreen extends StatelessWidget {
   const LocationsScreen({super.key, required this.data, required this.onAuto, required this.onSelect,
     this.onRefresh, this.refreshing = false, this.onSelectConnection, this.selectedConnectionLabel,
-    this.onMtsBridge, this.mtsBridgeRunning = false, this.onBack});
+    this.onMtsBridge, this.mtsBridgeRunning = false, this.onBack, this.busy = false});
+
+  final bool busy;
 
   final LocationsViewData data;
   final VoidCallback? onAuto;
@@ -26,7 +28,6 @@ class LocationsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auto = data.selectedCode == null;
-    final hasCountryRow = data.countries.any((country) => country.code == data.selectedCode);
     final protocolTile = onSelectConnection == null ? null : ConnectionChoiceTile(
       key: const ValueKey('locations-select-connection'),
       title: 'Протокол',
@@ -52,7 +53,7 @@ class LocationsScreen extends StatelessWidget {
               ),
             ],
           ),
-          SizedBox(height: 12),
+          const SizedBox(height: 12),
           Semantics(
             key: ValueKey('locations-auto-section'),
             selected: auto,
@@ -87,36 +88,10 @@ class LocationsScreen extends StatelessWidget {
               ),
             ),
           ),
-          if (protocolTile != null && !hasCountryRow)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: protocolTile,
-            ),
-          SectionLabel('Или выбери страну'),
-          if (data.notice != null) Padding(padding: EdgeInsets.only(bottom: 12), child: Text(data.notice!, style: pokrovTextStyle(context, PokrovText.caption))),
-          PokrovCard(
-            padding: EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-            child: Column(
-              children: [
-                for (final (i, c) in data.countries.indexed) ...[
-                  _CountryRow(
-                    country: c,
-                    selected: c.code == data.selectedCode,
-                    divider: c.servers.isEmpty && i < data.countries.length - 1 &&
-                        (protocolTile == null || c.code != data.selectedCode),
-                    onTap: () => onSelect(c.code),
-                  ),
-                  if (protocolTile != null && c.code == data.selectedCode)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 14, bottom: 10),
-                      child: protocolTile,
-                    ),
-                  for (final server in c.servers) _ServerStatusRow(server: server),
-                  if (c.servers.isNotEmpty && i < data.countries.length - 1)
-                    Divider(height: 1, color: pokrovColor(context, PokrovColors.line)),
-                ],
-              ],
-            ),
+          _Countries(
+            data: data,
+            protocol: protocolTile,
+            onSelect: busy ? null : onSelect,
           ),
           if (onMtsBridge != null)
             TextButton.icon(
@@ -133,49 +108,174 @@ class LocationsScreen extends StatelessWidget {
   }
 }
 
-class _CountryRow extends StatelessWidget {
-  const _CountryRow({required this.country, required this.selected, required this.divider, required this.onTap});
+/// Recent and selected countries use the same availability and selection
+/// handlers as the full picker. A refresh never selects a country.
+class QuickCountries extends StatelessWidget {
+  const QuickCountries({super.key, required this.data, required this.recent,
+    required this.onAuto, required this.onOpen, required this.onSelect,
+    required this.connected});
 
-  final CountryOption country;
-  final bool selected;
-  final bool divider;
-  final VoidCallback onTap;
+  final LocationsViewData data;
+  final Set<String> recent;
+  final VoidCallback? onAuto;
+  final VoidCallback onOpen;
+  final ValueChanged<String>? onSelect;
+  final bool connected;
 
   @override
   Widget build(BuildContext context) {
-    final ping = country.pingMs;
-    final fast = ping != null && ping < 60;
-    return Semantics(
-      key: ValueKey('locations-country-${country.code}'),
-      selected: selected,
-      button: true,
-      child: InkWell(
-        onTap: country.available ? onTap : null,
-        child: Container(
-          constraints: BoxConstraints(minHeight: 64),
-          padding: EdgeInsets.symmetric(vertical: 6),
-          decoration: BoxDecoration(border: divider ? Border(bottom: BorderSide(color: pokrovColor(context, PokrovColors.line))) : null),
-          child: Row(
-            children: [
-              FlagTile(code: country.code, size: 40),
-              SizedBox(width: 14),
-              Expanded(child: Text(country.name, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600))),
-              if (ping != null) Container(width: 8, height: 8, decoration: BoxDecoration(color: fast ? pokrovColor(context, PokrovColors.connected) : pokrovColor(context, PokrovColors.warnDot), shape: BoxShape.circle)),
-              if (ping != null) SizedBox(width: 6),
-              if (ping != null || !country.available) Text(
-                !country.available ? 'Недоступна' : '$ping мс',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: pokrovColor(context, PokrovColors.soft), fontFeatures: [FontFeature.tabularFigures()]),
-              ),
-              SizedBox(width: 8),
-              SelectionCheck(visible: selected),
-            ],
-          ),
+    final available = {for (final c in data.countries) if (c.available) c.code: c};
+    final codes = {...recent.where(available.containsKey), ...available.keys}.take(3);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(child: Text('Страна', style: pokrovTextStyle(context, PokrovText.heading),
+          textScaler: pokrovTitleScaler(context))),
+        TextButton(onPressed: onOpen, key: const ValueKey('all-countries'), child: const Row(
+          mainAxisSize: MainAxisSize.min, children: [Text('Все страны'), Icon(Icons.chevron_right_rounded, size: 20)])),
+      ]),
+      _CountryRow(selected: data.selectedCode == null, onTap: onAuto),
+      for (final code in codes)
+        _CountryRow(country: available[code], selected: data.selectedCode == code,
+          onTap: onSelect == null ? null : () => onSelect!(code)),
+      const SizedBox(height: 8),
+      Text(data.notice ?? (connected ? 'При смене страны VPN переподключится.'
+          : 'Выбор сохранится до подключения.'),
+        style: pokrovTextStyle(context, PokrovText.caption)),
+    ]);
+  }
+}
+
+class _Countries extends StatefulWidget {
+  const _Countries({required this.data, required this.protocol, required this.onSelect});
+  final LocationsViewData data;
+  final Widget? protocol;
+  final ValueChanged<String>? onSelect;
+
+  @override
+  State<_Countries> createState() => _CountriesState();
+}
+
+class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMixin {
+  final _query = TextEditingController();
+  final _expanded = <String>{};
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final data = widget.data;
+    final query = _query.text.trim().toLowerCase();
+    final selected = data.selectedCode;
+    final countries = data.countries.where((c) =>
+        c.name.toLowerCase().contains(query) || c.code.toLowerCase() == query).toList();
+    final many = MediaQuery.textScalerOf(context).scale(16) > 20;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (widget.protocol != null && !data.countries.any((c) => c.code == selected))
+        Padding(padding: const EdgeInsets.only(top: 10), child: widget.protocol),
+      if (data.notice case final notice?) Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Text(notice, style: pokrovTextStyle(context, PokrovText.caption))),
+      Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: TextField(
+        key: const ValueKey('country-search'), controller: _query,
+        onChanged: (_) => setState(() {}),
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          hintText: 'Найти страну', prefixIcon: const Icon(Icons.search_rounded),
+          suffixIcon: _query.text.isEmpty ? null : IconButton(
+            tooltip: 'Очистить поиск', icon: const Icon(Icons.close_rounded),
+            onPressed: () => setState(_query.clear)),
+          filled: true, fillColor: pokrovColor(context, PokrovColors.chip),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
         ),
+      )),
+      if (countries.isEmpty && query.isNotEmpty)
+        const Text('Такой страны нет в списке. Проверь название или очисти поиск.'),
+      if (countries.isNotEmpty) PokrovCard(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Column(children: [
+          for (final (i, c) in countries.indexed) ...[
+            if (i > 0) Divider(height: 1, color: pokrovColor(context, PokrovColors.line)),
+            Builder(builder: (context) {
+              final row = _CountryRow(country: c, selected: c.code == selected,
+                onTap: !c.available || widget.onSelect == null ? null : () => widget.onSelect!(c.code));
+              if (c.servers.isEmpty) return row;
+              final open = _expanded.contains(c.code);
+              final count = c.servers.length;
+              final word = count % 100 >= 11 && count % 100 <= 14 ? 'серверов'
+                  : switch (count % 10) { 1 => 'сервер', 2 || 3 || 4 => 'сервера', _ => 'серверов' };
+              final toggle = Semantics(expanded: open, label: c.name, child: TextButton(
+                key: ValueKey('expand-servers-${c.code}'),
+                onPressed: () => setState(() {
+                  if (open) { _expanded.remove(c.code); } else { _expanded.add(c.code); }
+                }),
+                style: TextButton.styleFrom(minimumSize: const Size(48,48),
+                  padding: const EdgeInsets.symmetric(horizontal: 6), textStyle: const TextStyle(fontSize: 13)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(child: Text('$count $word')),
+                  Icon(open ? Icons.expand_less : Icons.expand_more, size: 18),
+                ]),
+              ));
+              if (many || MediaQuery.sizeOf(context).width < 370) {
+                return Column(children: [row, Align(alignment: Alignment.centerRight, child: toggle)]);
+              }
+              return Row(children: [Expanded(child: row), toggle]);
+            }),
+            if (widget.protocol != null && c.code == selected)
+              Padding(padding: const EdgeInsets.only(left: 14, bottom: 10), child: widget.protocol),
+            if (_expanded.contains(c.code))
+              for (final server in c.servers) _ServerStatusRow(server: server),
+          ],
+        ]),
+      ),
+    ]);
+  }
+}
+
+class _CountryRow extends StatelessWidget {
+  const _CountryRow({this.country, required this.selected, required this.onTap});
+  final CountryOption? country;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = country;
+    final ping = c?.pingMs;
+    return Semantics(
+      key: ValueKey(c == null ? 'quick-auto' : 'locations-country-${c.code}'),
+      selected: selected, button: true, enabled: onTap != null,
+      child: Material(
+        color: selected ? pokrovColor(context, PokrovColors.accentSoft) : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: onTap, child: Container(
+          constraints: const BoxConstraints(minHeight: 50),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          child: Row(children: [
+            FlagTile(code: c?.code, size: 32),
+            const SizedBox(width: 9),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(c?.name ?? 'Авто', style: TextStyle(fontSize: 16,
+                fontWeight: selected ? FontWeight.w800 : FontWeight.w600)),
+              if (c == null || !c.available || ping != null)
+                Text(c == null ? 'POKROV выберет страну' : !c.available ? 'Недоступна' : '$ping мс',
+                  style: pokrovTextStyle(context, PokrovText.caption)),
+            ])),
+            if (selected) Icon(Icons.check_rounded, color: pokrovColor(context, PokrovColors.accent), size: 20),
+          ]),
+        )),
       ),
     );
   }
 }
-
 class _ServerStatusRow extends StatelessWidget {
   const _ServerStatusRow({required this.server});
 
@@ -207,7 +307,10 @@ class _ServerStatusRow extends StatelessWidget {
                   children: [
                     Text(server.name, style: const TextStyle(fontWeight: FontWeight.w600)),
                     Text(
-                      server.detail == null ? label : '$label · ${server.detail}',
+                      [if (server.connected) 'Подключён' else if (server.selected) 'Выбран',
+                       if (!server.connected || server.state != LocationServerState.operational) label,
+                       if (server.detail != null) server.detail!,
+                       if (server.pingMs != null) '${server.pingMs} мс'].join(' · '),
                       style: pokrovTextStyle(context, PokrovText.caption),
                     ),
                   ],

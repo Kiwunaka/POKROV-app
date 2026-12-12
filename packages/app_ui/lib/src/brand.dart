@@ -2,6 +2,59 @@ import 'package:flutter/material.dart';
 
 import 'tokens.dart';
 
+/// Shared treatment for the primary action on the current screen.
+class PokrovBanner extends StatelessWidget {
+  const PokrovBanner({super.key, required this.child, this.warning = false, this.connected = false});
+
+  final Widget child;
+  final bool warning;
+  final bool connected;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(26),
+    child: AnimatedContainer(
+      duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : PokrovMotion.quick,
+      decoration: BoxDecoration(gradient: RadialGradient(
+        center: const Alignment(1.02, .94),
+        radius: 2.4,
+        colors: warning
+            ? const [Color(0xffedb59b), Color(0xff9f4d38), Color(0xff6a3027), Color(0xff381d21)]
+            : connected
+                ? const [Color(0xffbbffe0),Color(0xff19bb7f),Color(0xff006044),Color(0xff003524)]
+                : const [Color(0xffadf1d8),Color(0xff259f7e),Color(0xff005145),Color(0xff062f28)],
+        stops: const [0, .22, .58, 1],
+        transform: const GradientRotation(.03),
+      )),
+      child: CustomPaint(painter: const _SilkPainter(), child: Material(
+        type: MaterialType.transparency, child: child,
+      )),
+    ),
+  );
+}
+
+class _SilkPainter extends CustomPainter {
+  const _SilkPainter();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final paint = Paint()..style = PaintingStyle.stroke..strokeWidth = .85;
+    for (var n = 0; n < 28; n++) {
+      final t = n/28;
+      paint.color = Colors.white.withValues(alpha: .046 + t * .16);
+      canvas.drawPath(Path()..moveTo(0,h*(.50 + t*.25))
+        ..cubicTo(.4*w,h*(.37+t),.47*w,h*(1.68-t*.35),1.04*w,h*(.24+t*.68)),paint);
+    }
+    canvas.drawRect(Offset.zero & size, Paint()..shader = const LinearGradient(
+      colors: [Color(0x70002820), Color(0x5200291f), Colors.transparent],
+      stops: [0,.49,.79],
+    ).createShader(Offset.zero & size));
+  }
+  @override
+  bool shouldRepaint(_SilkPainter oldDelegate) => false;
+}
+
 /// The POKROV mark from the brand assets (the same file the app ships).
 class PokrovMark extends StatelessWidget {
   const PokrovMark({super.key, this.size = 30, this.color});

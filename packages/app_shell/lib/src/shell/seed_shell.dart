@@ -1,5 +1,8 @@
 part of pokrov_app_shell;
 
+bool _useDesktopLayout(HostPlatform host) => !pokrovPrivateClient &&
+    const {HostPlatform.windows, HostPlatform.macos, HostPlatform.linux}.contains(host);
+
 class PokrovSeedApp extends StatefulWidget {
   const PokrovSeedApp({
     super.key,
@@ -156,7 +159,8 @@ class _PokrovSeedAppState extends State<PokrovSeedApp> with WidgetsBindingObserv
       debugShowCheckedModeBanner: false,
       builder: (context, child) => PokrovAppMotionGate(
         child: ColoredBox(color: Theme.of(context).scaffoldBackgroundColor,
-          child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 480),
+          child: Center(child: ConstrainedBox(constraints: BoxConstraints(
+            maxWidth: _useDesktopLayout(widget.appContext.hostPlatform) ? double.infinity : 480),
             child: child ?? const SizedBox.shrink()))),
       ),
       scrollBehavior: const PokrovScrollBehavior(),
@@ -594,6 +598,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   /// Tab that a full-screen page (country, route) returns to.
   int _pageReturnIndex = 0;
+  FocusNode? _pageOrigin;
+  bool get _desktop => _useDesktopLayout(widget.appContext.hostPlatform);
   int _rulesExpertRequest = 0;
   List<String>? _homeTiles;
   bool _localDpiApplying = false;
@@ -944,6 +950,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     if (!mounted || !_firstSessionCoordinator.isReady) {
       return;
     }
+    if (_desktop) unawaited(_refreshLocationsCatalog());
     await _refreshAccountSummary();
     await _reportClientOpenOnce();
     await _reportEstablishedFirstSession(includeHome: true);
@@ -1262,7 +1269,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     setState(() => _homeTiles = tiles);
   }
 
-  void _closePage() => _selectTab(SeedTab.values[_pageReturnIndex]);
+  void _closePage() {
+    final origin = _pageOrigin;
+    _selectTab(SeedTab.values[_pageReturnIndex]);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && origin?.context != null && origin!.canRequestFocus) origin.requestFocus();
+    });
+  }
 
   void _openRulesPage({bool expert = false}) {
     if (expert) _rulesExpertRequest++;
@@ -1275,6 +1288,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     setState(() {
       if (tab.index >= SeedTab.locations.index && _selectedIndex < SeedTab.locations.index) {
         _pageReturnIndex = _selectedIndex;
+        if (_desktop) _pageOrigin = FocusManager.instance.primaryFocus;
       }
       _selectedIndex = tab.index;
     });
@@ -3174,6 +3188,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     await _toggleRuntime();
   }
 
+  bool get _dnsOnly => _connectionManager._smartAccessRouteProfile?.policy.vpnAvailable == false &&
+      _runtimeSnapshot?.effectiveProfileDigest == _connectionManager._smartAccessRouteProfile?.digest;
+
   void _openProtectionCenter({bool technical = false}) {
     PokrovHaptics.tap();
     showModalBottomSheet<void>(
@@ -3191,8 +3208,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         retainsProtection: () => _connectionManager.retainsProtection,
         connectionPath: () => _currentConnectionPath,
         connectionSpeed: _connectionSpeed,
-        dnsOnly: () => _connectionManager._smartAccessRouteProfile?.policy.vpnAvailable == false &&
-            _runtimeSnapshot?.effectiveProfileDigest == _connectionManager._smartAccessRouteProfile?.digest,
+        dnsOnly: () => _dnsOnly,
         confirmedLocationLabel: () =>
             _runtimeSnapshot?.isCleanlyHealthy == true && _activeNodeCode.isNotEmpty
                 ? _locationLabelForNodeCode(
@@ -4227,8 +4243,15 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final whitelist = whitelistProfile(_clientExperience.preferredCandidateRef);
     final supportsWhitelist = const {HostPlatform.android, HostPlatform.windows}
         .contains(widget.appContext.hostPlatform);
-    final sectionBuilders = <WidgetBuilder>[
+    late final List<WidgetBuilder> sectionBuilders;
+    sectionBuilders = <WidgetBuilder>[
       (context) => _QuickConnectSection(
+            desktop: _desktop,
+            dnsOnly: _dnsOnly,
+            locations: _desktop ? sectionBuilders[SeedTab.locations.index](context) : null,
+            locationsOpen: _selectedIndex == SeedTab.locations.index && _pageReturnIndex == 0,
+            countryCode: selectedCountry,
+            routeLabel: _routeModeShortLabel(_selectedRouteMode),
             tiles: _homeTileViews(context, selectedCountry),
             onEditTiles: () => _openHomeTilesSheet(context),
             autoWhitelistEnabled: supportsWhitelist ? _clientExperience.autoWhitelistEnabled : null,
@@ -4418,6 +4441,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onCancelPairingCode: _cancelDevicePairingCode,
           ),
       (context) => _LocationsSection(
+            onShowAll: _desktop && _selectedIndex == SeedTab.protection.index
+                ? protectionIntents.openLocations : null,
+            activeNode: connectionPresentation.isVerified ? _activeNodeCode : '',
             appContext: widget.appContext,
             interfaceMode: _clientExperience.interfaceMode,
             onEnableManualConnection: () => _connectionManager.setInterfaceMode(PokrovInterfaceMode.advanced),
@@ -4503,12 +4529,18 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ??
         WidgetsBinding.instance.platformDispatcher.accessibilityFeatures
             .disableAnimations;
-    final shell = _MobileShell(
-      selectedIndex: _selectedIndex,
-      tabIndex: _selectedIndex < SeedTab.locations.index ? _selectedIndex : _pageReturnIndex,
-      sectionBuilders: sectionBuilders,
-      onSelected: (index) => _selectTab(SeedTab.values[index]),
-      onClosePage: _closePage,
+    final tabIndex = _selectedIndex < SeedTab.locations.index ? _selectedIndex : _pageReturnIndex;
+    void select(int index) => _selectTab(SeedTab.values[index]);
+    final shell = _desktop ? _DesktopShell(
+      selectedIndex: _selectedIndex, tabIndex: tabIndex, sectionBuilders: sectionBuilders,
+      onSelected: select, onClosePage: _closePage, onNotifications: _openNotificationsInbox,
+      unread: _notificationsUnread,
+      access: _accountSessionCoordinator.loginRecoveryRequired ? 'Восстановить вход'
+          : _accessShortValue(widget.appContext, _bonusSummary,
+              _accountSessionCoordinator.freeProfileAccessForDisplay, _subscriptionInfo),
+    ) : _MobileShell(
+      selectedIndex: _selectedIndex, tabIndex: tabIndex, sectionBuilders: sectionBuilders,
+      onSelected: select, onClosePage: _closePage,
     );
     final supportModeView = _supportModeController.view;
     final shellWithSupportMode = supportModeView.active
@@ -4565,7 +4597,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                   child: SafeArea(
                     child: Stack(
                       children: [
-                        Positioned.fill(child: shellWithSupportMode),
+                        Positioned.fill(child: ExcludeFocus(
+                          excluding: _firstLaunchStep != _FirstLaunchStep.ready,
+                          child: shellWithSupportMode,
+                        )),
                         // Welcome Handover: the gate leaves with a fade and a
                         // gentle 1.02 scale while the home reveal rises under
                         // it — onboarding hands over instead of hard-cutting.

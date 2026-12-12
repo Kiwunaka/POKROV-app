@@ -328,7 +328,7 @@ class ConnectionPresentation {
       ConnectionExperiencePhase.disconnecting => 'Отключаем…',
       ConnectionExperiencePhase.reconnecting => 'Переподключаем…',
       ConnectionExperiencePhase.blocked => 'Пока недоступно',
-      ConnectionExperiencePhase.failed => 'Повторить',
+      ConnectionExperiencePhase.failed => 'Подключиться снова',
     };
     final actionEnabled = canCancelConnect || retainedFailure ? true : switch (phase) {
       ConnectionExperiencePhase.idle ||

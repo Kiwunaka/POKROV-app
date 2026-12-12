@@ -312,6 +312,8 @@ void _showDevicesSheet(
 
 class _DevicesSheet extends StatefulWidget {
   const _DevicesSheet({
+    super.key,
+    this.embedded = false,
     required this.onFetchDevices,
     required this.onRevokeDevice,
     required this.onIssuePairingCode,
@@ -319,6 +321,7 @@ class _DevicesSheet extends StatefulWidget {
   });
 
   final Future<ClientDeviceList> Function() onFetchDevices;
+  final bool embedded;
   final Future<bool> Function(String deviceId) onRevokeDevice;
   final Future<ClientDevicePairingCode> Function() onIssuePairingCode;
   final Future<bool> Function(String pairingId) onCancelPairingCode;
@@ -489,10 +492,11 @@ class _DevicesSheetState extends State<_DevicesSheet> {
       top: false,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+          maxHeight: widget.embedded ? double.infinity : MediaQuery.sizeOf(context).height * 0.8,
         ),
         child: SingleChildScrollView(
           key: const ValueKey('profile-devices-sheet'),
+          primary: false,
           padding: const EdgeInsets.fromLTRB(22, 4, 22, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -501,7 +505,7 @@ class _DevicesSheetState extends State<_DevicesSheet> {
               Text('Устройства', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
               Text(
-                'Сеансы, где выполнен вход в твой аккаунт POKROV.',
+                'Здесь видны устройства, на которых ты вошёл в POKROV.',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: tokens.muted,
                       height: 1.35,
@@ -526,7 +530,7 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Одноразовый код на 10 минут. Для Android TV его можно ввести вручную.',
+                            'Введи одноразовый код на новом устройстве. Он действует 10 минут.',
                             style:
                                 Theme.of(context).textTheme.bodySmall?.copyWith(
                                       color: tokens.muted,
@@ -549,7 +553,7 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                                     ),
                                   )
                                 : const Icon(Icons.add_link_rounded),
-                            label: const Text('Создать код'),
+                            label: const Text('Получить код для входа'),
                           ),
                         ],
                       )
@@ -638,7 +642,7 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                         TextButton(
                           key: const ValueKey('profile-devices-retry'),
                           onPressed: _reload,
-                          child: const Text('Повторить'),
+                          child: const Text('Загрузить устройства'),
                         ),
                       ],
                     );

@@ -30,6 +30,7 @@ class PokrovDesktopSidebar extends StatelessWidget {
     this.versionLabel = '',
     this.betaLabel = '',
     this.brandMarkAssetName = PokrovBrandAssets.mark,
+    this.footer,
     super.key,
   }) : assert(destinations.isNotEmpty);
 
@@ -46,6 +47,7 @@ class PokrovDesktopSidebar extends StatelessWidget {
   final String versionLabel;
   final String betaLabel;
   final String brandMarkAssetName;
+  final Widget? footer;
 
   Key get effectiveKey => key ?? (collapsed ? iconRailKey : expandedKey);
 
@@ -54,7 +56,6 @@ class PokrovDesktopSidebar extends StatelessWidget {
     final width = collapsed ? 72.0 : 224.0;
     final tokens = PokrovPalette.of(context);
     return SizedBox(
-      key: effectiveKey,
       width: drawer ? 224 : width,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -63,10 +64,13 @@ class PokrovDesktopSidebar extends StatelessWidget {
           collapsed ? 10 : 18,
           18,
         ),
-        child: Column(
-          crossAxisAlignment:
-              collapsed ? CrossAxisAlignment.center : CrossAxisAlignment.start,
-          children: [
+        child: CustomScrollView(
+          primary: false,
+          slivers: [
+          SliverToBoxAdapter(child: Align(
+            key: effectiveKey,
+            alignment: collapsed ? Alignment.center : Alignment.centerLeft,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (collapsed)
               PokrovBrandMark(size: 32, assetName: brandMarkAssetName)
             else ...[
@@ -85,8 +89,10 @@ class PokrovDesktopSidebar extends StatelessWidget {
                 ),
             ],
             const SizedBox(height: 28),
+            ]),
+          )),
             for (final entry in destinations.indexed)
-              _PokrovSidebarItem(
+              SliverToBoxAdapter(child: _PokrovSidebarItem(
                 itemKey: entry.$2.itemKey,
                 index: entry.$1,
                 selectedIndex: selectedIndex,
@@ -95,8 +101,11 @@ class PokrovDesktopSidebar extends StatelessWidget {
                 label: entry.$2.label,
                 onSelected: onSelected,
                 collapsed: collapsed,
-              ),
-            const Spacer(),
+              )),
+          SliverFillRemaining(hasScrollBody: false, child: Align(
+            alignment: Alignment.bottomLeft,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (footer != null) footer!,
             if (collapsed && betaLabel.trim().isNotEmpty)
               Icon(
                 Icons.info_outline_rounded,
@@ -109,6 +118,8 @@ class PokrovDesktopSidebar extends StatelessWidget {
                 icon: Icons.info_outline_rounded,
                 tone: PokrovStatusTone.muted,
               ),
+            ]),
+          )),
           ],
         ),
       ),
@@ -260,7 +271,7 @@ class _PokrovSidebarItemState extends State<_PokrovSidebarItem> {
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context)
                                 .textTheme
-                                .labelLarge
+                                .titleMedium
                                 ?.copyWith(
                                   color: selected ? tokens.ink : tokens.muted,
                                   fontWeight: FontWeight.w600,
