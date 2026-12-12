@@ -62,7 +62,7 @@ void main() {
           expect(tester.widget<CustomPaint>(find.byKey(const ValueKey('season-decor'))).painter, isNotNull);
         }
         expect(find.text('Отключить'), findsOneWidget);
-        expect(find.text('Защищено · Германия'), findsOneWidget);
+        expect(find.text('VPN подключён'), findsOneWidget);
       });
     }
   }
@@ -89,7 +89,7 @@ void main() {
     expect(fade.opacity, 0);
     expect(find.text('Не получилось подключиться'), findsOneWidget);
     expect(find.textContaining('Подключиться'), findsOneWidget);
-    expect(find.text('Не получилось'), findsOneWidget);
+    expect(find.text('VPN не подключён'), findsOneWidget);
     expect(tester.binding.transientCallbackCount, 0);
   });
 
@@ -114,14 +114,14 @@ void main() {
 
   testWidgets('the off status stays readable in the dark theme', (tester) async {
     await _pumpHome(tester, season: PokrovSeason.victoryDay, brightness: Brightness.dark);
-    final color = tester.widget<Text>(find.text('Защита выключена')).style!.color!;
-    expect(_contrast(color, const Color(0xFF26322B)), greaterThanOrEqualTo(4.5));
+    final color = tester.widget<Text>(find.text('VPN выключен')).style!.color!;
+    expect(_contrast(color, const Color(0xff005145)), greaterThanOrEqualTo(4.5));
   });
 
   testWidgets('status and connect stay tappable over the decoration', (tester) async {
     var toggles = 0, statuses = 0;
     await _pumpHome(tester, season: PokrovSeason.aprilFools, onToggle: () => toggles++, onStatus: () => statuses++);
-    await tester.tap(find.text('Защита выключена'));
+    await tester.tap(find.text('VPN выключен'));
     await tester.tap(find.text('Подключить'));
     expect(statuses, 1);
     expect(toggles, 1);
@@ -132,7 +132,7 @@ void main() {
       for (final phase in [ConnectionPhase.off]) {
         await _pumpHome(tester, season: season, phase: phase, textScale: 2);
         expect(tester.takeException(), isNull, reason: '${season.name} ${phase.name}');
-        expect(find.text(phase == ConnectionPhase.off ? 'Защита выключена' : 'Защищено · Германия'), findsOneWidget);
+        expect(find.text(phase == ConnectionPhase.off ? 'VPN выключен' : 'VPN подключён'), findsOneWidget);
       }
     }
   });

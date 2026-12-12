@@ -4203,8 +4203,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final transportCatalog = _connectionManager.transportCatalog;
     final preferredCandidate = transportCatalog?.candidates.where((candidate) =>
         candidate.candidateRef == _clientExperience.preferredCandidateRef).firstOrNull;
-    final selectedCountry = preferredCandidate?.nodeCountryCode(transportCatalog!.candidates)
+    final chosenCountry = preferredCandidate?.nodeCountryCode(transportCatalog!.candidates)
         ?? _clientExperience.preferredCountryCode;
+    final selectedCountry = connectionPresentation.isVerified
+        ? _locationsCatalog?.countries.where((country) => country.cities.any((city) =>
+            city.code == _activeNodeCode)).firstOrNull?.code ??
+            _connectionManager.materialCandidate?.countryCode ?? ''
+        : chosenCountry;
     final whitelist = whitelistProfile(_clientExperience.preferredCandidateRef);
     final supportsWhitelist = const {HostPlatform.android, HostPlatform.windows}
         .contains(widget.appContext.hostPlatform);
@@ -4463,7 +4468,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             selectedAppIds: draft.apps,
             routingPreferences: draft.routing,
             onRouteModeSelected: _connectionManager.stageRoute,
-            onSelectedAppsAdded: _connectionManager.stageApps,
+            onSelectedAppsAdded: (ids) => _connectionManager.stageApps(ids,
+              replace: widget.appContext.hostPlatform == HostPlatform.android),
             onSelectedAppRemoved: _connectionManager.unstageApp,
             onRuAppPresetApplied: _applyRuAppPreset,
             loadVerifiedCatalogApps: _routingCatalogEnabled && widget.appContext.hostPlatform == HostPlatform.android

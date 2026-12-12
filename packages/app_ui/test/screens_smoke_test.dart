@@ -55,9 +55,9 @@ void main() {
       );
       expect(find.text('POKROV VPN'), findsOneWidget);
       expect(find.text('Маршрут'), findsOneWidget);
-      expect(find.text('Изменить виджеты'), findsOneWidget);
+      expect(find.byTooltip('Изменить виджеты'), findsOneWidget);
       expect(find.text('Не получилось подключиться'), phase == ConnectionPhase.error ? findsOneWidget : findsNothing);
-      expect(find.text('Защищено · Германия'), phase == ConnectionPhase.on ? findsOneWidget : findsNothing);
+      expect(find.text('VPN подключён'), phase == ConnectionPhase.on ? findsOneWidget : findsNothing);
     });
   }
 
@@ -79,14 +79,14 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Подключаемся'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('home-status')), matching: find.text('Подключаемся…')), findsOneWidget);
 
     phase.value = ConnectionPhase.off;
     await tester.pump();
 
     expect(find.text('Подключить'), findsOneWidget);
-    expect(find.text('Защита выключена'), findsOneWidget);
-    expect(find.text('Подключаемся'), findsNothing);
+    expect(find.text('VPN выключен'), findsOneWidget);
+    expect(find.text('Подключаемся…'), findsNothing);
   });
 
   testWidgets('connected button stops requesting frames after its pulses', (tester) async {
@@ -119,6 +119,8 @@ void main() {
         data: PokrovSampleData.home(phase: ConnectionPhase.off, tiles: _tiles(warp: true, onWarp: () => flips++)),
         onToggle: _noop, onOpenStatus: _noop, onOpenAccess: _noop,
       ));
+      await tester.ensureVisible(find.text('WARP'));
+      await tester.pump();
       await tester.tap(find.text('WARP'));
       expect(flips, 1);
       final node = tester.getSemantics(find.byKey(const ValueKey('home-tile-warp')));

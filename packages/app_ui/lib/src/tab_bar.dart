@@ -10,7 +10,7 @@ const pokrovTabs = <(PokrovTab, String, IconData, IconData)>[
   (PokrovTab.settings, 'Настройки', Icons.settings_outlined, Icons.settings_rounded),
 ];
 
-/// Floating bottom bar: «Защита · Доступ · Помощь · Настройки».
+/// The opaque edge keeps scrolling content out from under the labels.
 class PokrovTabBar extends StatelessWidget {
   const PokrovTabBar({super.key, required this.current, required this.onSelect});
 
@@ -21,15 +21,13 @@ class PokrovTabBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       top: false,
-      minimum: EdgeInsets.fromLTRB(16, 0, 16, 16),
+      minimum: EdgeInsets.zero,
       child: Container(
         constraints: BoxConstraints(minHeight: 72),
         padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
         decoration: BoxDecoration(
           color: pokrovColor(context, PokrovColors.surface),
-          borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: Color(0x0D111814)),
-          boxShadow: [BoxShadow(color: Color(0x1A101814), blurRadius: 30, offset: Offset(0, 10))],
+          border: Border(top: BorderSide(color: pokrovColor(context, PokrovColors.line))),
         ),
         child: Row(
           children: [
@@ -52,10 +50,12 @@ class PokrovTabBar extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          AnimatedScale(
-                            scale: tab == current ? 1.08 : 1,
-                            duration: PokrovMotion.quick,
-                            curve: PokrovMotion.spring,
+                          AnimatedContainer(
+                            width: 58,
+                            height: 32,
+                            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : PokrovMotion.quick,
+                            decoration: BoxDecoration(borderRadius: BorderRadius.circular(13),
+                              color: tab == current ? pokrovColor(context, PokrovColors.accentSoft) : Colors.transparent),
                             child: Icon(tab == current ? activeIcon : icon, size: 24, color: tab == current ? pokrovColor(context, PokrovColors.accent) : pokrovColor(context, PokrovColors.muted)),
                           ),
                           SizedBox(height: 3),
@@ -71,7 +71,8 @@ class PokrovTabBar extends StatelessWidget {
                                 fontWeight: tab == current ? FontWeight.w800 : FontWeight.w600,
                                 color: tab == current ? pokrovColor(context, PokrovColors.ink) : pokrovColor(context, PokrovColors.muted),
                               ),
-                              child: Text(label, maxLines: 1),
+                              child: Text(label, maxLines: 1,
+                                textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.25)),
                             ),
                           ),
                         ],

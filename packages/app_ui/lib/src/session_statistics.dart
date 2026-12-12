@@ -37,6 +37,17 @@ class SessionStatistics extends StatefulWidget {
 
 class _SessionStatisticsState extends State<SessionStatistics> {
   bool _expanded = false;
+  double _summaryOffset = 0;
+
+  void _toggle() {
+    final list = Scrollable.maybeOf(context)?.position;
+    if (!_expanded) {
+      _summaryOffset = list?.pixels ?? 0;
+    } else if (list != null && list.hasPixels) {
+      list.jumpTo(_summaryOffset.clamp(list.minScrollExtent, list.maxScrollExtent));
+    }
+    setState(() => _expanded = !_expanded);
+  }
 
   String _rate(int? bytes) {
     if (bytes == null) return '—';
@@ -98,7 +109,7 @@ class _SessionStatisticsState extends State<SessionStatistics> {
         rate('Отдача', up, purple, Icons.north_rounded),
         if (!open) Text('Мбит/с', style: TextStyle(color: soft, fontSize: 12)),
       ]);
-    return Padding(
+    final card = Padding(
       padding: EdgeInsets.only(top: compact ? 10 : 20),
       child: Material(
         color: compact ? pokrovColor(context, PokrovColors.surface) : Colors.transparent,
@@ -107,13 +118,19 @@ class _SessionStatisticsState extends State<SessionStatistics> {
           if (compact) Semantics(
             expanded: _expanded, button: true, label: 'Статистика сеанса',
             child: InkWell(key: const ValueKey('toggle-session-stats'),
-              onTap: () => setState(() => _expanded = !_expanded),
+              onTap: _toggle,
               child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 child: Row(children: [
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    if (!open) ...[values, const SizedBox(height: 4)],
-                    Text('За сеанс $total$elapsed', style: TextStyle(fontSize: 14, color: soft,
-                      fontFeatures: const [FontFeature.tabularFigures()])),
+                    Wrap(alignment: WrapAlignment.spaceBetween, spacing: 12, runSpacing: 4, children: [
+                      Text('Скорость сейчас', style: TextStyle(fontSize: 14, color: ink, fontWeight: FontWeight.w700)),
+                      Text('За сеанс $total', style: TextStyle(fontSize: 14, color: soft,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
+                    ]),
+                    const SizedBox(height: 5),
+                    if (!open) values
+                    else if (widget.started != null) Text('Время сеанса · ${_elapsed(widget.started!)}',
+                      style: TextStyle(fontSize: 14, color: soft)),
                     if (!open && (widget.missing || !widget.connected)) Text(state!, style: pokrovTextStyle(context, PokrovText.caption)),
                   ])),
                   Icon(open ? Icons.expand_less : Icons.expand_more, color: green),
@@ -126,8 +143,9 @@ class _SessionStatisticsState extends State<SessionStatistics> {
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 if (widget.started != null) values,
-                if (state != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(state,
-                  style: pokrovTextStyle(context, PokrovText.body))),
+                if (state != null || widget.started != null)
+                  Padding(padding: const EdgeInsets.only(top: 6), child: Text(state ?? ' ',
+                    style: pokrovTextStyle(context, PokrovText.caption))),
                 if (widget.rates.any((p) => p.down != null || p.up != null)) ...[
                   const SizedBox(height: 16),
                   RepaintBoundary(child: SizedBox(height: compact ? 84 : 96, child: CustomPaint(
@@ -143,6 +161,14 @@ class _SessionStatisticsState extends State<SessionStatistics> {
           ),
         ]),
       ),
+    );
+    if (!compact || ModalRoute.of(context) == null) return card;
+    return PopScope(
+      canPop: !open || !TickerMode.of(context),
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && _expanded && TickerMode.of(context)) _toggle();
+      },
+      child: card,
     );
   }
 }

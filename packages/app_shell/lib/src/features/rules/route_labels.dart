@@ -3,10 +3,10 @@ part of pokrov_app_shell;
 String _routeModeShortLabel(RouteMode mode, {bool smartDnsActive = false}) {
   return switch (mode) {
     RouteMode.allExceptRu => 'Россия напрямую',
-    RouteMode.fullTunnel => 'Всё устройство',
+    RouteMode.fullTunnel => 'Всё через POKROV',
     RouteMode.selectiveServices => smartDnsActive ? 'Только DNS' : 'Выбранные сервисы',
-    RouteMode.selectedApps => 'Только выбранные',
-    RouteMode.excludedApps => 'Кроме выбранных',
+    RouteMode.selectedApps => 'Только выбранные через VPN',
+    RouteMode.excludedApps => 'Выбранные без VPN',
   };
 }
 
@@ -26,8 +26,8 @@ String _routeModeRowSummary(RouteMode mode, {
       ? 'Умный DNS для поддерживаемых сервисов, VPN при сбое. Остальное — напрямую.'
       : 'Защищённый маршрут только для выбранных сервисов. Остальное — напрямую.',
     RouteMode.selectedApps =>
-      'POKROV VPN работает только для выбранных приложений.',
+      'Выбранные приложения идут через VPN. Остальные работают напрямую.',
     RouteMode.excludedApps =>
-      'Выбранные приложения работают напрямую, остальные — через POKROV VPN.',
+      'Выбранные приложения работают напрямую. Остальные идут через VPN.',
   };
 }

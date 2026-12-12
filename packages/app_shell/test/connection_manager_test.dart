@@ -2870,10 +2870,8 @@ void main() {
     await tester.ensureVisible(find.text('Приложения'));
     await tester.tap(find.text('Приложения'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('rules-selected-app-pick')));
-    await tester.pumpAndSettle();
-
     final search = find.byKey(const ValueKey('rules-selected-app-search'));
+    expect(search, findsOneWidget, reason: 'two taps from the home screen reach the installed apps');
     await tester.enterText(search, 'Яндекс');
     await tester.pumpAndSettle();
     for (final id in [disk, music]) {
@@ -2883,18 +2881,23 @@ void main() {
     }
     expect(iconRequests, containsAll([disk, music]));
     expect(store.saved.selectedAppIds, isEmpty);
-    await tester.tap(find.text('Добавить (2)'));
+    await tester.tap(find.text('Выбрать (2)'));
     await tester.pumpAndSettle();
     expect(store.saved.selectedAppIds, isEmpty);
 
-    Navigator.of(tester.element(find.byKey(const ValueKey('rules-selected-app-pick')))).pop();
-    await tester.pumpAndSettle();
     await _saveSettings(tester);
     expect(store.saved.selectedAppIds, unorderedEquals([disk, music]));
     await tester.tap(find.text('Приложения'));
     await tester.pumpAndSettle();
     expect(find.text('Диск'), findsOneWidget);
     expect(find.text('Музыка'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('rules-selected-app-option-$disk')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Выбрать (1)'));
+    await tester.pumpAndSettle();
+    expect(store.saved.selectedAppIds, unorderedEquals([disk, music]));
+    await _saveSettings(tester);
+    expect(store.saved.selectedAppIds, [music]);
   });
 
   testWidgets('Rules keeps failed apply and later edits available for retry', (tester) async {
@@ -5934,8 +5937,12 @@ void main() {
     expect(nativeMutations, isEmpty);
     final checkbox = find.byKey(const ValueKey('home-auto-whitelist'));
     expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
+    await Scrollable.ensureVisible(tester.element(checkbox), alignment: .5);
+    await tester.pumpAndSettle();
     await tester.tap(checkbox);
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(checkbox, 150,
+        scrollable: find.descendant(of: find.byType(ui.HomeScreen), matching: find.byType(Scrollable)).first);
     expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
     expect(experience.saved.autoWhitelistEnabled, isTrue);
     await _saveSettings(tester);
@@ -5980,7 +5987,7 @@ void main() {
     expect(experience.saved.preferredCandidateRef, mts.candidateRef);
     await tester.tap(find.text('Защита').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('home-tile-country')));
+    await tester.tap(find.byKey(const ValueKey('home-country-picker')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('locations-mts-bridge')), findsOneWidget);
     expect(nativeMutations, ['runtimeEngine.initialize']);
@@ -8793,7 +8800,11 @@ void main() {
 
 Future<void> _saveSettings(WidgetTester tester) async {
   final apply = find.text('Сохранить настройки');
-  await tester.ensureVisible(apply);
+  if (apply.evaluate().isEmpty && find.byType(ui.HomeScreen).evaluate().isNotEmpty) {
+    await tester.scrollUntilVisible(apply, -200,
+        scrollable: find.descendant(of: find.byType(ui.HomeScreen), matching: find.byType(Scrollable)).first);
+  }
+  await Scrollable.ensureVisible(tester.element(apply), alignment: .5);
   await tester.pumpAndSettle();
   await tester.tap(apply);
   await tester.pumpAndSettle();

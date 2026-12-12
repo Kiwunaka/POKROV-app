@@ -35,16 +35,17 @@ extension _HomeTiles on _PokrovSeedShellState {
 
   List<String> get _shownHomeTileIds =>
       pokrovPrivateClient && !pokrovPrivateTools ? const ['country', 'help'] :
-      [for (final id in _homeTiles ?? _defaultsForDevice) if (_availableHomeTileIds.contains(id)) id];
+      [for (final id in _homeTiles ?? _homeTileDefaults) if (_availableHomeTileIds.contains(id)) id];
 
-  List<String> get _defaultsForDevice => _desktop ? _homeTileDefaults
-      : const ['country', 'route', 'bypass', 'warp'];
+  String _tileTitle(String id) =>
+      id == 'route' && !_desktop ? 'Маршрут и приложения' : _homeTileOptions[id]!.$1;
 
   List<ui.HomeTile> _homeTileViews(BuildContext context, String selectedCountry) {
     final country = selectedCountry.trim();
     final location = _homeLocationLabel.split(' · ').first;
     ui.HomeTile tile(String id, String value, VoidCallback onTap, {bool? toggled}) {
-      final (title, _, icon) = _homeTileOptions[id]!;
+      final title = _tileTitle(id);
+      final icon = _homeTileOptions[id]!.$3;
       return ui.HomeTile(id: id, title: title, value: value, icon: icon, onTap: onTap, toggled: toggled);
     }
     return [
@@ -93,10 +94,10 @@ extension _HomeTiles on _PokrovSeedShellState {
     ui.showPokrovSheet<void>(context, (sheetContext) => ui.HomeTilesSheet(
       options: [
         for (final id in _availableHomeTileIds)
-          ui.HomeTileOption(id: id, title: _homeTileOptions[id]!.$1, hint: _homeTileOptions[id]!.$2, icon: _homeTileOptions[id]!.$3),
+          ui.HomeTileOption(id: id, title: _tileTitle(id), hint: _homeTileOptions[id]!.$2, icon: _homeTileOptions[id]!.$3),
       ],
       selected: _shownHomeTileIds,
-      defaults: [for (final id in _defaultsForDevice) if (_availableHomeTileIds.contains(id)) id],
+      defaults: [for (final id in _homeTileDefaults) if (_availableHomeTileIds.contains(id)) id],
       onChanged: _setHomeTiles,
     ));
   }

@@ -96,10 +96,16 @@ class _QuickActions extends StatelessWidget {
           IconButton(key: const ValueKey('home-edit-tiles'), tooltip: 'Изменить виджеты',
             icon: const Icon(Icons.tune_rounded), onPressed: home.onEditTiles),
       ]),
-      for (final tile in tiles)
-        Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: PokrovEntryRow(
-          key: ValueKey('home-tile-${tile.id}'), title: tile.title, icon: tile.icon, hint: tile.value,
-          toggled: tile.toggled, onTap: tile.onTap, divider: false)),
+      if (tiles.isNotEmpty) PokrovCard(
+        color: home.desktop ? PokrovColors.canvas : PokrovColors.surface,
+        borderColor: home.desktop ? PokrovColors.canvas : PokrovColors.line,
+        padding: EdgeInsets.symmetric(horizontal: home.desktop ? 0 : 14),
+        child: Column(children: [
+          for (final (index, tile) in tiles.indexed) PokrovEntryRow(
+            key: ValueKey('home-tile-${tile.id}'), title: tile.title, icon: tile.icon, hint: tile.value,
+            toggled: tile.toggled, onTap: tile.onTap, divider: index < tiles.length - 1),
+        ]),
+      ),
     ]);
   }
 }
@@ -132,14 +138,8 @@ class _ConnectionBanner extends StatelessWidget {
     final data = home.data;
     final phase = data.phase;
     final verified = phase == ConnectionPhase.on;
-    final status = switch (phase) {
-      ConnectionPhase.on => home.dnsOnly ? 'SmartDNS включён' : 'VPN подключён',
-      ConnectionPhase.off => 'VPN выключен',
-      ConnectionPhase.connecting => data.statusLabel ?? 'Подключаемся…',
-      ConnectionPhase.error => data.statusLabel ?? 'VPN не подключён',
-    };
-    final label = home.dnsOnly ? 'Выбрать страну' : data.connectedCountry == 'Автоматически' || data.connectedCountry.isEmpty
-        ? 'Авто' : data.connectedCountry;
+    final status = home._connectionStatus;
+    final label = home._countryLabel;
     return LayoutBuilder(builder: (context, size) {
       final compact = size.maxWidth < 480;
       final enlarged = MediaQuery.textScalerOf(context).scale(16) > 24;
@@ -178,7 +178,7 @@ class _ConnectionBanner extends StatelessWidget {
             minimumSize: const Size(48, 48)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             if (!compact || stacked) ...[
-              if (home.countryCode.isNotEmpty && !verified)
+              if (home.countryCode.isNotEmpty && !home.dnsOnly)
                 FlagTile(code: home.countryCode, size: 25)
               else Icon(label == 'Авто' ? Icons.bolt_rounded : Icons.language_rounded, size: 20),
               const SizedBox(width: 8),

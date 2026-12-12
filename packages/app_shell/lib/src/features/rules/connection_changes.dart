@@ -157,14 +157,14 @@ extension ConnectionChanges on ConnectionManager {
     _stage((clearing ? current.location() : current).edit(autoWhitelist: value));
   }
 
-  bool stageApps(Iterable<String> values, {RouteMode? preset, bool verified = false}) {
+  bool stageApps(Iterable<String> values, {RouteMode? preset, bool verified = false, bool replace = false}) {
     final before = _editing;
     final additions = values
         .map((value) => normalizePokrovSelectedAppIdentifier(value, hostPlatform: _appContext.hostPlatform))
         .whereType<String>()
         .toSet();
-    if (_warpPolicyBusy || _nodePreferenceBusy || additions.isEmpty) return false;
-    final next = {if (preset == null) ...before.apps, ...additions};
+    if (_warpPolicyBusy || _nodePreferenceBusy || additions.isEmpty && !replace) return false;
+    final next = {if (preset == null && !replace) ...before.apps, ...additions};
     if (next.length > 128) {
       _notify('Можно выбрать не больше 128 приложений.', tone: PokrovSnackTone.danger);
       return false;
@@ -524,7 +524,7 @@ extension _SettingsPresentation on _PokrovSeedShellState {
                   textAlign: TextAlign.center),
             ),
           if (draft != null)
-            TextButton(onPressed: busy ? null : manager.discardSettings, child: const Text('Отменить изменения'))
+            TextButton(onPressed: applying ? null : manager.discardSettings, child: const Text('Отменить изменения'))
           else if (failed) ...[
             if (restore)
               TextButton(

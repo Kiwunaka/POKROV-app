@@ -25,17 +25,49 @@ void main() {
 
   testWidgets('route widget opens the route page for everyone and back returns home', (tester) async {
     await boot(tester);
-    for (final title in ['Страна', 'Маршрут', 'Обход блокировок', 'WARP']) {
+    for (final title in ['Маршрут и приложения', 'Проверить соединение', 'Мои устройства']) {
       expect(find.text(title), findsOneWidget, reason: '$title is a default widget');
     }
+    expect(find.byKey(const ValueKey('home-country-picker')), findsOneWidget);
     expect(find.text('Просто'), findsNothing);
-    await tester.tap(find.text('Маршрут'));
+    await tester.tap(find.text('Маршрут и приложения'));
     await settle(tester);
     expect(find.text('Что идёт через POKROV'), findsOneWidget);
     expect(find.text('Россия напрямую'), findsWidgets);
+    expect(find.text('Приложения'), findsOneWidget);
+    await tester.tap(find.text('Всё через POKROV'));
+    await settle(tester);
     await tester.tap(find.byIcon(Icons.arrow_back_rounded));
     await settle(tester);
-    expect(find.text('Изменить виджеты'), findsOneWidget);
+    expect(find.byTooltip('Изменить виджеты'), findsOneWidget);
+    expect(find.text('Изменения не применены'), findsOneWidget);
+    await tester.tap(find.text('Отменить изменения'));
+    await settle(tester);
+    expect(find.text('Изменения не применены'), findsNothing);
+    expect(find.text('Россия напрямую'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('upgrades respect empty panels and a custom action order', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final saved in [<String>[], ['devices', 'country', 'warp']]) {
+      await tester.pumpWidget(MaterialApp(home: PokrovSeedShell(
+        key: ValueKey(saved),
+        appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+        bootstrapper: _Client(), firstLaunchStore: _CompletedFirstLaunch(),
+        clientExperienceStore: _MemoryExperience(), themeMode: ThemeMode.light,
+        onThemeModeChanged: (_) {}, homeTilesStore: _MemoryTiles(saved),
+      )));
+      await settle(tester);
+      expect(find.byKey(const ValueKey('home-tile-route')), findsNothing);
+      expect(find.byKey(const ValueKey('home-edit-tiles')), findsOneWidget);
+      final actions = find.byWidgetPredicate((w) => w.key is ValueKey<String> &&
+          (w.key as ValueKey<String>).value.startsWith('home-tile-'));
+      expect(tester.widgetList(actions).map((w) => (w.key as ValueKey<String>).value),
+          saved.map((id) => 'home-tile-$id'));
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -76,6 +108,13 @@ void main() {
     expect(find.text('Позвать человека'), findsOneWidget, reason: 'the Help widget opens the Help tab');
     await tester.pumpWidget(const SizedBox.shrink());
   });
+}
+
+class _MemoryTiles extends PokrovFileHomeTilesStore {
+  const _MemoryTiles(this.saved);
+  final List<String> saved;
+  @override
+  Future<List<String>?> read() async => saved;
 }
 
 class _Client implements ManagedProfileBootstrapper, AppFirstClientDataService {

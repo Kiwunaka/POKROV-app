@@ -68,7 +68,20 @@ class _RulesSection extends StatefulWidget {
 class _RulesSectionState extends State<_RulesSection> {
   RouteMode get _draftMode => widget.draftMode;
 
-  void _apps() {
+  Future<void> _apps() async {
+    if (widget.appContext.hostPlatform == HostPlatform.android) {
+      final result = await showModalBottomSheet<List<String>>(
+        context: context, isScrollControlled: true, showDragHandle: true,
+        sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
+        builder: (_) => _SelectedAppsPickerSheet(
+          hostPlatform: widget.appContext.hostPlatform, routeMode: _draftMode,
+          candidatesFuture: _loadSelectedAppCandidates(HostPlatform.android),
+          selectedAppIds: widget.selectedAppIds,
+        ),
+      );
+      if (mounted && result != null) widget.onSelectedAppsAdded(result);
+      return;
+    }
     var selected = List<String>.of(widget.selectedAppIds);
     ui.showPokrovSheet<void>(context, (context) => StatefulBuilder(
       builder: (context, setSheetState) => SingleChildScrollView(
@@ -117,8 +130,8 @@ class _RulesSectionState extends State<_RulesSection> {
           id: mode.name, title: switch(mode) {
             RouteMode.allExceptRu => 'Россия напрямую',
             RouteMode.fullTunnel => 'Всё через POKROV',
-            RouteMode.selectedApps => 'Только выбранные приложения',
-            RouteMode.excludedApps => 'Все, кроме выбранных приложений',
+            RouteMode.selectedApps => 'Только выбранные через VPN',
+            RouteMode.excludedApps => 'Выбранные без VPN',
             RouteMode.selectiveServices => 'Только выбранные сервисы',
           },
           description: _routeModeRowSummary(mode, hostPlatform: widget.appContext.hostPlatform,
@@ -529,7 +542,7 @@ class _RuAppsPresetCardState extends State<_RuAppsPresetCard> with WidgetsBindin
             children: [
               if (snapshot.data?.verifiedCatalog == true)
                 const Padding(padding: EdgeInsets.only(bottom: 8),
-                  child: Text('Подписи найденных приложений совпали с каталогом. Маршрут изменится после подтверждения.')),
+                  child: Text('Приложения проверены. Маршрут изменится, когда ты применишь настройки.')),
               _SettingsRow(
                 key: const ValueKey('rules-ru-apps-direct-preset'),
                 icon: Icons.public_off_outlined,
@@ -932,14 +945,14 @@ class _SelectedAppsPickerSheet extends StatefulWidget {
     required this.routeMode,
     required this.candidatesFuture,
     required this.selectedAppIds,
-    required this.onCandidatesRefreshed,
+    this.onCandidatesRefreshed,
   });
 
   final HostPlatform hostPlatform;
   final RouteMode routeMode;
   final Future<List<_SelectedAppCandidate>> candidatesFuture;
   final List<String> selectedAppIds;
-  final ValueChanged<Future<List<_SelectedAppCandidate>>> onCandidatesRefreshed;
+  final ValueChanged<Future<List<_SelectedAppCandidate>>>? onCandidatesRefreshed;
 
   @override
   State<_SelectedAppsPickerSheet> createState() =>
@@ -957,6 +970,7 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
   void initState() {
     super.initState();
     _candidatesFuture = widget.candidatesFuture;
+    if (widget.hostPlatform == HostPlatform.android) _pendingAppIds.addAll(widget.selectedAppIds);
   }
 
   void _refreshCandidates() {
@@ -964,7 +978,7 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
     setState(() {
       _candidatesFuture = future;
     });
-    widget.onCandidatesRefreshed(future);
+    widget.onCandidatesRefreshed?.call(future);
   }
 
   @override
@@ -982,8 +996,7 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
     final mediaQuery = MediaQuery.of(context);
     final bottomInset = mediaQuery.viewInsets.bottom;
     final availableHeight = math.max(0.0, mediaQuery.size.height - bottomInset);
-    final sheetHeight =
-        math.min(mediaQuery.size.height * 0.82, availableHeight);
+    final sheetHeight = math.max(0.0, math.min(mediaQuery.size.height * 0.88, availableHeight - 40));
     final searchField = TextField(
       key: const ValueKey('rules-selected-app-search'),
       controller: _searchController,
@@ -1035,7 +1048,7 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
           bottom: bottomInset == 0,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final compact = constraints.maxHeight < 240;
+              final compact = constraints.maxHeight < 400 || mediaQuery.textScaler.scale(16) > 24;
               return Padding(
                 padding: compact
                     ? const EdgeInsets.fromLTRB(12, 0, 12, 8)
@@ -1078,12 +1091,8 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
                                 ),
                                 Text(
                                   widget.routeMode == RouteMode.excludedApps
-                                      ? 'Выбранные приложения будут работать напрямую.'
-                                      : widget.hostPlatform ==
-                                              HostPlatform.windows
-                                          ? 'Выбери приложение, которое пойдёт через VPN.'
-                                          : 'Выбери приложения, которые пойдут через VPN.',
-                                  maxLines: 2,
+                                      ? 'Выбранные без VPN. Остальные идут через VPN.'
+                                      : 'Выбранные идут через VPN. Остальные работают напрямую.',
                                   style: Theme.of(context)
                                       .textTheme
                                       .bodySmall
@@ -1163,9 +1172,18 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
                               rows: 5,
                             );
                           }
-                          final rawCandidates = !loading && snapshot.data != null
+                          final loaded = !loading && snapshot.data != null
                               ? snapshot.data!
                               : fallbackCandidates;
+                          final byId = {for (final item in loaded) item.identifier: item};
+                          final rawCandidates = !multiSelect ? loaded : [
+                            for (final id in widget.selectedAppIds)
+                              byId[id] ?? _SelectedAppCandidate(
+                                label: _friendlySelectedAppName(id), identifier: id,
+                                subtitle: 'Добавлено вручную', icon: Icons.apps_rounded,
+                                source: _SelectedAppCandidateSource.suggested),
+                            for (final item in loaded) if (!widget.selectedAppIds.contains(item.identifier)) item,
+                          ];
                           final displayLabels =
                               _selectedAppDisplayLabels(rawCandidates);
                           final candidates = rawCandidates
@@ -1178,9 +1196,22 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
                               )
                               .toList(growable: false);
                           if (candidates.isEmpty) {
+                            final manualId = multiSelect ? normalizePokrovSelectedAppIdentifier(
+                              _query, hostPlatform: widget.hostPlatform) : null;
+                            if (manualId != null && !byId.containsKey(manualId)) {
+                              return Center(child: TextButton.icon(
+                                onPressed: () => setState(() {
+                                  if (!_pendingAppIds.add(manualId)) _pendingAppIds.remove(manualId);
+                                }),
+                                icon: Icon(_pendingAppIds.contains(manualId) ? Icons.check_rounded : Icons.add),
+                                label: Text(_pendingAppIds.contains(manualId)
+                                    ? 'Убрать $manualId' : 'Добавить вручную · $manualId'),
+                              ));
+                            }
                             return Center(
                               child: Text(
-                                'Ничего не найдено. Проверь название или добавь приложение вручную.',
+                                multiSelect ? 'Проверь название или введи код приложения для ручного добавления.'
+                                    : 'Ничего не найдено. Проверь название или добавь приложение вручную.',
                                 textAlign: TextAlign.center,
                                 style: Theme.of(context)
                                     .textTheme
@@ -1199,7 +1230,7 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
                                 const SizedBox(height: 8),
                             itemBuilder: (context, index) {
                               final candidate = candidates[index];
-                              final saved = widget.selectedAppIds
+                              final saved = !multiSelect && widget.selectedAppIds
                                   .contains(candidate.identifier);
                               final pending =
                                   _pendingAppIds.contains(candidate.identifier);
@@ -1245,15 +1276,12 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
                         width: double.infinity,
                         child: FilledButton(
                           key: const ValueKey('rules-selected-app-confirm'),
-                          onPressed: _pendingAppIds.isEmpty
+                          onPressed: setEquals(_pendingAppIds, widget.selectedAppIds.toSet())
                               ? null
                               : () => Navigator.of(context)
                                   .pop(_pendingAppIds.toList()),
-                          child: Text(
-                            _pendingAppIds.isEmpty
-                                ? 'Добавить'
-                                : 'Добавить (${_pendingAppIds.length})',
-                          ),
+                          child: Text(_pendingAppIds.isEmpty
+                              ? 'Убрать все приложения' : 'Выбрать (${_pendingAppIds.length})'),
                         ),
                       ),
                     ],
