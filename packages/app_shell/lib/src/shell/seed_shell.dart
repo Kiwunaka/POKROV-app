@@ -4214,13 +4214,21 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       return activeLabel;
     }
     final preferredCountry = _clientExperience.preferredCountryCode;
-    if (_connectionExperience is ConnectionIdle && preferredCountry.isNotEmpty) {
+    // While starting from Off, pair the selected flag with its target.
+    // The last verified city belongs to the previous, already closed tunnel.
+    final selecting = const {
+      ConnectionExperiencePhase.idle,
+      ConnectionExperiencePhase.permissionRequired,
+      ConnectionExperiencePhase.preparing,
+      ConnectionExperiencePhase.connecting,
+    }.contains(_connectionExperience.phase);
+    if (selecting && preferredCountry.isNotEmpty) {
       return _locationCountryDisplayName(preferredCountry, preferredCountry);
     }
     // A confirmed running tunnel is the only event that promotes a pending
     // manual choice. If that reconnect fails, keep the last verified city
     // rather than implying that the newly staged location was ever active.
-    if (activeCode.isNotEmpty &&
+    if (!selecting && activeCode.isNotEmpty &&
         (activeCode != preferredCode || activeVariant != preferredVariant)) {
       return _locationLabelForNodeCode(
         activeCode,
