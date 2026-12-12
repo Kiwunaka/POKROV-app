@@ -55,6 +55,8 @@ class _DeviceLinkScreen extends StatefulWidget {
     this.purpose = 'login',
     this.onTrial,
     this.onCode,
+    this.onBack,
+    this.onDone,
     this.notice,
   });
   final DeviceLinkClient links;
@@ -63,6 +65,8 @@ class _DeviceLinkScreen extends StatefulWidget {
   final Future<bool> Function(DeviceLinkTicket) onReceive;
   final VoidCallback? onTrial;
   final VoidCallback? onCode;
+  final VoidCallback? onBack;
+  final VoidCallback? onDone;
   final Widget? notice;
 
   @override
@@ -148,6 +152,7 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
         next = 'limit';
       } else if (next == 'completed') {
         setState(() => _status = 'completed');
+        widget.onDone?.call();
         return;
       }
     } on BootstrapFailure catch (failure) {
@@ -199,7 +204,7 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
       _ when widget.purpose == 'renew' =>
         'Отсканируй код и выбери срок на телефоне. После оплаты срок обновится здесь.',
       _ when _alternative =>
-        'В кабинете на телефоне открой «Устройства» → «Добавить ТВ». Введи код телевизора, затем сверь цифры на обоих экранах.',
+        'В кабинете на телефоне открой «Устройства» и нажми «Добавить ТВ». Введи код телевизора и сверь цифры на обоих экранах.',
       _ => 'Наведи камеру на QR-код. Сверь цифры на обоих экранах и подтверди вход.',
     };
     const white = Color(0xffffffff);
@@ -214,173 +219,192 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
         side: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.focused)
             ? const BorderSide(color: Color(0xffffb343), width: 4)
             : BorderSide.none));
-    return Scaffold(
-      backgroundColor: const Color(0xff042f27),
-      body: SafeArea(child: LayoutBuilder(builder: (context, bounds) {
-        final compact = bounds.maxWidth < 710 ||
-            (bounds.maxWidth < 930 && MediaQuery.textScalerOf(context).scale(16) > 24);
-        final padding = compact ? 20.0 : (bounds.maxWidth * .052).clamp(28.0, 100.0);
-        final side = math.min(compact ? bounds.maxWidth - padding * 2 : bounds.maxWidth * .34,
-            (bounds.maxHeight * .54).clamp(225.0, _tv ? 472.0 : 350.0));
-        final graphic = expired
-            ? Icon(_status == 'declined' ? Icons.close_rounded : Icons.qr_code_rounded,
-                size: math.min(side, 155), color: white)
-            : ticket == null || _receiving
-                ? const Center(child: CircularProgressIndicator(color: white))
-                : _alternative
-                    ? Container(
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(color: white, borderRadius: BorderRadius.circular(22)),
-                        child: Column(mainAxisSize: MainAxisSize.min, children: [
-                          const Text('Код телевизора',
-                              style: TextStyle(fontSize: 20, color: Color(0xff00412c))),
-                          const SizedBox(height: 12),
-                          FittedBox(
-                              child: Text(ticket.tvCode,
-                                  style: const TextStyle(
-                                      fontFamily: ui.pokrovDisplayFontFamily,
-                                      fontSize: 36,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xff00412c)))),
-                        ]),
-                      )
-                    : RepaintBoundary(child: _LinkQr(ticket, size: side));
-        final actions =
-            Wrap(spacing: 10, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          if (expired)
-            FilledButton.icon(
-                autofocus: true,
-                onPressed: _start,
-                style: actionStyle,
-                icon: const Icon(Icons.refresh_rounded),
-                label: const Text('Получить новый QR-код')),
-          if (_tv && ticket != null && ticket.tvCode.isNotEmpty && !expired)
-            FilledButton.icon(
-                autofocus: true,
-                style: actionStyle,
-                onPressed: _receiving ? null : () => setState(() => _alternative = !_alternative),
-                icon: Icon(_alternative ? Icons.qr_code_rounded : Icons.keyboard_outlined),
-                label: Text(_alternative ? 'Показать QR-код' : 'Без камеры')),
-          if (widget.onCode != null)
-            FilledButton.icon(
-                key: const ValueKey('first-launch-returning-user'),
-                style: actionStyle,
-                autofocus: !expired,
-                onPressed: _receiving ? null : widget.onCode,
-                icon: const Icon(Icons.key_rounded),
-                label: const Text('У меня есть код')),
-          if (widget.onTrial != null)
-            OutlinedButton(
-                key: const ValueKey('first-launch-new-user'),
-                onPressed: _receiving ? null : widget.onTrial,
-                style: OutlinedButton.styleFrom(
-                    foregroundColor: white,
-                    backgroundColor: const Color(0x9f002c20),
-                    minimumSize: const Size(0, 48),
-                    side: const BorderSide(color: Color(0x99ffffff))),
-                child: const Text('Начать бесплатно')),
-        ]);
-        final explanation =
-            Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Semantics(
-              liveRegion: true,
-              header: true,
-              child: Text(heading,
-                  style: TextStyle(
-                      fontFamily: ui.pokrovDisplayFontFamily,
-                      fontWeight: FontWeight.w700,
-                      height: 1.16,
-                      color: white,
-                      letterSpacing: -1,
-                      fontSize: compact
-                          ? 26
-                          : _tv
-                              ? 44
-                              : 34))),
-          const SizedBox(height: 16),
-          Text(details,
-              style: TextStyle(
-                  fontFamily: ui.pokrovFontFamily,
-                  color: white,
-                  height: 1.4,
-                  fontSize: compact
-                      ? 16
-                      : _tv
-                          ? 23
-                          : 19,
-                  fontWeight: FontWeight.w500)),
-          if (ticket != null && !expired && !_receiving) ...[
-            const SizedBox(height: 24),
-            Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 16, children: [
-              Text('Код для сверки', style: TextStyle(color: white, fontSize: _tv ? 21 : 16)),
-              Text(ticket.checkCode,
-                  key: const ValueKey('link-check-code'),
-                  style: TextStyle(
-                      fontFamily: ui.pokrovDisplayFontFamily,
-                      letterSpacing: 4,
-                      fontSize: _tv ? 30 : 23,
-                      fontWeight: FontWeight.w700,
-                      color: white)),
-            ]),
-          ],
-          if (widget.notice != null) Padding(padding: const EdgeInsets.only(top: 14), child: widget.notice),
-          if (!compact || expired) ...[const SizedBox(height: 23), actions],
-        ]);
-        return CustomPaint(
-            painter: const _LinkBackground(),
-            child: SingleChildScrollView(
-              padding: EdgeInsets.all(padding),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: math.max(0, bounds.maxHeight - padding * 2)),
-                child: Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            const Row(mainAxisSize: MainAxisSize.min, children: [
-                              ui.PokrovMark(size: 34, color: white),
-                              SizedBox(width: 8),
-                              Text('POKROV',
-                                  style: TextStyle(
-                                      fontFamily: ui.pokrovDisplayFontFamily,
-                                      color: white,
-                                      fontSize: 19,
-                                      fontWeight: FontWeight.w700)),
-                            ]),
-                            if (!compact)
-                              Text(
-                                  _tv
-                                      ? widget.platform == 'google_tv'
-                                          ? 'Google TV'
-                                          : 'Android TV'
-                                      : 'Windows',
-                                  style: TextStyle(
-                                      fontSize: _tv ? 22 : 16, color: white, fontWeight: FontWeight.w700)),
+    return PopScope(
+      canPop: !_alternative && widget.onBack == null,
+      onPopInvokedWithResult: (popped, _) {
+        if (popped) return;
+        if (_alternative) {
+          setState(() => _alternative = false);
+        } else {
+          widget.onBack?.call();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xff042f27),
+        body: SafeArea(child: LayoutBuilder(builder: (context, bounds) {
+          final compact = bounds.maxWidth < 710 ||
+              (bounds.maxWidth < 930 && MediaQuery.textScalerOf(context).scale(16) > 24);
+          final padding = compact ? 20.0 : (bounds.maxWidth * .052).clamp(28.0, 100.0);
+          final side = math.min(compact ? bounds.maxWidth - padding * 2 : bounds.maxWidth * .34,
+              (bounds.maxHeight * .54).clamp(225.0, _tv ? 472.0 : 350.0));
+          final graphic = expired
+              ? Icon(_status == 'declined' ? Icons.close_rounded : Icons.qr_code_rounded,
+                  size: math.min(side, 155), color: white)
+              : ticket == null || _receiving
+                  ? const Center(child: CircularProgressIndicator(color: white))
+                  : _alternative
+                      ? Container(
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(color: white, borderRadius: BorderRadius.circular(22)),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            const Text('Код телевизора',
+                                style: TextStyle(fontSize: 20, color: Color(0xff00412c))),
+                            const SizedBox(height: 12),
+                            FittedBox(
+                                child: Text(ticket.tvCode,
+                                    style: const TextStyle(
+                                        fontFamily: ui.pokrovDisplayFontFamily,
+                                        fontSize: 36,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xff00412c)))),
                           ]),
-                      const SizedBox(height: 24),
-                      if (!compact)
-                        Row(children: [
-                          Expanded(child: explanation),
-                          const SizedBox(width: 42),
-                          SizedBox(width: side, child: Center(child: graphic)),
-                        ])
-                      else ...[
-                        explanation,
-                        if (!expired) ...[
-                          const SizedBox(height: 18),
-                          Center(child: graphic),
-                          const SizedBox(height: 18),
-                          actions,
-                        ],
-                      ],
-                      const SizedBox(height: 16),
-                    ]),
+                        )
+                      : RepaintBoundary(child: _LinkQr(ticket, size: side));
+          final actions =
+              Wrap(spacing: 10, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            if (expired)
+              FilledButton.icon(
+                  autofocus: true,
+                  onPressed: _start,
+                  style: actionStyle,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Получить новый QR-код')),
+            if (_tv && _login && ticket != null && ticket.tvCode.isNotEmpty && !expired)
+              FilledButton.icon(
+                  autofocus: true,
+                  style: actionStyle,
+                  onPressed: _receiving ? null : () => setState(() => _alternative = !_alternative),
+                  icon: Icon(_alternative ? Icons.qr_code_rounded : Icons.keyboard_outlined),
+                  label: Text(_alternative ? 'Показать QR-код' : 'Без камеры')),
+            if (widget.onBack != null)
+              FilledButton.icon(
+                autofocus: !expired,
+                style: actionStyle,
+                onPressed: widget.onBack,
+                icon: const Icon(Icons.arrow_back_rounded),
+                label: const Text('Назад'),
               ),
-            ));
-      })),
+            if (widget.onCode != null)
+              FilledButton.icon(
+                  key: const ValueKey('first-launch-returning-user'),
+                  style: actionStyle,
+                  autofocus: !expired,
+                  onPressed: _receiving ? null : widget.onCode,
+                  icon: const Icon(Icons.key_rounded),
+                  label: const Text('У меня есть код')),
+            if (widget.onTrial != null)
+              OutlinedButton(
+                  key: const ValueKey('first-launch-new-user'),
+                  onPressed: _receiving ? null : widget.onTrial,
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: white,
+                      backgroundColor: const Color(0x9f002c20),
+                      minimumSize: const Size(0, 48),
+                      side: const BorderSide(color: Color(0x99ffffff))),
+                  child: const Text('Начать бесплатно')),
+          ]);
+          final explanation =
+              Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Semantics(
+                liveRegion: true,
+                header: true,
+                child: Text(heading,
+                    style: TextStyle(
+                        fontFamily: ui.pokrovDisplayFontFamily,
+                        fontWeight: FontWeight.w700,
+                        height: 1.16,
+                        color: white,
+                        letterSpacing: -1,
+                        fontSize: compact
+                            ? 26
+                            : _tv
+                                ? 44
+                                : 34))),
+            const SizedBox(height: 16),
+            Text(details,
+                style: TextStyle(
+                    fontFamily: ui.pokrovFontFamily,
+                    color: white,
+                    height: 1.4,
+                    fontSize: compact
+                        ? 16
+                        : _tv
+                            ? 23
+                            : 19,
+                    fontWeight: FontWeight.w500)),
+            if (ticket != null && !expired && !_receiving) ...[
+              const SizedBox(height: 24),
+              Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 16, children: [
+                Text('Код для сверки', style: TextStyle(color: white, fontSize: _tv ? 21 : 16)),
+                Text(ticket.checkCode,
+                    key: const ValueKey('link-check-code'),
+                    style: TextStyle(
+                        fontFamily: ui.pokrovDisplayFontFamily,
+                        letterSpacing: 4,
+                        fontSize: _tv ? 30 : 23,
+                        fontWeight: FontWeight.w700,
+                        color: white)),
+              ]),
+            ],
+            if (widget.notice != null) Padding(padding: const EdgeInsets.only(top: 14), child: widget.notice),
+            if (!compact || expired) ...[const SizedBox(height: 23), actions],
+          ]);
+          return CustomPaint(
+              painter: const _LinkBackground(),
+              child: SingleChildScrollView(
+                padding: EdgeInsets.all(padding),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: math.max(0, bounds.maxHeight - padding * 2)),
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              const Row(mainAxisSize: MainAxisSize.min, children: [
+                                ui.PokrovMark(size: 34, color: white),
+                                SizedBox(width: 8),
+                                Text('POKROV',
+                                    style: TextStyle(
+                                        fontFamily: ui.pokrovDisplayFontFamily,
+                                        color: white,
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w700)),
+                              ]),
+                              if (!compact)
+                                Text(
+                                    _tv
+                                        ? widget.platform == 'google_tv'
+                                            ? 'Google TV'
+                                            : 'Android TV'
+                                        : 'Windows',
+                                    style: TextStyle(
+                                        fontSize: _tv ? 22 : 16, color: white, fontWeight: FontWeight.w700)),
+                            ]),
+                        const SizedBox(height: 24),
+                        if (!compact)
+                          Row(children: [
+                            Expanded(child: explanation),
+                            const SizedBox(width: 42),
+                            SizedBox(width: side, child: Center(child: graphic)),
+                          ])
+                        else ...[
+                          explanation,
+                          if (!expired) ...[
+                            const SizedBox(height: 18),
+                            Center(child: graphic),
+                            const SizedBox(height: 18),
+                            actions,
+                          ],
+                        ],
+                        const SizedBox(height: 16),
+                      ]),
+                ),
+              ));
+        })),
+      ),
     );
   }
 }

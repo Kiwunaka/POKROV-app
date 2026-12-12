@@ -2452,6 +2452,77 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('TV remote restores focus through servers and keeps a settings draft on Back', (tester) async {
+    final bootstrapper = _CatalogPickerBootstrapper((await tester.runAsync(_pickerCatalog))!)
+      ..locationsCatalog = ClientLocationsCatalog.fromJson({
+        'countries': [
+          {'code': 'DE', 'country': 'Germany', 'cities': [{'code': 'de', 'city': 'Germany'}]},
+        ],
+        'serverStatuses': [
+          {'code': 'de', 'countryCode': 'DE', 'number': 1, 'selectable': true, 'status': 'operational'},
+        ],
+      });
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, isNot(anyOf('runtimeEngine.connect', 'runtimeEngine.disconnect')));
+      if (call.method == 'runtimeEngine.mtsBridgeStatus') return 'stopped';
+      return {'phase': 'initialized', 'supportsLiveConnect': true, 'canInitialize': false, 'canConnect': true};
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      tester.view.reset();
+    });
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 2;
+    final experience = _CatalogPickerExperience(routeMode: RouteMode.allExceptRu);
+    await tester.pumpWidget(MaterialApp(theme: ui.pokrovUiTheme(), home: PokrovSeedShell(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android, television: TelevisionPlatform.google),
+      bootstrapper: bootstrapper, firstLaunchStore: _FirstLaunchStore(), clientExperienceStore: experience,
+      themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
+    )));
+    await tester.pumpAndSettle();
+    Future<void> key(LogicalKeyboardKey value) async {
+      await tester.sendKeyEvent(value);
+      await tester.pumpAndSettle();
+    }
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    void focused(String id) {
+      final selected = find.byWidgetPredicate((w) => w is Semantics && w.properties.focused == true
+          && w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('tv-'));
+      expect(selected, findsOneWidget);
+      expect(tester.widget(selected).key, ValueKey('tv-$id'));
+    }
+    focused('power');
+    await key(LogicalKeyboardKey.arrowDown);
+    await key(LogicalKeyboardKey.select);
+    await key(LogicalKeyboardKey.arrowDown);
+    focused('country-DE');
+    await key(LogicalKeyboardKey.arrowRight);
+    await key(LogicalKeyboardKey.arrowDown);
+    focused('server-de');
+    await back();
+    focused('country-DE');
+    await back();
+    focused('country');
+    await key(LogicalKeyboardKey.arrowRight);
+    await key(LogicalKeyboardKey.select);
+    await key(LogicalKeyboardKey.arrowDown);
+    await key(LogicalKeyboardKey.select);
+    await back();
+    focused('settings');
+    expect(experience.saved.firstRouteScopeMode, RouteMode.allExceptRu);
+    await key(LogicalKeyboardKey.arrowUp);
+    focused('apply');
+    await key(LogicalKeyboardKey.select);
+    expect(experience.saved.firstRouteScopeMode, RouteMode.fullTunnel);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('Windows keeps country search and focus while the window changes size', (tester) async {
     final bootstrapper = _CatalogPickerBootstrapper((await tester.runAsync(_pickerCatalog))!)
       ..locationsCatalog = ClientLocationsCatalog.fromJson({'countries': [

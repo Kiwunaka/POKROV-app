@@ -75,6 +75,100 @@ class _LocationsSection extends StatefulWidget {
   State<_LocationsSection> createState() => _LocationsSectionState();
 }
 
+List<ui.CountryOption> _countryOptions(
+  BuildContext context, {
+  required ClientLocationsCatalog? locationsCatalog,
+  required SmartConnectProfile? smartConnectProfile,
+  required bool locationsUsingCache,
+  required bool nodePreferenceBusy,
+  required String preferredNodeCode,
+  required String activeNode,
+  required void Function(String, String) onPreferredNodeSelected,
+}) {
+  ui.LocationServerOption serverOption(
+    ClientServerStatus server,
+    ClientLocationCity? city,
+    String countryName,
+    DateTime now,
+  ) {
+    final starts = server.maintenanceStartsAt?.toLocal();
+    final ends = server.maintenanceUntil?.toLocal();
+    final workActive = starts != null && ends != null &&
+        !starts.isAfter(now) && ends.isAfter(now);
+    final state = workActive
+        ? ui.LocationServerState.maintenance
+        : switch (locationsUsingCache ? '' : server.status) {
+            'operational' => ui.LocationServerState.operational,
+            'unavailable' => ui.LocationServerState.unavailable,
+            'degraded' => ui.LocationServerState.degraded,
+            _ => ui.LocationServerState.unknown,
+          };
+    final material = MaterialLocalizations.of(context);
+    String timeLabel(DateTime date) {
+      final time = material.formatTimeOfDay(TimeOfDay.fromDateTime(date));
+      return DateUtils.isSameDay(now, date) ? time : '${material.formatShortDate(date)}, $time';
+    }
+
+    final details = workActive
+        ? 'до ${timeLabel(ends)}'
+        : starts != null && starts.isAfter(now) ? 'Техработы с ${timeLabel(starts)}' : null;
+    final selectable = server.selectable && !nodePreferenceBusy &&
+        state != ui.LocationServerState.maintenance &&
+        state != ui.LocationServerState.unavailable && city != null &&
+        (city.variants.isEmpty || city.variants.any((variant) => variant.available));
+    final variant = city?.variants.where((variant) => variant.available).firstOrNull?.id ?? 'direct';
+    return ui.LocationServerOption(
+      code: server.code,
+      name: server.number > 0 ? '$countryName ${server.number}' : server.label,
+      state: state,
+      detail: details,
+      selected: server.code == preferredNodeCode,
+      connected: activeNode == server.code,
+      pingMs: !locationsUsingCache && (city?.latencyMs ?? 0) > 0 ? city!.latencyMs : null,
+      onTap: selectable ? () => onPreferredNodeSelected(server.code, variant) : null,
+    );
+  }
+
+  final countries = <String, (String, bool)>{};
+  final cities = <String, ClientLocationCity>{};
+  for (final country in locationsCatalog?.countries ??
+      const <ClientLocationCountry>[]) {
+    for (final city in country.cities) {
+      cities[city.code] = city;
+    }
+    countries[country.code.toUpperCase()] = (
+      _locationCountryDisplayName(country.code, country.country),
+      country.cities.any((city) =>
+          city.variants.isEmpty ||
+          city.variants.any((variant) => variant.available)),
+    );
+  }
+  if (countries.isEmpty) {
+    for (final node in smartConnectProfile?.shortlist ??
+        const <SmartConnectNode>[]) {
+      final code = _locationCountryCodeFromNode(node.code, node.country);
+      if (code.isNotEmpty) {
+        countries[code] =
+            (_locationCountryDisplayName(code, node.country), true);
+      }
+    }
+  }
+  final servers = <String, List<ui.LocationServerOption>>{};
+  final now = DateTime.now();
+  for (final server in locationsCatalog?.serverStatuses ?? const <ClientServerStatus>[]) {
+    final country = countries.putIfAbsent(server.countryCode,
+        () => (_locationCountryDisplayName(server.countryCode, server.country), false));
+    servers.putIfAbsent(server.countryCode, () => []).add(
+      serverOption(server, cities[server.code], country.$1, now),
+    );
+  }
+  return [for (final country in countries.entries) ui.CountryOption(
+      code: country.key, name: country.value.$1,
+      available: country.value.$2,
+      servers: servers[country.key] ?? const [],
+    )];
+}
+
 class _LocationsSectionState extends State<_LocationsSection> {
   domain.TransportCandidate? get _preferredCandidate => widget.transportCatalog?.candidates
       .where((candidate) => candidate.candidateRef == widget.preferredCandidateRef).firstOrNull;
@@ -185,85 +279,17 @@ class _LocationsSectionState extends State<_LocationsSection> {
     );
   }
 
-  ui.LocationServerOption _serverOption(
-    ClientServerStatus server,
-    ClientLocationCity? city,
-    String countryName,
-    DateTime now,
-  ) {
-    final starts = server.maintenanceStartsAt?.toLocal();
-    final ends = server.maintenanceUntil?.toLocal();
-    final workActive = starts != null && ends != null &&
-        !starts.isAfter(now) && ends.isAfter(now);
-    final state = workActive
-        ? ui.LocationServerState.maintenance
-        : switch (widget.locationsUsingCache ? '' : server.status) {
-            'operational' => ui.LocationServerState.operational,
-            'unavailable' => ui.LocationServerState.unavailable,
-            'degraded' => ui.LocationServerState.degraded,
-            _ => ui.LocationServerState.unknown,
-          };
-    final material = MaterialLocalizations.of(context);
-    String timeLabel(DateTime date) {
-      final time = material.formatTimeOfDay(TimeOfDay.fromDateTime(date));
-      return DateUtils.isSameDay(now, date) ? time : '${material.formatShortDate(date)}, $time';
-    }
-
-    final details = workActive
-        ? 'до ${timeLabel(ends)}'
-        : starts != null && starts.isAfter(now) ? 'Техработы с ${timeLabel(starts)}' : null;
-    final selectable = server.selectable && !widget.nodePreferenceBusy &&
-        state != ui.LocationServerState.maintenance &&
-        state != ui.LocationServerState.unavailable && city != null &&
-        (city.variants.isEmpty || city.variants.any((variant) => variant.available));
-    final variant = city?.variants.where((variant) => variant.available).firstOrNull?.id ?? 'direct';
-    return ui.LocationServerOption(
-      code: server.code,
-      name: server.number > 0 ? '$countryName ${server.number}' : server.label,
-      state: state,
-      detail: details,
-      selected: server.code == widget.preferredNodeCode,
-      connected: widget.activeNode == server.code,
-      pingMs: !widget.locationsUsingCache && (city?.latencyMs ?? 0) > 0 ? city!.latencyMs : null,
-      onTap: selectable ? () => widget.onPreferredNodeSelected(server.code, variant) : null,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final countries = <String, (String, bool)>{};
-    final cities = <String, ClientLocationCity>{};
-    for (final country in widget.locationsCatalog?.countries ??
-        const <ClientLocationCountry>[]) {
-      for (final city in country.cities) {
-        cities[city.code] = city;
-      }
-      countries[country.code.toUpperCase()] = (
-        _locationCountryDisplayName(country.code, country.country),
-        country.cities.any((city) =>
-            city.variants.isEmpty ||
-            city.variants.any((variant) => variant.available)),
-      );
-    }
-    if (countries.isEmpty) {
-      for (final node in widget.smartConnectProfile?.shortlist ??
-          const <SmartConnectNode>[]) {
-        final code = _locationCountryCodeFromNode(node.code, node.country);
-        if (code.isNotEmpty) {
-          countries[code] =
-              (_locationCountryDisplayName(code, node.country), true);
-        }
-      }
-    }
-    final servers = <String, List<ui.LocationServerOption>>{};
-    final now = DateTime.now();
-    for (final server in widget.locationsCatalog?.serverStatuses ?? const <ClientServerStatus>[]) {
-      final country = countries.putIfAbsent(server.countryCode,
-          () => (_locationCountryDisplayName(server.countryCode, server.country), false));
-      servers.putIfAbsent(server.countryCode, () => []).add(
-        _serverOption(server, cities[server.code], country.$1, now),
-      );
-    }
+    final countries = _countryOptions(context,
+      locationsCatalog: widget.locationsCatalog,
+      smartConnectProfile: widget.smartConnectProfile,
+      locationsUsingCache: widget.locationsUsingCache,
+      nodePreferenceBusy: widget.nodePreferenceBusy,
+      preferredNodeCode: widget.preferredNodeCode,
+      activeNode: widget.activeNode,
+      onPreferredNodeSelected: widget.onPreferredNodeSelected,
+    );
     final automatic = widget.preferredCountryCode.isEmpty &&
         widget.preferredNodeCode.isEmpty && widget.preferredCandidateRef.isEmpty;
     final preferredCandidate = _preferredCandidate;
@@ -275,11 +301,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
     final data = ui.LocationsViewData(
         selectedCode: automatic ? null : _selectedCountryCode.isNotEmpty
             ? _selectedCountryCode : selectedNodeCountry?.toUpperCase(),
-        countries: [for (final country in countries.entries) ui.CountryOption(
-          code: country.key, name: country.value.$1,
-          available: country.value.$2,
-          servers: servers[country.key] ?? const [],
-        )],
+        countries: countries,
         notice: widget.locationsCatalogBusy ? 'Загружаем страны…'
             : (widget.locationsCatalogError ?? '').isNotEmpty
                 ? widget.locationsCatalogError

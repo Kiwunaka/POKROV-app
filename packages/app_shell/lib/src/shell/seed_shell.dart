@@ -160,7 +160,8 @@ class _PokrovSeedAppState extends State<PokrovSeedApp> with WidgetsBindingObserv
       builder: (context, child) => PokrovAppMotionGate(
         child: ColoredBox(color: Theme.of(context).scaffoldBackgroundColor,
           child: Center(child: ConstrainedBox(constraints: BoxConstraints(
-            maxWidth: _useDesktopLayout(widget.appContext.hostPlatform) ? double.infinity : 480),
+            maxWidth: widget.appContext.television != null || _useDesktopLayout(widget.appContext.hostPlatform)
+                ? double.infinity : 480),
             child: child ?? const SizedBox.shrink()))),
       ),
       scrollBehavior: const PokrovScrollBehavior(),
@@ -597,6 +598,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   int _pageReturnIndex = 0;
   FocusNode? _pageOrigin;
   bool get _desktop => _useDesktopLayout(widget.appContext.hostPlatform);
+  TelevisionPlatform? get _television => widget.appContext.television;
   int _rulesExpertRequest = 0;
   List<String>? _homeTiles;
   late final ManagedProfileBootstrapper _bootstrapper;
@@ -755,6 +757,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final bootstrapper = widget.bootstrapper ??
         AppFirstRuntimeBootstrapper(
           apiBaseUrl: widget.appContext.apiBaseUrl,
+          television: _television,
           deviceNameResolver: resolvePokrovDeviceName,
           transportManifestStore: transportStore,
         );
@@ -958,7 +961,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     if (!mounted || !_firstSessionCoordinator.isReady) {
       return;
     }
-    if (_desktop) unawaited(_refreshLocationsCatalog());
+    if (_desktop || _television != null) unawaited(_refreshLocationsCatalog());
     await _refreshAccountSummary();
     await _reportClientOpenOnce();
     await _reportEstablishedFirstSession(includeHome: true);
@@ -2098,6 +2101,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       presentUpdate: (update) {
         if (!mounted) {
           return Future<void>.value();
+        }
+        if (_television != null) {
+          return _tvConfirm(context, title: 'Есть обновление POKROV',
+            message: 'Можно установить новую версию сейчас или вернуться к этому в разделе «Помощь».',
+            action: 'Обновить', dismiss: 'Позже').then((confirmed) {
+            if (confirmed && mounted) unawaited(_openClientUpdateDownload(update));
+          });
         }
         return showPokrovClientUpdatePrompt(
           context: context,
@@ -3671,6 +3681,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     try {
       result = await _deviceLinks!.receive(ticket);
       if (result == null) return false;
+      if (_accountSessionCoordinator.loginRecoveryRequired) _subscriptionInfo = null;
       if (!result.existingDevice) {
         await _connectionManager.invalidateAccountSession();
         if (mounted) {
@@ -3698,7 +3709,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       includeHome: true, refreshAccount: true,
     ));
     unawaited(_refreshLocationsCatalog());
-    showPokrovSnack(context, 'Вход подтверждён. Нажми «Подключить», чтобы включить VPN.', tone: PokrovSnackTone.success);
+    if (_television == null) {
+      showPokrovSnack(context, 'Вход подтверждён. Нажми «Подключить», чтобы включить VPN.', tone: PokrovSnackTone.success);
+    }
     return true;
   }
 
@@ -4087,10 +4100,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         result: 'shown',
       ),
     );
-    final approved = await _showVpnPermissionExplainer(
-      context,
-      recovery: recovery,
-    );
+    final approved = _television == null
+        ? await _showVpnPermissionExplainer(context, recovery: recovery)
+        : await _tvConfirm(context,
+            title: recovery ? 'Нужно разрешение на VPN' : 'Разреши подключение',
+            message: 'Телевизор покажет запрос на подключение к VPN. Выбери «ОК», чтобы включить POKROV.',
+            action: 'Продолжить', dismiss: 'Не сейчас');
     if (!mounted) {
       return false;
     }
@@ -4303,6 +4318,31 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             city.code == _activeNodeCode)).firstOrNull?.code ??
             _connectionManager.materialCandidate?.countryCode ?? ''
         : chosenCountry;
+    if (_television case final platform?) {
+      return _TvViewport(
+        child: FutureBuilder<void>(
+          future: _firstSessionLoadFuture,
+          builder: (context, loaded) {
+            if (loaded.connectionState != ConnectionState.done) {
+              return const ColoredBox(color: Color(0xff032e26), child: Center(child: CircularProgressIndicator()));
+            }
+            if (!_firstSessionCoordinator.isReady || _accountSessionCoordinator.loginRecoveryRequired) {
+              return _DeviceLinkScreen(
+                key: const ValueKey('tv-login'),
+                links: _deviceLinks!,
+                platform: platform.id,
+                onReceive: _receiveDeviceLink,
+                notice: _accountSessionCoordinator.loginRecoveryRequired
+                    ? const Text('Войди ещё раз, чтобы восстановить доступ на телевизоре.',
+                        style: TextStyle(color: Colors.white, fontSize: 22))
+                    : null,
+              );
+            }
+            return _TvShell(shell: this, country: selectedCountry, platform: platform);
+          },
+        ),
+      );
+    }
     final whitelist = whitelistProfile(_clientExperience.preferredCandidateRef);
     final supportsWhitelist = const {HostPlatform.android, HostPlatform.windows}
         .contains(widget.appContext.hostPlatform);

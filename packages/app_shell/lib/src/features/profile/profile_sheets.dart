@@ -860,7 +860,7 @@ class _DeviceRow extends StatelessWidget {
       'windows' => ('Windows', Icons.desktop_windows_outlined),
       'android' => ('Android', Icons.phone_android_rounded),
       'androidtv' || 'android tv' || 'android_tv' => ('Android TV', Icons.tv_rounded),
-      'google tv' || 'googletv' => ('Google TV', Icons.tv_rounded),
+      'googletv' || 'google tv' || 'google_tv' => ('Google TV', Icons.tv_rounded),
       'ios' => ('iPhone', Icons.phone_iphone_rounded),
       'macos' => ('macOS', Icons.laptop_mac_rounded),
       _ => ('Устройство', Icons.devices_other_rounded),

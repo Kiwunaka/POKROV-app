@@ -29,6 +29,7 @@ const _seedMainBotUsername = String.fromEnvironment(
 class SeedAppContext {
   const SeedAppContext({
     required this.hostPlatform,
+    this.television,
     required this.accessLane,
     required this.scope,
     required this.runtimeProfile,
@@ -45,6 +46,7 @@ class SeedAppContext {
   });
 
   final HostPlatform hostPlatform;
+  final TelevisionPlatform? television;
   final AccessLane accessLane;
   final ProgramScope scope;
   final RuntimeProfile runtimeProfile;
@@ -262,6 +264,7 @@ const _seedManagedProfilePayload = ManagedProfilePayload(
 
 SeedAppContext buildSeedAppContext({
   required HostPlatform hostPlatform,
+  TelevisionPlatform? television,
 }) {
   final bootstrapContract = switch (hostPlatform) {
     HostPlatform.android => const PlatformBootstrapContract(
@@ -318,6 +321,7 @@ SeedAppContext buildSeedAppContext({
 
   return SeedAppContext(
     hostPlatform: hostPlatform,
+    television: television,
     accessLane: AccessLane.trialPremium,
     scope: const ProgramScope(
       publicReleaseTargets: PlatformProductFacts.publicReleaseTargets,

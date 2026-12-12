@@ -8,18 +8,30 @@ import 'acquisition_links.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final acquisitionLinks = PokrovAndroidAcquisitionLinks();
+  final television = switch (await acquisitionLinks.televisionPlatform()) {
+    'android_tv' => TelevisionPlatform.android,
+    'google_tv' => TelevisionPlatform.google,
+    _ => null,
+  };
   // Modern Android canvas: draw behind the status and gesture bars. The
   // shell root annotates transparent, brightness-matched system icons and
   // its SafeArea keeps content clear of the gesture area.
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  await SystemChrome.setEnabledSystemUIMode(
+    television == null ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
+  );
   // Run animations at the panel's native refresh rate (90/120Hz) instead of
   // the 60Hz default some Android vendors pin Flutter to. Best-effort only.
   try {
-    await FlutterDisplayMode.setHighRefreshRate();
+    if (television == null) await FlutterDisplayMode.setHighRefreshRate();
   } catch (_) {
     // Unsupported device or emulator - the default mode is fine.
   }
-  final bootstrapper = AppFirstRuntimeBootstrapper();
+  final appContext = buildSeedAppContext(hostPlatform: HostPlatform.android, television: television);
+  final bootstrapper = AppFirstRuntimeBootstrapper(
+    television: television,
+    apiBaseUrl: appContext.apiBaseUrl,
+  );
   if (pokrovPrivateClient) {
     await bootstrapper.seedProvisionedSession(
       hostPlatform: HostPlatform.android,
@@ -36,11 +48,11 @@ Future<void> main() async {
     releaseHealthService: bootstrapper,
   );
   installPokrovCrashHandlers(observability);
-  final acquisitionLinks = PokrovAndroidAcquisitionLinks();
-  final initialAcquisitionUri = pokrovPrivateClient ? null : await acquisitionLinks.start();
+  final initialAcquisitionUri =
+      pokrovPrivateClient || television != null ? null : await acquisitionLinks.start();
   runApp(
     PokrovSeedApp(
-      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      appContext: appContext,
       bootstrapper: bootstrapper,
       observability: observability,
       initialAcquisitionUri: initialAcquisitionUri,

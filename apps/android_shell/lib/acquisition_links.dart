@@ -14,6 +14,8 @@ final class PokrovAndroidAcquisitionLinks {
 
   Stream<Uri> get stream => _controller.stream;
 
+  Future<String?> televisionPlatform() => _channel.invokeMethod<String>('getTelevisionPlatform');
+
   Future<Uri?> start() async {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'uriChanged') {

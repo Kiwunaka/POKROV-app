@@ -1667,6 +1667,15 @@ class ClientLocationVariant {
       };
 }
 
+enum TelevisionPlatform {
+  android('android_tv', 'Android TV'),
+  google('google_tv', 'Google TV');
+
+  const TelevisionPlatform(this.id, this.label);
+  final String id;
+  final String label;
+}
+
 class ClientSubscriptionInfo {
   const ClientSubscriptionInfo({
     required this.lane,
@@ -3278,6 +3287,7 @@ class AppFirstRuntimeBootstrapper
         AppFirstSmartAccessService,
         AppFirstSmartAccessRuntimeControlService {
   AppFirstRuntimeBootstrapper({
+    this.television,
     String apiBaseUrl = 'https://app.pokrov.space',
     List<String>? apiFallbackBaseUrls,
     ({String boardUrl, String publicKey}) mtsApiBootstrap = const (
@@ -3358,6 +3368,7 @@ class AppFirstRuntimeBootstrapper
   final List<String> Function(String tag)? _allExceptRuRuleSetUrlsResolver;
   final SmartConnectLatencyProbe? smartConnectLatencyProbe;
   final AppFirstDeviceNameResolver? deviceNameResolver;
+  final TelevisionPlatform? television;
   final AppFirstSessionSecretStore _sessionSecretStore;
   final AppFirstStateFileWriter _stateFileWriter;
   final AppFirstAndroidAbiResolver _androidAbiResolver;
@@ -6139,7 +6150,7 @@ class AppFirstRuntimeBootstrapper
         path: '/api/client/devices/current',
         body: <String, Object?>{
           'device_name': await _deviceName(hostPlatform),
-          'platform': hostPlatform.name,
+          'platform': television?.id ?? hostPlatform.name,
           'os_version': _trim(Platform.operatingSystemVersion, 64),
           'app_version': pokrovClientVersion,
         },
@@ -11645,6 +11656,7 @@ class AppFirstRuntimeBootstrapper
   }
 
   Future<String> _deviceName(HostPlatform hostPlatform) async {
+    if (television case final tv?) return 'POKROV для ${tv.label}';
     var host = '';
     try {
       host = _trim(

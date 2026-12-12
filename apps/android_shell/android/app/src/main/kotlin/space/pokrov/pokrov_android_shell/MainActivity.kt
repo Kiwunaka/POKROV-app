@@ -7,6 +7,18 @@ import io.flutter.plugin.common.StandardMethodCodec
 import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {
+    private fun televisionPlatform(): String? {
+        val mode = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK
+        if (mode != android.content.res.Configuration.UI_MODE_TYPE_TELEVISION &&
+            !packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+        ) return null
+        return if (packageManager.hasSystemFeature("com.google.android.feature.AMATI_EXPERIENCE")) {
+            "google_tv"
+        } else {
+            "android_tv"
+        }
+    }
+
     private var pushBridge: AndroidPushBridge? = null
     private var runtimeChannel: MethodChannel? = null
     private var acquisitionLinksChannel: MethodChannel? = null
@@ -35,6 +47,7 @@ class MainActivity : FlutterActivity() {
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getInitialUri" -> result.success(acquisitionUri(intent))
+                    "getTelevisionPlatform" -> result.success(televisionPlatform())
                     else -> result.notImplemented()
                 }
             }
