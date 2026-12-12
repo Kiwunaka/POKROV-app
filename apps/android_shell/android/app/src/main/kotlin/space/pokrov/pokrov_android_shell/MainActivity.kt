@@ -183,10 +183,16 @@ class MainActivity : FlutterActivity() {
 
     private fun acquisitionUri(intent: android.content.Intent?): String? {
         val uri = intent?.data ?: return null
+        if (intent.action != android.content.Intent.ACTION_VIEW) return null
+        if (uri.scheme == "https") {
+            return uri.toString().takeIf {
+                uri.authority == "app.pokrov.space" && uri.path == "/device-link/" &&
+                    uri.query == null && uri.encodedFragment?.matches(Regex("[a-zA-Z0-9_-]{32}")) == true
+            }
+        }
         val acquisition = uri.host.equals("acquisition", ignoreCase = true) && uri.path == "/continue"
         val pairing = uri.host.equals("pair", ignoreCase = true) && uri.path.isNullOrEmpty()
-        if (intent.action != android.content.Intent.ACTION_VIEW ||
-            !uri.scheme.equals("pokrov", ignoreCase = true) ||
+        if (!uri.scheme.equals("pokrov", ignoreCase = true) ||
             !(acquisition || pairing)
         ) {
             return null

@@ -600,6 +600,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   int _rulesExpertRequest = 0;
   List<String>? _homeTiles;
   late final ManagedProfileBootstrapper _bootstrapper;
+  late final DeviceLinkClient? _deviceLinks;
   late final AccountSessionCoordinator _accountSessionCoordinator;
   late final Future<void> _clientExperienceRestore;
   late final AppFirstBonusActionService? _bonusActionService;
@@ -758,6 +759,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           transportManifestStore: transportStore,
         );
     _bootstrapper = bootstrapper;
+    _deviceLinks = bootstrapper is AppFirstRuntimeBootstrapper
+        ? DeviceLinkClient(bootstrapper, widget.appContext.hostPlatform)
+        : bootstrapper is DeviceLinkClient ? bootstrapper as DeviceLinkClient : null;
     unawaited(_resumeConnectionDiagnostics());
     _accountSessionCoordinator = AccountSessionCoordinator(
       accountActions: bootstrapper is AppFirstAccountActionService
@@ -879,6 +883,11 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   }
 
   Future<void> _consumeAcquisitionUri(Uri uri) async {
+    final link = pokrovDeviceLinkId(uri);
+    if (link != null) {
+      await _openPhoneReview(link);
+      return;
+    }
     final pairing = PokrovDevicePairingHandoff.tryParse(uri);
     if (pairing != null) {
       await _openDevicePairingUri(pairing);
@@ -2435,7 +2444,15 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     if (_accountSessionChanging) return false;
     final code = value.trim();
     if (code.isEmpty) {
-      showPokrovSnack(context, 'Введи код активации.');
+      showPokrovSnack(context, 'Введи код для входа или код активации.');
+      return false;
+    }
+    if (RegExp(r'^TV-?[A-Z2-9]{4}-?[A-Z2-9]{4}$', caseSensitive: false).hasMatch(code)) {
+      showPokrovSnack(context, 'Код телевизора введи на телефоне. В кабинете открой «Устройства» → «Добавить ТВ».');
+      return false;
+    }
+    if (RegExp(r'^[0-9]{4}$').hasMatch(code) && !_firstSessionCoordinator.isReady) {
+      showPokrovSnack(context, 'Эти 4 цифры нужны для сверки. Для входа по коду введи 8 символов из бота или кабинета.');
       return false;
     }
     if (_looksLikeSubscriptionOrProxyLink(code)) {
@@ -2627,13 +2644,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         ? 'Вход восстановлен. Статус подписки обновлён.'
         : 'Вход восстановлен, но статус подписки не загрузился. Проверь соединение и обнови профиль.',
       tone: updated ? PokrovSnackTone.success : PokrovSnackTone.danger);
-  }
-
-  bool _looksLikeDevicePairingCode(String value) {
-    final normalized =
-        value.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
-    return RegExp(r'^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$')
-        .hasMatch(normalized);
   }
 
   bool _looksLikeSubscriptionOrProxyLink(String value) {
@@ -3653,6 +3663,75 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     }
   }
 
+  Future<bool> _receiveDeviceLink(DeviceLinkTicket ticket) async {
+    if (!mounted || _accountSessionChanging || !_firstSessionCoordinator.beginRestore()) return false;
+    _accountSessionChanging = true;
+    _accountUiRevision++;
+    DevicePairingClaimResult? result;
+    try {
+      result = await _deviceLinks!.receive(ticket);
+      if (result == null) return false;
+      if (!result.existingDevice) {
+        await _connectionManager.invalidateAccountSession();
+        if (mounted) {
+          _clearAccountExperience();
+          _subscriptionInfo = null;
+          _queueClientExperienceWrite();
+        }
+      }
+    } finally {
+      _accountSessionChanging = false;
+      _accountUiRevision++;
+      if (mounted) {
+        setState(() {
+          _firstSessionCoordinator.finishRestore(succeeded: result?.ok == true);
+          if (result?.ok == true) _runtimeHeadline = 'Вход подтверждён. Теперь можно подключить VPN.';
+        });
+      }
+    }
+    if (!mounted) return true;
+    unawaited(_firstSessionCoordinator.persistCompletion());
+    widget.shellController?.refresh();
+    unawaited(_consumePendingAcquisition());
+    unawaited(_reportEstablishedFirstSession(
+      eventName: 'existing_access_selected', stage: 'restore', result: 'selected',
+      includeHome: true, refreshAccount: true,
+    ));
+    unawaited(_refreshLocationsCatalog());
+    showPokrovSnack(context, 'Вход подтверждён. Нажми «Подключить», чтобы включить VPN.', tone: PokrovSnackTone.success);
+    return true;
+  }
+
+  Future<void> _openPhoneReview(String id) async {
+    if (_pairingLinkOpen) return;
+    _pairingLinkOpen = true;
+    try {
+      await _firstSessionLoadFuture;
+      if (!mounted) return;
+      final links = _deviceLinks;
+      if (links == null || !_firstSessionCoordinator.isReady) {
+        await _launchExternalHandoff(deviceLinkBrowserUrl(id));
+        return;
+      }
+      await showModalBottomSheet<void>(
+        context: context, isScrollControlled: true, useSafeArea: true, showDragHandle: true,
+        sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
+        builder: (context) => _PhoneLinkReview(
+          id: id, links: links, onBrowser: _launchExternalHandoff,
+          onDevices: () => _showDevicesSheet(
+            context, onSupport: () => unawaited(_showSupportHub(human: true)),
+            onFetchDevices: _fetchClientDevices, onRevokeDevice: _revokeClientDevice,
+            onIssuePairingCode: _issueDevicePairingCode, onCancelPairingCode: _cancelDevicePairingCode,
+          ),
+        ),
+      );
+    } on Object {
+      if (mounted) showPokrovSnack(context, 'Не удалось открыть запрос. Отсканируй QR-код ещё раз.', tone: PokrovSnackTone.danger);
+    } finally {
+      _pairingLinkOpen = false;
+    }
+  }
+
   void _openFirstLaunchRestore() {
     PokrovHaptics.tap();
     setState(() {
@@ -4625,7 +4704,26 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                                 child: child,
                               ),
                             ),
-                            child: _firstLaunchStep != _FirstLaunchStep.ready
+                            child: _firstSessionCoordinator.isChoice && _deviceLinks != null &&
+                                    widget.appContext.hostPlatform == HostPlatform.windows
+                                ? FutureBuilder<void>(
+                                    future: _firstSessionLoadFuture,
+                                    builder: (context, loaded) => loaded.connectionState != ConnectionState.done ||
+                                            !_firstSessionCoordinator.isChoice
+                                        ? const ColoredBox(color: Color(0xff072f26))
+                                        : _DeviceLinkScreen(
+                                            key: const ValueKey('first-launch-choice-screen'),
+                                            links: _deviceLinks!,
+                                            platform: widget.appContext.hostPlatform.name,
+                                            purpose: 'login',
+                                            onTrial: _completeFirstLaunchAsNewUser,
+                                            onCode: _openFirstLaunchRestore,
+                                            onReceive: _receiveDeviceLink,
+                                            notice: _firstSessionCoordinator.acquisitionState == FirstSessionAcquisitionState.idle
+                                                ? null : _FirstLaunchAcquisitionNotice(state: _firstSessionCoordinator.acquisitionState),
+                                          ),
+                                  )
+                                : _firstLaunchStep != _FirstLaunchStep.ready
                                 ? _FirstLaunchGate(
                                     appContext: widget.appContext,
                                     step: _firstLaunchStep,

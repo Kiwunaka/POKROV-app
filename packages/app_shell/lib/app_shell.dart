@@ -21,6 +21,7 @@ import 'package:pokrov_platform_contracts/platform_contracts.dart';
 import 'package:pokrov_runtime_engine/runtime_engine.dart';
 import 'package:pokrov_support_context/support_context.dart';
 import 'package:pokrov_support_bundle/support_bundle.dart';
+import 'package:qr/qr.dart' as qr;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
@@ -84,6 +85,7 @@ part 'src/shared/client_experience_store.dart';
 part 'src/shared/system_network_controls.dart';
 
 part 'src/features/onboarding/onboarding_flow.dart';
+part 'src/features/onboarding/device_link_screens.dart';
 part 'src/observability/client_observability.dart';
 part 'src/features/home/connection_experience.dart';
 part 'src/features/home/connection_path.dart';

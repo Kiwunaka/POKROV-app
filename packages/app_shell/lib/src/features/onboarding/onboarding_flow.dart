@@ -441,6 +441,11 @@ class _FirstLaunchAcquisitionNotice extends StatelessWidget {
 
 /// Three calm value points under the welcome header — what the user gets
 /// before any choice is asked. Wraps on narrow widths.
+bool _looksLikeDevicePairingCode(String value) {
+  final normalized = value.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+  return RegExp(r'^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$').hasMatch(normalized);
+}
+
 class _FirstLaunchRestoreScreen extends StatelessWidget {
   const _FirstLaunchRestoreScreen({
     required this.codeController,
@@ -498,7 +503,7 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
-                      'Восстановить доступ',
+                      'Войти по коду',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleLarge?.copyWith(
@@ -511,7 +516,7 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'Введи одноразовый код устройства из бота или кабинета. Код активации из Telegram, сайта или письма тоже подойдет.',
+                'На телефоне открой POKROV или кабинет. В «Моих устройствах» нажми «Получить код для входа». Введи 8 символов в течение 10 минут.',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: p.muted,
                   height: 1.35,
@@ -567,7 +572,12 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.check_circle_outline_rounded),
-                  label: Text(busy ? 'Проверяем' : 'Продолжить'),
+                  label: ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: codeController,
+                    builder: (_, value, __) => Text(busy ? 'Проверяем…'
+                        : value.text.trim().isEmpty || _looksLikeDevicePairingCode(value.text)
+                            ? 'Войти по коду' : 'Проверить код активации'),
+                  ),
                 ),
               ),
               const SizedBox(height: 16),

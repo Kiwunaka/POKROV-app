@@ -51,6 +51,7 @@ part 'src/connection/managed_manifest_decoder.dart';
 part 'src/connection/offline_invitation_bootstrap.dart';
 part 'src/observability/runtime_stats_outbox.dart';
 part 'src/observability/connection_diagnostics.dart';
+part 'src/features/onboarding/device_link_client.dart';
 
 /// Build identity shared by provisioning, update checks, and diagnostics.
 ///
@@ -4690,18 +4691,6 @@ class AppFirstRuntimeBootstrapper
     // the server can confirm the bound device without replacing its session.
     final pairedInstallId = _generateInstallId(hostPlatform);
     final client = _createHttpClient(hostPlatform);
-    void requireSameSession(_StoredBootstrapState? current) {
-      if (current?.installId != state.installId ||
-          current?.accountId != state.accountId ||
-          current?.sessionToken != state.sessionToken ||
-          current?.refreshToken != state.refreshToken) {
-        throw const BootstrapFailure(
-          'Сессия изменилась. Открой ссылку ещё раз.',
-          code: 'pairing_session_changed',
-        );
-      }
-    }
-
     try {
       Map<String, dynamic>? response;
       var requestAccountId = state.accountId;
@@ -4733,88 +4722,112 @@ class AppFirstRuntimeBootstrapper
               !state.hasSession ||
               state.refreshToken.isEmpty)
             rethrow;
-          requireSameSession(await _loadState(hostPlatform));
+          _requireSamePairingSession(state, await _loadState(hostPlatform));
           state = await _refreshSession(
             state: state,
             hostPlatform: hostPlatform,
           );
         }
       }
-      final receipt = response!;
-      return await _withAppFirstStateFileLock(file, () async {
-        final current = await _loadStateFromFile(hostPlatform, file, allowMissingSession: true);
-        requireSameSession(current);
-        if (receipt['existing_device'] == true) {
-          if (receipt['ok'] != true ||
-              !state.hasSession ||
-              state.accountId.isEmpty ||
-              _readText(receipt['canonical_account_id']) != requestAccountId ||
-              _readText(receipt['install_id']) != state.installId) {
-            throw const BootstrapFailure(
-              'POKROV не подтвердил текущее устройство.',
-            );
-          }
-          return DevicePairingClaimResult(
-            ok: true,
-            accountId: requestAccountId,
-            installId: state.installId,
-            existingDevice: true,
-          );
-        }
-        final session = _readMap(receipt['session']);
-        final pair = _sessionPairFromResponse(receipt);
-        final accountId = _readText(
-          receipt['canonical_account_id'] ?? session['account_id'],
-        );
-        if (pair == null || accountId.isEmpty) {
-          throw const BootstrapFailure(
-            'POKROV не получил подтверждённую сессию устройства.',
-          );
-        }
-
-        final nextState = current!.copyWith(
-          installId: pairedInstallId,
-          sessionToken: pair.accessToken,
-          refreshToken: pair.refreshToken,
-          accountId: accountId,
-          managedManifestPath: _defaultManagedManifestPath,
-          profileRevision: '',
-          expectsSecureSessionToken: true,
-        );
-        await _persistStateToFile(
-          hostPlatform: hostPlatform,
-          file: file,
-          state: nextState,
-        );
-        try {
-          await _managedProfileCache.clear(hostPlatform.name);
-        } on Object {
-          // The fresh install cannot load the previous account's cache.
-        }
-        if (state.installId != pairedInstallId) {
-          // Retain the previous pair until the replacement metadata is durable.
-          // A failed write must leave the previous account usable.
-          try {
-            await _sessionSecretStore.deleteSessionToken(
-              hostPlatform: hostPlatform,
-              installId: state.installId,
-            );
-          } on Object {
-            // The replacement is already authoritative. Obsolete-pair cleanup
-            // cannot turn a completed account switch into a reported failure.
-          }
-        }
-        return DevicePairingClaimResult(
-          ok: receipt['ok'] != false,
-          accountId: accountId,
-          installId: pairedInstallId,
-        );
-      });
+      return await _acceptPairingReceipt(
+        hostPlatform: hostPlatform, file: file, state: state,
+        requestAccountId: requestAccountId, pairedInstallId: pairedInstallId, receipt: response!,
+      );
     } finally {
       client.close(force: true);
     }
   }
 
+  void _requireSamePairingSession(_StoredBootstrapState state, _StoredBootstrapState? current) {
+    if (current?.installId != state.installId ||
+        current?.accountId != state.accountId ||
+        current?.sessionToken != state.sessionToken ||
+        current?.refreshToken != state.refreshToken) {
+      throw const BootstrapFailure(
+        'Сессия изменилась. Открой ссылку ещё раз.',
+        code: 'pairing_session_changed',
+      );
+    }
+  }
+
+  Future<DevicePairingClaimResult> _acceptPairingReceipt({
+    required HostPlatform hostPlatform,
+    required File file,
+    required _StoredBootstrapState state,
+    required String requestAccountId,
+    required String pairedInstallId,
+    required Map<String, dynamic> receipt,
+  }) async {
+    return await _withAppFirstStateFileLock(file, () async {
+      final current = await _loadStateFromFile(hostPlatform, file, allowMissingSession: true);
+      _requireSamePairingSession(state, current);
+      if (receipt['existing_device'] == true) {
+        if (receipt['ok'] != true ||
+            !state.hasSession ||
+            state.accountId.isEmpty ||
+            _readText(receipt['canonical_account_id']) != requestAccountId ||
+            _readText(receipt['install_id']) != state.installId) {
+          throw const BootstrapFailure(
+            'POKROV не подтвердил текущее устройство.',
+          );
+        }
+        return DevicePairingClaimResult(
+          ok: true,
+          accountId: requestAccountId,
+          installId: state.installId,
+          existingDevice: true,
+        );
+      }
+      final session = _readMap(receipt['session']);
+      final pair = _sessionPairFromResponse(receipt);
+      final accountId = _readText(
+        receipt['canonical_account_id'] ?? session['account_id'],
+      );
+      if (pair == null || accountId.isEmpty) {
+        throw const BootstrapFailure(
+          'POKROV не получил подтверждённую сессию устройства.',
+        );
+      }
+
+      final nextState = current!.copyWith(
+        installId: pairedInstallId,
+        sessionToken: pair.accessToken,
+        refreshToken: pair.refreshToken,
+        accountId: accountId,
+        managedManifestPath: _defaultManagedManifestPath,
+        profileRevision: '',
+        expectsSecureSessionToken: true,
+      );
+      await _persistStateToFile(
+        hostPlatform: hostPlatform,
+        file: file,
+        state: nextState,
+      );
+      try {
+        await _managedProfileCache.clear(hostPlatform.name);
+      } on Object {
+        // The fresh install cannot load the previous account's cache.
+      }
+      if (state.installId != pairedInstallId) {
+        // Retain the previous pair until the replacement metadata is durable.
+        // A failed write must leave the previous account usable.
+        try {
+          await _sessionSecretStore.deleteSessionToken(
+            hostPlatform: hostPlatform,
+            installId: state.installId,
+          );
+        } on Object {
+          // The replacement is already authoritative. Obsolete-pair cleanup
+          // cannot turn a completed account switch into a reported failure.
+        }
+      }
+      return DevicePairingClaimResult(
+        ok: receipt['ok'] != false,
+        accountId: accountId,
+        installId: pairedInstallId,
+      );
+    });
+  }
   Future<CabinetHandoff> createCabinetHandoff({
     required HostPlatform hostPlatform,
     String targetPath = '/',
@@ -6371,7 +6384,7 @@ class AppFirstRuntimeBootstrapper
         ? await _loadOrCreateState(hostPlatform, timeout: requestTimeoutOverride)
         : await _loadState(hostPlatform);
     if (initial == null || (!allowInitialTrial && !initial.hasSession)) {
-      throw const BootstrapFailure('Чтобы продолжить по ссылке, выбери способ входа.');
+      throw const BootstrapFailure('Чтобы продолжить по ссылке, выбери способ входа.', code: 'login_required');
     }
     var state = initial;
     requests.requireActive();

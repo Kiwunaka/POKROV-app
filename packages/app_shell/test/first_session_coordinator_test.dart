@@ -82,6 +82,46 @@ class _AcquisitionActions extends _PairingActions
   }
 }
 
+class _QrActions extends _PairingActions implements DeviceLinkClient {
+  static const link = 'https://app.pokrov.space/device-link/#abcdefghijklmnopqrstuvwxyz123456';
+  bool approved = false;
+  int requests = 0;
+  int decisions = 0;
+
+  @override
+  Future<DeviceLinkTicket> start({String purpose = 'login', String platform = 'windows'}) async {
+    requests++;
+    return DeviceLinkTicket.fromJson({
+      'request_id': Uri.parse(link).fragment, 'url': link, 'receiver': 'test-only',
+      'expires_in': 300, 'interval': 3, 'check_code': '2756',
+    });
+  }
+
+  @override
+  Future<void> cancel(DeviceLinkTicket ticket) async {}
+
+  @override
+  Future<String> status(DeviceLinkTicket ticket) async => approved ? 'approved' : 'pending';
+
+  @override
+  Future<DevicePairingClaimResult?> receive(DeviceLinkTicket ticket) async {
+    claims++;
+    return const DevicePairingClaimResult(ok: true, accountId: 'target', installId: 'pc');
+  }
+
+  @override
+  Future<DeviceLinkReview> review(String id) async => DeviceLinkReview.fromJson({
+    'purpose': 'login', 'status': 'ready', 'account_label': '@test', 'device_name': 'Ноутбук',
+    'platform': 'windows', 'check_code': '2756', 'review': 'test',
+  });
+
+  @override
+  Future<DeviceLinkReview> decide(String id, DeviceLinkReview view, {required bool approve}) async {
+    decisions++;
+    return DeviceLinkReview.fromJson({'purpose': 'login', 'status': approve ? 'completed' : 'declined'});
+  }
+}
+
 class _MemoryFirstLaunchStore implements PokrovFirstLaunchStore {
   _MemoryFirstLaunchStore({this.completed = false, this.fail = false});
 
@@ -337,6 +377,56 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(actions.redeems, 1);
     expect(actions.claims, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Windows QR sign-in waits for approval and leaves VPN off', (tester) async {
+    final service = _QrActions();
+    final store = _MemoryFirstLaunchStore();
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.windows),
+      bootstrapper: service, firstLaunchStore: store, clientExperienceStore: _MemoryExperience(),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('2756'), findsOneWidget);
+    expect(find.text('У меня есть код'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(service.claims, 0);
+    expect(store.completed, isFalse);
+    service.approved = true;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(service.claims, 1);
+    expect(store.completed, isTrue);
+    expect(find.byKey(const ValueKey('first-launch-gate-exited')), findsOneWidget);
+    expect(nativeCalls, isNot(contains('runtimeEngine.connect')));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('phone review is explicit and leaving the app uses a different path', (tester) async {
+    final service = _QrActions();
+    final link = Uri.parse(_QrActions.link);
+    for (final invalid in [link.replace(scheme: 'http'), link.replace(userInfo: 'foreign'),
+        link.replace(host: 'other.example'), link.replace(path: '/device-link/browser/'), link.replace(fragment: 'short')]) {
+      expect(pokrovDeviceLinkId(invalid), isNull);
+    }
+    expect(pokrovDeviceLinkId(deviceLinkBrowserUrl(link.fragment)), isNull);
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      bootstrapper: service, firstLaunchStore: _MemoryFirstLaunchStore(completed: true),
+      clientExperienceStore: _MemoryExperience(), initialAcquisitionUri: link,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('2756'), findsOneWidget);
+    expect(find.textContaining('@test'), findsOneWidget);
+    expect(service.decisions, 0);
+    final confirm = find.byKey(const ValueKey('phone-link-confirm'));
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(service.decisions, 1);
+    expect(service.claims, 0);
+    expect(find.text('Вход подтверждён'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

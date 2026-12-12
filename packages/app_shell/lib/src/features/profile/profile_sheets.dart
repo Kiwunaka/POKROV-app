@@ -292,15 +292,15 @@ typedef _RemoveDevice = Future<ClientDeviceConfirmation?> Function(
   ClientDeviceInfo device, {String? confirmationId, String? code}
 );
 
-void _showDevicesSheet(
+Future<void> _showDevicesSheet(
   BuildContext context, {
   required VoidCallback onSupport,
   required Future<ClientDeviceList> Function() onFetchDevices,
   required _RemoveDevice onRevokeDevice,
   required Future<ClientDevicePairingCode> Function() onIssuePairingCode,
   required Future<bool> Function(String pairingId) onCancelPairingCode,
-}) {
-  showModalBottomSheet<void>(
+}) async {
+  await showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
