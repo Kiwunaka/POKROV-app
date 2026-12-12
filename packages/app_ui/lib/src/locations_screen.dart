@@ -217,7 +217,8 @@ class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMix
                   if (open) { _expanded.remove(c.code); } else { _expanded.add(c.code); }
                 }),
                 style: TextButton.styleFrom(minimumSize: const Size(48,48),
-                  padding: const EdgeInsets.symmetric(horizontal: 6), textStyle: const TextStyle(fontSize: 13)),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  textStyle: const TextStyle(fontFamily: pokrovFontFamily, fontSize: 13, fontWeight: FontWeight.w600)),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Flexible(child: Text('$count $word')),
                   Icon(open ? Icons.expand_less : Icons.expand_more, size: 18),
