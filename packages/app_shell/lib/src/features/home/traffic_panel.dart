@@ -86,7 +86,8 @@ class _TrafficPanelState extends State<_TrafficPanel> with WidgetsBindingObserve
     }
     if (!mounted || request != _revision || !widget.connected || widget.session.started == null) return;
     setState(() {
-      _missing = !stats.available || stats.downlinkTotalBytes == null || stats.uplinkTotalBytes == null;
+      _missing = !stats.available || stats.downlinkTotalBytes == null || stats.uplinkTotalBytes == null ||
+          stats.counterState == RuntimeTrafficCounterState.overflow;
       widget.session.record(stats, DateTime.now());
     });
   }

@@ -35,8 +35,7 @@ class TunnelSession {
   void record(RuntimeLiveStats reading, DateTime now) {
     final up = reading.uplinkTotalBytes;
     final down = reading.downlinkTotalBytes;
-    if (!reading.available || up == null || down == null || up < 0 || down < 0 ||
-        reading.counterState == RuntimeTrafficCounterState.overflow) {
+    if (!reading.available || up == null || down == null || up < 0 || down < 0) {
       pause(now);
       return;
     }
@@ -53,7 +52,8 @@ class TunnelSession {
     final rx = reset ? down : down - _lastDown;
     bytes = (bytes ?? 0) + tx + rx;
     final ms = _lastReading == null ? 0 : now.difference(_lastReading!).inMilliseconds;
-    final continuous = !reset && ms > 0 && ms < 2500;
+    final continuous = !reset && ms > 0 && ms < 2500 &&
+        reading.counterState != RuntimeTrafficCounterState.overflow;
     _append((
       time: now,
       up: continuous ? reading.uplinkBps ?? (tx * 1000 / ms).round() : null,

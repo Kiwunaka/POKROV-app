@@ -118,7 +118,8 @@ internal class AndroidTunnelTrafficTracker(
         val scaled = BigInteger.valueOf(deltaBytes)
             .multiply(NANOS_PER_SECOND)
             .divide(BigInteger.valueOf(elapsedNanos))
-        return runCatching { scaled.longValueExact() }.getOrNull()
+        // The inputs are non-negative. BigInteger.longValueExact requires API 31.
+        return if (scaled.bitLength() <= 63) scaled.toLong() else null
     }
 
     private companion object {

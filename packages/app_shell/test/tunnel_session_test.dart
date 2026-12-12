@@ -31,6 +31,11 @@ void main() {
     expect(session.rates.last.down, isNull);
     sample(7, 5, 21);
     expect(session.rates.last.down, 1024 * 1024);
+    session.record(const RuntimeLiveStats(available: true, counterOrigin: 5,
+      uplinkTotalBytes: 0, downlinkTotalBytes: 22 * 1024 * 1024,
+      counterState: RuntimeTrafficCounterState.overflow), start.add(const Duration(seconds: 8)));
+    expect(session.bytes, 32 * 1024 * 1024, reason: 'an unavailable rate does not invalidate byte totals');
+    expect(session.rates.last.down, isNull);
     session.pause(start.add(const Duration(seconds: 8)));
     sample(80, 5, 25);
     expect(session.bytes, 35 * 1024 * 1024);
