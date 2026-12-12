@@ -401,10 +401,13 @@ class FlagTile extends StatelessWidget {
         color: pokrovColor(context, PokrovColors.chip),
         borderRadius: BorderRadius.circular(radius),
       ),
-      child: CountryFlag.fromCountryCode(
-        code!,
-        theme: ImageTheme(width: size * 0.76, height: size * 0.56, shape: RoundedRectangle(size * 0.12)),
-      ),
+      child: code == 'ZZ' || code!.isEmpty
+          ? Icon(Icons.public_rounded, size: size * .6)
+          : CountryFlag.fromCountryCode(
+              // XB is the separately selectable German Boost pool.
+              code == 'XB' ? 'DE' : code!,
+              theme: ImageTheme(width: size * 0.76, height: size * 0.56, shape: RoundedRectangle(size * 0.12)),
+            ),
     );
   }
 }

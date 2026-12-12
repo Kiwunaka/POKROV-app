@@ -4,6 +4,7 @@ String _locationCountryDisplayName(String code, String fallback) {
   const names = <String, String>{
     'CH': 'Швейцария',
     'DE': 'Германия',
+    'XB': 'Германия Буст',
     'ES': 'Испания',
     'FI': 'Финляндия',
     'FR': 'Франция',

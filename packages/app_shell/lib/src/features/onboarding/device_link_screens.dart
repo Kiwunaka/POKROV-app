@@ -416,11 +416,11 @@ class _LinkBackground extends CustomPainter {
     canvas.drawRect(
         Offset.zero & size,
         Paint()
-          ..shader = const RadialGradient(
-            center: Alignment(1.0, .94),
-            radius: 1.28,
-            colors: [Color(0xff8aebc4), Color(0xff008457), Color(0xff004333), Color(0xff032e26)],
-            stops: [0, .38, .72, 1],
+          ..shader = const LinearGradient(
+            begin: Alignment(-.9, -.6),
+            end: Alignment(1.13, .82),
+            colors: [Color(0xff032e26), Color(0xff004333), Color(0xff008457), Color(0xff8aebc4)],
+            stops: [0, .48, .82, 1],
           ).createShader(Offset.zero & size));
     for (int i = 0; i < 21; i++) {
       final y = size.height;

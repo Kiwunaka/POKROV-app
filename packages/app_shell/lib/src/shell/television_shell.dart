@@ -97,6 +97,7 @@ class _TvShellState extends State<_TvShell> {
   final highlighted = GlobalKey();
   String check = '';
   bool checking = false;
+  bool showIssue = false;
   bool refreshing = false;
   String accessNote = '';
   Timer? renewal;
@@ -235,7 +236,11 @@ class _TvShellState extends State<_TvShell> {
     if (manager._restoringSettings) return 'Возвращаем рабочие настройки…';
     if (manager._applyingSettings) return 'Применяем настройки…';
     if (manager.hasPendingSettings) return 'Изменения не применены.';
-    if (manager._settingsFailed) return 'Не все изменения применены. Проверь настройки.';
+    if (manager._settingsFailed) {
+      return status.isVerified
+          ? 'Не все изменения применены. Проверь настройки.'
+          : manager._connectionFailureMessage ?? 'Не удалось подтвердить новый маршрут. Повтори подключение.';
+    }
     if (expired && !running) return 'Продли доступ на телефоне, чтобы снова подключить VPN.';
     if (shell._firstSessionCoordinator.vpnPermissionDenied && !running) {
       return 'Нажми «Разрешить» и подтверди запрос на телевизоре.';
@@ -252,8 +257,13 @@ class _TvShellState extends State<_TvShell> {
 
   Future<void> _apply({bool restore = false}) async {
     if (busy) return;
-    final ok = await (restore ? manager.restoreWorkingSettings() : manager.applyPendingSettings());
-    if (mounted && ok && page == _TvPage.settings) _home();
+    if (restore) {
+      final previous = manager._workingSettings;
+      if (previous != null) await shell._confirmWorkingSettings(previous);
+    } else {
+      await manager.applyPendingSettings();
+    }
+    if (mounted && !hasChanges && (page == _TvPage.settings || page == _TvPage.home)) _home();
   }
 
   _TvAction get _applyAction {
@@ -390,7 +400,10 @@ class _TvShellState extends State<_TvShell> {
         if (shell.widget.appContext.runtimeProfile.supportedRouteModes.contains(mode))
           _TvAction('route-${mode.name}', _routeModeShortLabel(mode), Icons.route_outlined,
               busy ? null : () => manager.stageRoute(mode),
-              chosen: draft.mode == mode, detail: shell._selectedRouteMode == mode ? 'Текущий режим' : ''),
+              chosen: draft.mode == mode,
+              detail: shell._selectedRouteMode == mode
+                  ? (manager._settingsFailed ? 'Сохранено, проверка не пройдена' : 'Текущий режим')
+                  : ''),
       _TvAction('auto-whitelist', 'Обход белых списков', Icons.tune_rounded,
           busy ? null : () => manager.stageAutoWhitelist(!draft.profile.autoWhitelistEnabled),
           chosen: draft.profile.autoWhitelistEnabled,
@@ -432,6 +445,9 @@ class _TvShellState extends State<_TvShell> {
       _TvAction('updates', 'Проверить обновления', Icons.update_rounded,
           () => shell._checkForClientUpdate(forcePrompt: true),
           detail: 'POKROV $pokrovClientVersion'),
+      if (manager._settingsFailed && manager._handoffIssue != null)
+        _TvAction('handoff', showIssue ? 'Скрыть код' : 'Код для поддержки', Icons.info_outline_rounded,
+            () => setState(() => showIssue = !showIssue), detail: showIssue ? manager._handoffIssue! : ''),
     ];
   }
 
@@ -473,9 +489,8 @@ class _TvShellState extends State<_TvShell> {
       if (event is KeyDownEvent) action.run?.call();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.escape ||
-        key == LogicalKeyboardKey.goBack ||
-        key == LogicalKeyboardKey.gameButtonB) {
+    // Android also issues a route pop for the remote's Back button.
+    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.gameButtonB) {
       if (trail.isEmpty) return KeyEventResult.ignored;
       if (event is KeyDownEvent) _back();
       return KeyEventResult.handled;
@@ -539,7 +554,8 @@ class _TvShellState extends State<_TvShell> {
             _TvPage.access => _accessActions(),
             _ => _helpActions(),
           };
-          final current = index.clamp(0, items.length - 1);
+          final current =
+              page == _TvPage.home && index >= items.length ? 0 : index.clamp(0, items.length - 1);
           return PopScope(
             canPop: page == _TvPage.home,
             onPopInvokedWithResult: (popped, _) {

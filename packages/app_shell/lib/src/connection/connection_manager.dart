@@ -1357,6 +1357,7 @@ class ConnectionManager extends ChangeNotifier {
   bool _connectHintDismissed = true;
   String? _runtimeHeadline;
   String? _connectionFailureMessage;
+  String? _handoffIssue;
   final List<String> _selectedAppIds = <String>[];
   WarpRuntimePolicy _managedWarpPolicy = WarpRuntimePolicy.clientLocalDefault;
   bool _warpRuntimeConsent = false;
@@ -1501,8 +1502,7 @@ class ConnectionManager extends ChangeNotifier {
     if (_disposed || command != _commandNumber) {
       return false;
     }
-    final applied = _runtimeSnapshot?.phase == RuntimePhase.running &&
-        !_managedProfileDirty;
+    final applied = presentation.isVerified && !_managedProfileDirty;
     if (applied) {
       final message = requestedCandidateRef.isNotEmpty &&
               _clientExperience.preferredCandidateRef.isEmpty
@@ -1517,7 +1517,9 @@ class ConnectionManager extends ChangeNotifier {
       );
     } else {
       _notify(
-        'Настройки сохранены, но подключение не восстановлено. Нажми «Подключить».',
+        presentation.isVerified
+            ? 'VPN подключён. Не все изменения применены.'
+            : 'Настройки сохранены. Не удалось подтвердить новое подключение.',
         tone: PokrovSnackTone.danger,
       );
     }
@@ -4692,6 +4694,7 @@ class ConnectionManager extends ChangeNotifier {
         : ConnectionTransitionIntent.connect;
     _update(() {
       _connectionFailureMessage = null;
+      _handoffIssue = null;
       _activePhase = actionIntent == ConnectionTransitionIntent.reconnect
           ? ConnectionPhase.recovering
           : actionIntent == ConnectionTransitionIntent.disconnect
@@ -6533,7 +6536,11 @@ class ConnectionManager extends ChangeNotifier {
         _finalizeProvenConnection(current);
       }
       if (!tryNext) {
-        if (!current.isCleanlyHealthy) terminalCode = current.lastFailureKind ?? 'connect_not_running';
+        if (!current.isCleanlyHealthy) {
+          terminalCode = current.lastFailureKind ?? 'connect_not_running';
+          _handoffIssue = PokrovConnectionFailureDiagnostic.fromRecovery(current)?.recoveryFailureKind ??
+              'connect_not_running';
+        }
         return;
       }
       _connectionDiagnostic?.enter(ConnectionDiagnosticStage.routeSwitch);
@@ -6552,6 +6559,19 @@ class ConnectionManager extends ChangeNotifier {
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
       terminalCode = error is BootstrapFailure ? error.operationalErrorCode
           : _runtimeSnapshot?.lastFailureKind ?? 'connect_unexpected';
+      _handoffIssue = _connectionPlatformFailureCode(error) ?? switch (error) {
+        BootstrapFailure() => error.operationalErrorCode,
+        RoutingCatalogFailure() when const {
+          'smart_access_recovery_requires_stopped_runtime', 'smart_access_native_recovery_required',
+          'smart_access_stage_revoked', 'smart_access_native_recovery_unsupported',
+          'smart_access_restriction_ack_unconfirmed',
+        }.contains(error.code) => error.code,
+        RoutingCatalogFailure() => 'catalog_unavailable',
+        PlatformException(code: 'protected_handoff_unavailable') => 'protected_handoff_unavailable',
+        PlatformException() => 'platform_failed',
+        TimeoutException() => 'request_timeout',
+        _ => 'connect_unexpected',
+      };
       if (_protectedHandoffActive && _appContext.hostPlatform == HostPlatform.windows &&
           error is PlatformException && error.code == 'smart_access_restriction_ack_unconfirmed') {
         _recordProtectionEvent(

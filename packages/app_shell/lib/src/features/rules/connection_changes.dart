@@ -445,7 +445,12 @@ extension _SettingsPresentation on _PokrovSeedShellState {
     final manager = _connectionManager;
     final owner = manager._settingsOwner;
     final before = manager._savedSettings;
-    final confirmed = await showDialog<bool>(
+    final confirmed = _television != null
+        ? await _tvConfirm(context,
+            title: 'Вернуть прежние настройки?',
+            message: 'Страна — ${_selectionLocation(previous)}. ${_routeModeRowSummary(previous.mode, hostPlatform: HostPlatform.android)} POKROV переподключится.',
+            action: 'Вернуть и подключить', dismiss: 'Отмена')
+        : await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Вернуть прежние настройки?'),
