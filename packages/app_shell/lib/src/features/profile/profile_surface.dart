@@ -142,7 +142,7 @@ class _ProfileSection extends StatelessWidget {
   final Future<void> Function() onRefreshNotifications;
   final Future<bool> Function(List<String> ids) onDismissNotifications;
   final Future<ClientDeviceList> Function() onFetchDevices;
-  final Future<bool> Function(String deviceId) onRevokeDevice;
+  final _RemoveDevice onRevokeDevice;
   final Future<ClientDevicePairingCode> Function() onIssuePairingCode;
   final Future<bool> Function(String pairingId) onCancelPairingCode;
 
@@ -190,7 +190,7 @@ class _ProfileSection extends StatelessWidget {
   );
 
   void _devices(BuildContext context) => _showDevicesSheet(
-    context, currentPlatformLabel: appContext.hostPlatform.label,
+    context, onSupport: onOpenSupportHub,
     onFetchDevices: onFetchDevices, onRevokeDevice: onRevokeDevice,
     onIssuePairingCode: onIssuePairingCode, onCancelPairingCode: onCancelPairingCode,
   );
@@ -277,12 +277,19 @@ class _ProfileSection extends StatelessWidget {
       devicePanel: appContext.hostPlatform == HostPlatform.windows
           ? ui.PokrovCard(padding: const EdgeInsets.symmetric(vertical: 14), child: _DevicesSheet(
             key: ValueKey(subscriptionInfo),
-            embedded: true, onFetchDevices: onFetchDevices, onRevokeDevice: onRevokeDevice,
+            embedded: true, onSupport: onOpenSupportHub,
+            onFetchDevices: onFetchDevices, onRevokeDevice: onRevokeDevice,
             onIssuePairingCode: onIssuePairingCode, onCancelPairingCode: onCancelPairingCode,
           ))
           : null,
       data: ui.AccessViewData(
-        accessBadge: 'Доступ',
+        accessBadge: loginRecoveryRequired ? 'Аккаунт' : switch (subscriptionInfo?.lane) {
+          'paidUnlimited' => 'Подписка',
+          'trialPremium' => 'Пробный период',
+          'bonusPremium' => 'Бонусные дни',
+          'expiredOrBlocked' => 'Срок подписки',
+          _ => 'Твой аккаунт',
+        },
         accessTitle: loginRecoveryRequired ? 'Нужно восстановить вход'
             : _accessMainLabel(appContext, summary, freeProfileAccess, subscriptionInfo),
         accessDetail: loginRecoveryRequired ? 'Войди по коду из Telegram или почты аккаунта.'
@@ -296,8 +303,10 @@ class _ProfileSection extends StatelessWidget {
       ),
       adSlot: accountPromo == null ? null : _HomeAdminPromoCard(slot: accountPromo, compact: false,
         keyPrefix: 'profile-promo', onOpenHandoff: onOpenHandoff, onPromoEvent: onPromoEvent),
-      accessActionLabel: loginRecoveryRequired ? 'Восстановить вход' : 'Продлить',
+      accessActionLabel: loginRecoveryRequired ? 'Восстановить вход'
+          : subscriptionInfo?.lifetime == true ? 'Мои устройства' : 'Продлить доступ',
       onRenew: loginRecoveryRequired ? () => _showLoginOptions(context)
+          : subscriptionInfo?.lifetime == true ? () => _devices(context)
           : () => _showSubscriptionSheet(context, appContext: appContext,
         hasProvisionedAccess: hasProvisionedAccess, subscriptionInfo: subscriptionInfo,
         onOpenHandoff: onOpenHandoff),

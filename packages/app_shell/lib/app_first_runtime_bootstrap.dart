@@ -985,9 +985,11 @@ abstract interface class AppFirstClientDataService {
     required HostPlatform hostPlatform,
   });
 
-  Future<bool> revokeClientDevice({
+  Future<ClientDeviceConfirmation?> revokeClientDevice({
     required HostPlatform hostPlatform,
-    required String deviceId,
+    required ClientDeviceInfo device,
+    String? confirmationId,
+    String? code,
   });
 
   Future<ClientDevicePairingCode> issueDevicePairingCode({
@@ -1667,6 +1669,8 @@ class ClientLocationVariant {
 class ClientSubscriptionInfo {
   const ClientSubscriptionInfo({
     required this.lane,
+    this.lifetime = false,
+    this.deviceUsage = '',
     this.accessState = '',
     this.smartAccessEligible = false,
     required this.expiresAt,
@@ -1687,6 +1691,8 @@ class ClientSubscriptionInfo {
   });
 
   final String lane;
+  final bool lifetime;
+  final String deviceUsage;
   final String accessState;
   /// Server projection for presentation and preparation, never route authority.
   final bool smartAccessEligible;
@@ -1716,6 +1722,12 @@ class ClientSubscriptionInfo {
     final qaId = _clientText(qa['admission_id']);
     return ClientSubscriptionInfo(
       lane: _clientText(json['lane']),
+      lifetime: _clientBool(json['hasLifetimeAccess']),
+      deviceUsage: json['deviceCount'] == null ? '' : _deviceUsage(
+        _clientInt(json['deviceCount']),
+        json['deviceLimit'] == null ? null : _clientInt(json['deviceLimit']),
+        json.containsKey('deviceLimit') && json['deviceLimit'] == null,
+      ),
       accessState: _clientText(json['accessState'] ?? json['access_state']),
       smartAccessEligible: json['smart_access_eligible'] == true,
       expiresAt: _clientText(json['expiresAt'] ?? json['expires_at']),
@@ -1769,14 +1781,34 @@ class ClientSubscriptionPlan {
   }
 }
 
+class ClientDeviceConfirmation {
+  const ClientDeviceConfirmation({required this.id, required this.via});
+
+  final String id;
+  final String via;
+}
+
+String _deviceUsage(int count, int? limit, bool unlimited) => limit != null
+    ? '$count из $limit' : unlimited ? '$count · Без ограничений' : '$count';
+
 class ClientDeviceList {
-  const ClientDeviceList({required this.items});
+  const ClientDeviceList({required this.items, this.accountId = '', this.limit, this.unlimited = false});
 
   final List<ClientDeviceInfo> items;
+  final String accountId;
+  final int? limit;
+  final bool unlimited;
+
+  String get usage => _deviceUsage(items.length, limit, unlimited);
+  bool get full => limit != null && items.length >= limit!;
 
   factory ClientDeviceList.fromJson(Map<String, dynamic> json) {
     return ClientDeviceList(
+      accountId: _clientText(json['accountId']),
+      limit: json['limit'] == null ? null : _clientInt(json['limit']),
+      unlimited: json.containsKey('limit') && json['limit'] == null,
       items: _clientListOfMaps(json['items'])
+          .where((item) => item['active'] != false && item['state'] != 'revoked' && item['revokedAt'] == null)
           .map(ClientDeviceInfo.fromJson)
           .toList(growable: false),
     );
@@ -1786,6 +1818,8 @@ class ClientDeviceList {
 class ClientDeviceInfo {
   const ClientDeviceInfo({
     required this.id,
+    this.registryId = '',
+    this.version = 0,
     required this.label,
     required this.platform,
     required this.lastSeen,
@@ -1793,6 +1827,8 @@ class ClientDeviceInfo {
   });
 
   final String id;
+  final String registryId;
+  final int version;
   final String label;
   final String platform;
   final String lastSeen;
@@ -1801,6 +1837,8 @@ class ClientDeviceInfo {
   factory ClientDeviceInfo.fromJson(Map<String, dynamic> json) {
     return ClientDeviceInfo(
       id: _clientText(json['id']),
+      registryId: _clientText(json['registryId']),
+      version: _clientInt(json['version']),
       label: _clientText(json['label']),
       platform: _clientText(json['platform']),
       lastSeen: _clientText(json['lastSeen'] ?? json['last_seen']),
@@ -6110,20 +6148,33 @@ class AppFirstRuntimeBootstrapper
   }
 
   @override
-  Future<bool> revokeClientDevice({
+  Future<ClientDeviceConfirmation?> revokeClientDevice({
     required HostPlatform hostPlatform,
-    required String deviceId,
+    required ClientDeviceInfo device,
+    String? confirmationId,
+    String? code,
   }) async {
-    final safeDeviceId = deviceId.trim();
-    if (safeDeviceId.isEmpty) {
-      throw const BootstrapFailure('Device id is required.');
+    if (device.current || device.registryId.isEmpty || device.version < 1) {
+      throw const BootstrapFailure('Обнови список устройств.', code: 'device_changed');
     }
     final response = await _requestClientJsonWithSession(
       hostPlatform: hostPlatform,
-      method: 'DELETE',
-      path: '/api/client/devices/${Uri.encodeComponent(safeDeviceId)}',
+      method: 'POST',
+      path: '/api/client/devices/${Uri.encodeComponent(device.registryId)}/unlink',
+      allowInitialTrial: false,
+      body: <String, Object?>{
+        'version': device.version,
+        if (confirmationId != null) 'confirmation_id': confirmationId,
+        if (code != null) 'code': code,
+      },
     );
-    return response['ok'] != false;
+    if (response['status'] == 'removed') return null;
+    final id = _clientText(response['confirmation_id']);
+    final via = _clientText(response['via']);
+    if (response['status'] != 'confirm' || id.isEmpty || !{'email', 'telegram'}.contains(via)) {
+      throw const BootstrapFailure('Не удалось проверить результат отвязки.');
+    }
+    return ClientDeviceConfirmation(id: id, via: via);
   }
 
   @override

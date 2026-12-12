@@ -72,8 +72,9 @@ extension _HomeTiles on _PokrovSeedShellState {
           }
         }),
         'check' => tile(id, 'Если сайты не открываются', _openProtectionCenter),
-        'devices' => tile(id, 'Добавить телефон, ТВ или ПК', () => _showDevicesSheet(context,
-            currentPlatformLabel: widget.appContext.hostPlatform.label,
+        'devices' => tile(id, _devicesUsage.isNotEmpty ? 'Занято мест · $_devicesUsage'
+            : 'Добавить телефон, ТВ или ПК', () => _showDevicesSheet(context,
+            onSupport: () => unawaited(_showSupportHub(human: true)),
             onFetchDevices: _fetchClientDevices, onRevokeDevice: _revokeClientDevice,
             onIssuePairingCode: _issueDevicePairingCode, onCancelPairingCode: _cancelDevicePairingCode)),
         'bonuses' => tile(id, 'Дни к доступу', () => _selectTab(SeedTab.access)),

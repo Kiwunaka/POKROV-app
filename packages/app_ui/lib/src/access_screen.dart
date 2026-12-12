@@ -105,69 +105,54 @@ class _AccessCard extends StatelessWidget {
   final String actionLabel;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.fromLTRB(18, 16, 18, 16),
-      decoration: BoxDecoration(color: pokrovColor(context, PokrovColors.accent), borderRadius: BorderRadius.circular(PokrovRadii.card)),
+  Widget build(BuildContext context) => PokrovBanner(
+    child: Padding(
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              PokrovMark(size: 28, color: pokrovOnAccent(context)),
-              SizedBox(width: 8),
-              Container(
-                padding: EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(color: pokrovOnAccent(context).withValues(alpha: 0.18), borderRadius: BorderRadius.circular(999)),
-                child: Text(data.accessBadge, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pokrovOnAccent(context))),
-              ),
-              SizedBox(width: 8),
-              Expanded(child: Text(data.accessTitle, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pokrovOnAccent(context)))),
-            ],
-          ),
-          SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(data.accessDetail, style: TextStyle(fontSize: 14, color: pokrovOnAccent(context).withValues(alpha: 0.92))),
-                    SizedBox(height: 8),
-                    if (data.accessProgress != null) ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: TweenAnimationBuilder<double>(
-                        tween: Tween(begin: 0, end: data.accessProgress!),
-                        duration: Duration(milliseconds: 900),
-                        curve: PokrovMotion.settle,
-                        builder: (context, value, _) => LinearProgressIndicator(
-                          value: value,
-                          minHeight: 6,
-                          backgroundColor: pokrovOnAccent(context).withValues(alpha: 0.25),
-                          color: pokrovOnAccent(context),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(width: 12),
-              FilledButton(
-                onPressed: onRenew,
-                style: FilledButton.styleFrom(
-                  backgroundColor: pokrovOnAccent(context),
-                  foregroundColor: pokrovColor(context, PokrovColors.accentDeep),
-                  minimumSize: Size(0, 40),
-                  shape: StadiumBorder(),
-                  textStyle: TextStyle(fontFamily: pokrovFontFamily, fontSize: 14, fontWeight: FontWeight.w800),
-                ),
-                child: Text(actionLabel),
-              ),
-            ],
+          Row(children: [
+            const PokrovMark(size: 26, color: Colors.white),
+            const SizedBox(width: 8),
+            Expanded(child: Text(data.accessBadge, style: const TextStyle(
+              fontFamily: pokrovFontFamily, fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white,
+            ))),
+          ]),
+          const SizedBox(height: 8),
+          Text(data.accessTitle, style: const TextStyle(
+            fontFamily: pokrovDisplayFontFamily, fontSize: 20, fontWeight: FontWeight.w700,
+            height: 1.24, letterSpacing: -.4, color: Colors.white,
+          )),
+          if (data.accessDetail.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(data.accessDetail, style: const TextStyle(
+              fontFamily: pokrovFontFamily, fontSize: 14, fontWeight: FontWeight.w500, height: 1.4, color: Colors.white,
+            )),
+          ],
+          if (data.accessProgress != null) ...[
+            const SizedBox(height: 10),
+            LinearProgressIndicator(
+              value: data.accessProgress,
+              minHeight: 5,
+              borderRadius: BorderRadius.circular(8),
+              backgroundColor: Colors.white24,
+              color: Colors.white,
+            ),
+          ],
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: onRenew,
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.white, foregroundColor: const Color(0xff004832),
+              minimumSize: const Size(0, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              textStyle: const TextStyle(fontFamily: pokrovFontFamily, fontSize: 15, fontWeight: FontWeight.w700),
+            ),
+            child: Text(actionLabel, textAlign: TextAlign.center),
           ),
         ],
       ),
-    );
-  }
+    ),
+  );
 }

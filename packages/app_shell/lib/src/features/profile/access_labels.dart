@@ -7,6 +7,7 @@ String _accessMainLabel(
   ClientSubscriptionInfo? subscriptionInfo,
 ]) {
   final freeLabel = _freeProfileAccessLabel(freeProfileAccess);
+  if (subscriptionInfo?.lifetime == true) return 'Бессрочный доступ';
   if (freeLabel != null) {
     return freeLabel;
   }
@@ -35,6 +36,7 @@ String _accessShortValue(
   ClientSubscriptionInfo? subscriptionInfo,
 ]) {
   final freeValue = _freeProfileAccessShortValue(freeProfileAccess);
+  if (subscriptionInfo?.lifetime == true) return 'Бессрочно';
   if (freeValue != null) {
     return freeValue;
   }

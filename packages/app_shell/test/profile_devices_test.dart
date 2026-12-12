@@ -34,9 +34,11 @@ void main() {
     await tester.tap(revoke);
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('profile-device-revoke-approve')));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(find.text('Не удалось отвязать устройство. Попробуй ещё раз.'), findsOneWidget);
     expect(revoke, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('profile-device-revoke-cancel')));
+    await tester.pumpAndSettle();
 
     final issue = find.byKey(const ValueKey('profile-device-pairing-issue'));
     await tester.ensureVisible(issue);
@@ -52,6 +54,28 @@ void main() {
     await tester.tap(cancel);
     await tester.pump();
     expect(find.byKey(const ValueKey('profile-device-pairing-issue')), findsOneWidget);
+    client.confirm = true;
+    await tester.ensureVisible(revoke);
+    await tester.tap(revoke);
+    await tester.pumpAndSettle();
+    final approve = find.byKey(const ValueKey('profile-device-revoke-approve'));
+    await tester.tap(approve);
+    await tester.pumpAndSettle();
+    final code = find.byKey(const ValueKey('profile-device-confirmation-code'));
+    expect(find.textContaining('сообщения в Telegram'), findsOneWidget);
+    await tester.enterText(code, '123456');
+    await tester.pump();
+    await tester.tap(approve);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Код не подошёл'), findsOneWidget);
+    await tester.enterText(code, '012345');
+    await tester.pump();
+    await tester.tap(approve);
+    await tester.pumpAndSettle();
+    expect(revoke, findsNothing);
+    expect(find.textContaining('Занято мест · 1 из 2'), findsOneWidget);
+    expect(find.text('Это устройство'), findsOneWidget);
+    expect(find.byKey(const ValueKey('profile-device-revoke-phone')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
@@ -59,18 +83,33 @@ void main() {
 class _DeviceClient implements ManagedProfileBootstrapper, AppFirstClientDataService {
   bool failFetch = true;
   bool failCancel = true;
+  bool confirm = false;
+  bool removed = false;
 
   @override
   Future<ClientDeviceList> fetchClientDevices({required HostPlatform hostPlatform}) async {
     if (failFetch) throw StateError('offline');
-    return const ClientDeviceList(items: [
-      ClientDeviceInfo(id: 'other', label: 'Other device', platform: 'android', lastSeen: '', current: false),
-    ]);
+    return ClientDeviceList.fromJson({
+      'limit': 2, 'accountId': 'test',
+      'items': [
+        {'id': 'other', 'label': 'Other device', 'registryId': 'laptop', 'version': 4,
+          'platform': 'windows', 'active': !removed, 'current': false},
+        {'id': 'phone', 'platform': 'android', 'active': true, 'current': true},
+      ],
+    });
   }
 
   @override
-  Future<bool> revokeClientDevice({required HostPlatform hostPlatform, required String deviceId}) async {
-    throw StateError('offline');
+  Future<ClientDeviceConfirmation?> revokeClientDevice({
+    required HostPlatform hostPlatform, required ClientDeviceInfo device, String? confirmationId, String? code,
+  }) async {
+    if (!confirm) throw StateError('offline');
+    if (confirmationId == null) return const ClientDeviceConfirmation(id: 'chosen', via: 'telegram');
+    if (code != '012345' || confirmationId != 'chosen' || device.registryId != 'laptop' || device.version != 4) {
+      throw const BootstrapFailure('invalid', code: 'confirmation_invalid');
+    }
+    removed = true;
+    throw StateError('lost reply');
   }
 
   @override

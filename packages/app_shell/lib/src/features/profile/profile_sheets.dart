@@ -288,11 +288,15 @@ class _RedeemFieldsState extends State<_RedeemFields> {
   }
 }
 
+typedef _RemoveDevice = Future<ClientDeviceConfirmation?> Function(
+  ClientDeviceInfo device, {String? confirmationId, String? code}
+);
+
 void _showDevicesSheet(
   BuildContext context, {
-  required String currentPlatformLabel,
+  required VoidCallback onSupport,
   required Future<ClientDeviceList> Function() onFetchDevices,
-  required Future<bool> Function(String deviceId) onRevokeDevice,
+  required _RemoveDevice onRevokeDevice,
   required Future<ClientDevicePairingCode> Function() onIssuePairingCode,
   required Future<bool> Function(String pairingId) onCancelPairingCode,
 }) {
@@ -302,6 +306,7 @@ void _showDevicesSheet(
     isScrollControlled: true,
     sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
     builder: (context) => _DevicesSheet(
+      onSupport: onSupport,
       onFetchDevices: onFetchDevices,
       onRevokeDevice: onRevokeDevice,
       onIssuePairingCode: onIssuePairingCode,
@@ -314,6 +319,7 @@ class _DevicesSheet extends StatefulWidget {
   const _DevicesSheet({
     super.key,
     this.embedded = false,
+    required this.onSupport,
     required this.onFetchDevices,
     required this.onRevokeDevice,
     required this.onIssuePairingCode,
@@ -322,7 +328,8 @@ class _DevicesSheet extends StatefulWidget {
 
   final Future<ClientDeviceList> Function() onFetchDevices;
   final bool embedded;
-  final Future<bool> Function(String deviceId) onRevokeDevice;
+  final _RemoveDevice onRevokeDevice;
+  final VoidCallback onSupport;
   final Future<ClientDevicePairingCode> Function() onIssuePairingCode;
   final Future<bool> Function(String pairingId) onCancelPairingCode;
 
@@ -332,7 +339,6 @@ class _DevicesSheet extends StatefulWidget {
 
 class _DevicesSheetState extends State<_DevicesSheet> {
   late Future<ClientDeviceList> _future;
-  String? _revokingId;
   ClientDevicePairingCode? _pairingCode;
   bool _pairingBusy = false;
   String? _pairingError;
@@ -422,69 +428,41 @@ class _DevicesSheetState extends State<_DevicesSheet> {
     }
   }
 
-  Future<void> _revoke(ClientDeviceInfo device) async {
-    final deviceName =
-        device.label.trim().isEmpty ? device.platform : device.label;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        final tokens = PokrovPalette.of(dialogContext);
-        return AlertDialog(
-          key: const ValueKey('profile-device-revoke-confirm'),
-          title: const Text('Отвязать устройство?'),
-          content: Text(
-            '«$deviceName» больше не сможет пользоваться твоим доступом POKROV.',
-          ),
-          actions: [
-            TextButton(
-              key: const ValueKey('profile-device-revoke-cancel'),
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Отмена'),
-            ),
-            TextButton(
-              key: const ValueKey('profile-device-revoke-approve'),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              style: TextButton.styleFrom(foregroundColor: tokens.danger),
-              child: const Text('Отвязать'),
-            ),
-          ],
-        );
-      },
-    );
-    if (confirmed != true || !mounted) {
-      return;
-    }
-    setState(() {
-      _revokingId = device.id;
-    });
-    bool ok;
-    try {
-      ok = await widget.onRevokeDevice(device.id);
-    } on Object {
-      ok = false;
-    }
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _revokingId = null;
-    });
-    if (ok) {
-      showPokrovSnack(
-        context,
-        'Устройство отвязано.',
-        tone: PokrovSnackTone.success,
-      );
-      _reload();
-    } else {
-      showPokrovSnack(
-        context,
-        'Не удалось отвязать устройство. Попробуй ещё раз.',
-        tone: PokrovSnackTone.danger,
-      );
-    }
+  void _support() {
+    if (!widget.embedded) Navigator.of(context).pop();
+    widget.onSupport();
   }
 
+  Future<void> _revoke(ClientDeviceInfo device, ClientDeviceList list) async {
+    if (device.current) return;
+    final outcome = await showDialog<_DeviceOutcome>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => _RemoveDeviceDialog(
+        device: device,
+        onRemove: widget.onRevokeDevice,
+        onCheck: () async {
+          final updated = await widget.onFetchDevices();
+          if (mounted) {
+            setState(() {
+              _future = Future.value(updated);
+            });
+          }
+          if (updated.accountId != list.accountId) {
+            throw const BootstrapFailure('Аккаунт изменился.', code: 'account_changed');
+          }
+          return !updated.items.any((item) => item.id == device.id ||
+              (device.registryId.isNotEmpty && item.registryId == device.registryId));
+        },
+      ),
+    );
+    if (!mounted) return;
+    if (outcome == _DeviceOutcome.support) {
+      _support();
+    } else if (outcome == _DeviceOutcome.removed) {
+      showPokrovSnack(context, 'Устройство отвязано.', tone: PokrovSnackTone.success);
+    }
+  }
   @override
   Widget build(BuildContext context) {
     final tokens = PokrovPalette.of(context);
@@ -502,7 +480,7 @@ class _DevicesSheetState extends State<_DevicesSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Устройства', style: Theme.of(context).textTheme.titleLarge),
+              Text('Мои устройства', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               Text(
                 'Здесь видны устройства, на которых ты вошёл в POKROV.',
@@ -525,7 +503,7 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Добавить устройство',
+                            'Вход по коду',
                             style: Theme.of(context).textTheme.titleSmall,
                           ),
                           const SizedBox(height: 4),
@@ -647,13 +625,13 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                       ],
                     );
                   }
-                  final items =
-                      snapshot.data?.items ?? const <ClientDeviceInfo>[];
+                  final list = snapshot.requireData;
+                  final items = list.items;
                   if (items.isEmpty) {
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(
-                        'Пока нет других устройств.',
+                        'Пока нет устройств.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                               color: tokens.muted,
                             ),
@@ -661,19 +639,43 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                     );
                   }
                   return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text('Занято мест · ${list.usage}', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                          IconButton(onPressed: _reload, icon: const Icon(Icons.refresh_rounded), tooltip: 'Обновить список'),
+                        ],
+                      ),
+                      if (list.limit != null && list.limit! > 0) ...[
+                        LinearProgressIndicator(
+                          value: (items.length / list.limit!).clamp(0, 1),
+                          borderRadius: BorderRadius.circular(4),
+                          backgroundColor: tokens.line,
+                          color: tokens.accent,
+                          semanticsLabel: 'Занято мест',
+                          semanticsValue: list.usage,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      if (list.full) const Text('Все места заняты. Чтобы освободить место, выбери старое устройство.'),
                       for (final device in items)
                         _DeviceRow(
                           key: ValueKey('profile-device-${device.id}'),
                           device: device,
-                          busy: _revokingId == device.id,
                           onRevoke: device.current
                               ? null
-                              : () => unawaited(_revoke(device)),
+                              : () => unawaited(_revoke(device, list)),
                         ),
                     ],
                   );
                 },
+              ),
+              TextButton.icon(
+                onPressed: _support,
+                icon: const Icon(Icons.support_agent_rounded),
+                label: const Text('Написать в поддержку'),
               ),
             ],
           ),
@@ -683,101 +685,161 @@ class _DevicesSheetState extends State<_DevicesSheet> {
   }
 }
 
-class _DeviceRow extends StatelessWidget {
-  const _DeviceRow({
-    super.key,
+enum _DeviceOutcome { removed, support }
+
+class _RemoveDeviceDialog extends StatefulWidget {
+  const _RemoveDeviceDialog({
     required this.device,
-    required this.busy,
-    required this.onRevoke,
+    required this.onRemove,
+    required this.onCheck,
   });
-
   final ClientDeviceInfo device;
-  final bool busy;
-  final VoidCallback? onRevoke;
+  final _RemoveDevice onRemove;
+  final Future<bool> Function() onCheck;
 
-  IconData get _platformIcon {
-    switch (device.platform.toLowerCase()) {
-      case 'windows':
-        return Icons.desktop_windows_outlined;
-      case 'android':
-        return Icons.phone_android_rounded;
-      case 'ios':
-        return Icons.phone_iphone_rounded;
-      case 'macos':
-        return Icons.laptop_mac_rounded;
-      default:
-        return Icons.devices_other_rounded;
+  @override
+  State<_RemoveDeviceDialog> createState() => _RemoveDeviceDialogState();
+}
+
+class _RemoveDeviceDialogState extends State<_RemoveDeviceDialog> {
+  final _input = TextEditingController();
+  ClientDeviceConfirmation? _confirmation;
+  bool _busy = false;
+  bool _checking = false;
+  bool _changed = false;
+  bool _expired = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  Future<void> _checkResult() async {
+    _checking = true;
+    final removed = await widget.onCheck();
+    if (!mounted) return;
+    if (removed) {
+      Navigator.pop(context, _DeviceOutcome.removed);
+    } else {
+      _checking = false;
+      _error = 'Не удалось отвязать устройство. Попробуй ещё раз.';
+    }
+  }
+
+  Future<void> _submit({bool resend = false}) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (!_checking) {
+        try {
+          final proof = resend ? null : _confirmation;
+          final reply = await widget.onRemove(
+            widget.device,
+            confirmationId: proof?.id,
+            code: proof == null ? null : _input.text,
+          );
+          if (!mounted) return;
+          if (reply != null) {
+            _confirmation = reply;
+            _expired = false;
+            _input.clear();
+            return;
+          }
+        } on BootstrapFailure catch (failure) {
+          if (!mounted) return;
+          _input.clear();
+          _expired = failure.code == 'confirmation_expired';
+          if (_expired) _confirmation = null;
+          _changed = const {'session_changed', 'account_changed', 'device_changed',
+              'device_not_found', 'cannot_revoke_current_device'}.contains(failure.code);
+          _error = switch (failure.code) {
+            'confirmation_expired' => 'Код больше не действует. Запроси новый.',
+            'confirmation_invalid' => 'Код не подошёл. Проверь шесть цифр из последнего сообщения.',
+            'confirmation_unavailable' => 'Не нашли подтверждённую почту или Telegram. Напиши в поддержку.',
+            'confirmation_delivery_failed' => 'Не удалось отправить код. Попробуй ещё раз.',
+            _ when _changed => 'Данные изменились. Закрой окно и обнови список устройств.',
+            _ when failure.statusCode == 429 => 'Слишком много попыток. Попробуй позже.',
+            _ => null,
+          };
+          if (_error != null) return;
+        } on Object {
+          // The server might already have removed this device.
+        }
+      }
+      if (mounted) await _checkResult();
+    } on BootstrapFailure catch (failure) {
+      _changed = failure.code == 'account_changed' || failure.code == 'session_changed';
+      _error = _changed ? 'Аккаунт изменился. Открой список заново.' : 'Не удалось обновить список. Проверь соединение.';
+    } on Object {
+      _error = 'Не удалось обновить список. Проверь соединение.';
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = PokrovPalette.of(context);
-    final lastSeen = _formatClientDate(device.lastSeen);
-    final subtitle = <String>[
-      device.platform,
-      if (lastSeen.isNotEmpty) 'был $lastSeen',
-    ].where((item) => item.trim().isNotEmpty).join(' · ');
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Row(
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: tokens.accent.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(_platformIcon, size: 19, color: tokens.accent),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  device.label.trim().isEmpty ? device.platform : device.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: tokens.ink,
-                        fontWeight: FontWeight.w600,
-                      ),
-                ),
-                if (subtitle.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: tokens.muted,
-                          height: 1.25,
-                        ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          if (device.current)
-            const PokrovStatusPill(
-              label: 'Это устройство',
-              icon: Icons.check_circle_outline_rounded,
-              tone: PokrovStatusTone.success,
-            )
-          else if (busy)
-            const SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          else
+    final device = widget.device;
+    final name = device.label.trim().isEmpty ? device.platform : device.label;
+    final proof = _confirmation;
+    final needsCode = proof != null && !_checking && !_changed;
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        key: const ValueKey('profile-device-revoke-confirm'),
+        scrollable: true,
+        title: Text(_checking ? 'Проверь результат' : needsCode ? 'Подтверди отвязку' : 'Отвязать «$name»?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (needsCode) ...[
+              Text('Введи 6 цифр из ${proof.via == "telegram" ? "сообщения в Telegram" : "письма на твоей почте"}, чтобы отвязать «$name».'),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('profile-device-confirmation-code'),
+                autofocus: true,
+                controller: _input,
+                enabled: !_busy,
+                keyboardType: TextInputType.number,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+                decoration: const InputDecoration(labelText: 'Код подтверждения'),
+                onChanged: (_) => setState(() => _error = null),
+                onSubmitted: (value) { if (value.length == 6) unawaited(_submit()); },
+              ),
+              TextButton(onPressed: _busy ? null : () => unawaited(_submit(resend: true)),
+                  child: const Text('Получить новый код')),
+            ] else if (!_checking && !_changed)
+              const Text('На этом устройстве придётся войти заново. Остальные устройства сохранят доступ.'),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Semantics(liveRegion: true, child: Text(_error!, style: TextStyle(color: tokens.danger))),
+            ],
             TextButton(
-              key: ValueKey('profile-device-revoke-${device.id}'),
-              onPressed: onRevoke,
+              onPressed: _busy ? null : () => Navigator.pop(context, _DeviceOutcome.support),
+              child: const Text('Написать в поддержку'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('profile-device-revoke-cancel'),
+            onPressed: _busy ? null : () => Navigator.pop(context),
+            child: Text(_changed ? 'Закрыть' : 'Отмена'),
+          ),
+          if (!_changed)
+            TextButton(
+              key: const ValueKey('profile-device-revoke-approve'),
+              onPressed: _busy || (needsCode && _input.text.length != 6) ? null : () => unawaited(_submit()),
               style: TextButton.styleFrom(foregroundColor: tokens.danger),
-              child: const Text('Отвязать'),
+              child: Text(_busy ? 'Проверяем…' : _checking ? 'Обновить список' : _expired ? 'Получить новый код' : 'Отвязать'),
             ),
         ],
       ),
@@ -785,6 +847,60 @@ class _DeviceRow extends StatelessWidget {
   }
 }
 
+class _DeviceRow extends StatelessWidget {
+  const _DeviceRow({super.key, required this.device, required this.onRevoke});
+
+  final ClientDeviceInfo device;
+  final VoidCallback? onRevoke;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = PokrovPalette.of(context);
+    final (platform, icon) = switch (device.platform.toLowerCase()) {
+      'windows' => ('Windows', Icons.desktop_windows_outlined),
+      'android' => ('Android', Icons.phone_android_rounded),
+      'androidtv' || 'android tv' || 'android_tv' => ('Android TV', Icons.tv_rounded),
+      'google tv' || 'googletv' => ('Google TV', Icons.tv_rounded),
+      'ios' => ('iPhone', Icons.phone_iphone_rounded),
+      'macos' => ('macOS', Icons.laptop_mac_rounded),
+      _ => ('Устройство', Icons.devices_other_rounded),
+    };
+    final lastSeen = _formatClientDate(device.lastSeen);
+    final name = device.label.trim();
+    final action = device.current ? null : TextButton(
+      key: ValueKey('profile-device-revoke-${device.id}'),
+      onPressed: onRevoke,
+      style: TextButton.styleFrom(foregroundColor: tokens.danger, minimumSize: const Size(48, 48)),
+      child: const Text('Отвязать'),
+    );
+    return LayoutBuilder(builder: (context, constraints) {
+      final narrow = constraints.maxWidth < 360 || MediaQuery.textScalerOf(context).scale(14) > 18;
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(color: tokens.accent.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
+            child: Icon(icon, size: 19, color: tokens.accent),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(name.isEmpty || name == 'Current device' ? platform : name,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(color: tokens.ink, fontWeight: FontWeight.w600)),
+            if (device.current) Text('Это устройство', style: TextStyle(color: tokens.accent, fontWeight: FontWeight.w600)),
+            Text([
+              if (name.isNotEmpty && name != 'Current device' && name != platform) platform,
+              if (lastSeen.isNotEmpty) 'Последняя активность · $lastSeen',
+            ].join(' · '), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: tokens.muted, height: 1.35)),
+            if (narrow && action != null) action,
+          ])),
+          if (!narrow && action != null) action,
+        ]),
+      );
+    });
+  }
+}
 Future<void> _showNotificationsSheet(
   BuildContext context, {
   required List<ClientNotificationItem> notifications,

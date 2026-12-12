@@ -693,8 +693,11 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       _accountSessionCoordinator.freeProfileAccess;
   ClientSubscriptionInfo? get _subscriptionInfo =>
       _accountSessionCoordinator.subscriptionInfo;
-  set _subscriptionInfo(ClientSubscriptionInfo? value) =>
-      _accountSessionCoordinator.updateSubscriptionInfo(value);
+  String _devicesUsage = '';
+  set _subscriptionInfo(ClientSubscriptionInfo? value) {
+    _devicesUsage = value?.deviceUsage ?? '';
+    _accountSessionCoordinator.updateSubscriptionInfo(value);
+  }
 
   @override
   void initState() {
@@ -1805,19 +1808,30 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     if (service == null) {
       return const ClientDeviceList(items: <ClientDeviceInfo>[]);
     }
-    return service.fetchClientDevices(
+    final subscription = _subscriptionInfo;
+    final list = await service.fetchClientDevices(
       hostPlatform: widget.appContext.hostPlatform,
     );
+    if (mounted && !_accountSessionChanging && identical(subscription, _subscriptionInfo)
+        && _devicesUsage != list.usage) {
+      setState(() => _devicesUsage = list.usage);
+    }
+    return list;
   }
 
-  Future<bool> _revokeClientDevice(String deviceId) async {
+  Future<ClientDeviceConfirmation?> _revokeClientDevice(ClientDeviceInfo device, {
+    String? confirmationId,
+    String? code,
+  }) async {
     final service = _clientDataService;
     if (service == null) {
-      return false;
+      throw const BootstrapFailure('Список устройств недоступен.');
     }
     return service.revokeClientDevice(
       hostPlatform: widget.appContext.hostPlatform,
-      deviceId: deviceId,
+      device: device,
+      confirmationId: confirmationId,
+      code: code,
     );
   }
 

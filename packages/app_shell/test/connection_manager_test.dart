@@ -2375,7 +2375,7 @@ void main() {
     expect(find.text('Статус доступа уточняется'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('nav-access')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Продлить'));
+    await tester.tap(find.text('Продлить доступ'));
     await tester.pumpAndSettle();
     expect(find.text('Первый месяц — 100 ₽, один раз'), findsNothing);
     expect(find.text('379 ₽'), findsOneWidget);
