@@ -21,6 +21,7 @@ void showPokrovSnack(
   final motion = _MotionScope.of(context);
   final media = MediaQuery.of(context);
   final shell = context.widget;
+  final tv = shell is PokrovSeedShell && shell.appContext.television != null;
   final mobile = shell is PokrovSeedShell
       ? shell.appContext.hostPlatform == HostPlatform.android : Theme.of(context).platform == TargetPlatform.android;
   final bottomTabs = !pokrovPrivateClient && media.viewInsets.bottom == 0 && (mobile || media.size.width < 610);
@@ -44,7 +45,7 @@ void showPokrovSnack(
   }
   // Two-beat entrance: the surface arrives first (standard, emphasized),
   // then the tone icon spring-pops ~40ms later — layered, not simultaneous.
-  Widget leadingIcon = Icon(icon, size: 18, color: iconColor);
+  Widget leadingIcon = Icon(icon, size: tv ? 26 : 18, color: tv ? _tvInk : iconColor);
   if (!motion.disableAnimations) {
     leadingIcon = TweenAnimationBuilder<double>(
       tween: Tween(begin: 0.6, end: 1),
@@ -70,8 +71,11 @@ void showPokrovSnack(
           ),
     SnackBar(
       behavior: SnackBarBehavior.floating,
-      margin: EdgeInsets.fromLTRB(media.size.width > 840 && !mobile ? media.size.width - 420 : 16,
+      margin: tv ? const EdgeInsets.fromLTRB(70, 0, 70, 8)
+          : EdgeInsets.fromLTRB(media.size.width > 840 && !mobile ? media.size.width - 420 : 16,
           5, 16, bottomTabs ? 94 + media.padding.bottom : 12),
+      padding: tv ? const EdgeInsets.symmetric(horizontal: 20, vertical: 12) : null,
+      backgroundColor: tv ? _tvWhite : null,
       hitTestBehavior: HitTestBehavior.deferToChild,
       duration: Duration(seconds: action == null ? 3 : 8),
       action: action,
@@ -79,7 +83,7 @@ void showPokrovSnack(
         children: [
           leadingIcon,
           const SizedBox(width: 10),
-          Expanded(child: Text(message)),
+          Expanded(child: Text(message, style: tv ? _tvText(23, color: _tvInk) : null)),
         ],
       ),
     ),

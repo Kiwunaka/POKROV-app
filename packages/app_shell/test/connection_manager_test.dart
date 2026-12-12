@@ -1169,6 +1169,7 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
   }
   bool retainedWorker = true;
   bool workerStops = true;
+  String? activeWorker;
   String? crashedCatalogDigest;
   RuntimePhase stageNativePhase = RuntimePhase.configStaged;
   final acknowledgedDigests = <String>[];
@@ -1196,12 +1197,12 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
   @override
   Future<String> readSmartAccessRestrictions() async {
     final entries = <Object>[
-      if (acknowledgements == 0) {
+      if (acknowledgements == 0 || activeWorker != null) {
         'catalog_sha256': crashedCatalogDigest ?? 'c' * 64, 'catalog_withdrawn': false,
         'expires_at': _smartDnsTime(DateTime.now().toUtc().add(const Duration(hours: 1))),
-        'generation': 'd' * 32, 'leases': <Object>[], 'live': retainedWorker,
-        'pending': retainedWorker || crashedCatalogDigest != null,
-        'policy_action': 'none', 'profile_digest': 'e' * 64, 'scope_actions': <String, Object>{},
+        'generation': 'd' * 32, 'leases': <Object>[], 'live': retainedWorker || activeWorker != null,
+        'pending': retainedWorker || activeWorker != null || crashedCatalogDigest != null,
+        'policy_action': 'none', 'profile_digest': activeWorker ?? 'e' * 64, 'scope_actions': <String, Object>{},
       },
     ];
     return jsonEncode({'schema': 1,
@@ -1557,6 +1558,19 @@ void main() {
       expect(runtime.connectCalls, succeeds ? 1 : 0);
       expect(runtime.stagedPayloads, hasLength(succeeds ? 1 : 0));
       expect(runtime.acknowledgements, succeeds ? 1 : 0);
+      if (succeeds && crashMode == null) {
+        // A live catalogue monitor belongs to the running tunnel until handoff.
+        runtime.activeWorker = runtime.profileDigest!;
+        await manager.chooseCountry('DE');
+        expect(runtime.handoffCalls, 1);
+        expect(manager.presentation.isVerified, isTrue);
+        expect(runtime.acknowledgements, 2);
+        runtime.activeWorker = 'f' * 64;
+        await manager.chooseAuto();
+        expect(runtime.acknowledgements, 2);
+        expect(runtime.handoffCalls, 1);
+        expect(runtime.calls.where((call) => call == 'disconnect'), hasLength(1));
+      }
       if (crashMode != null) {
         final staged = runtime.stagedPayloads.single;
         expect(staged.routeMode, crashMode);

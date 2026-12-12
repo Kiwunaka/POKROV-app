@@ -385,6 +385,9 @@ class FlagTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = size * 0.28;
+    final region = code?.trim().toUpperCase();
+    // XB is the separately selectable German Boost pool.
+    final flag = region == 'XB' ? 'DE' : region;
     if (code == null) {
       return Container(
         width: size,
@@ -401,11 +404,10 @@ class FlagTile extends StatelessWidget {
         color: pokrovColor(context, PokrovColors.chip),
         borderRadius: BorderRadius.circular(radius),
       ),
-      child: code == 'ZZ' || code!.isEmpty
+      child: flag == null || FlagCode.fromCountryCode(flag) == null
           ? Icon(Icons.public_rounded, size: size * .6)
           : CountryFlag.fromCountryCode(
-              // XB is the separately selectable German Boost pool.
-              code == 'XB' ? 'DE' : code!,
+              flag,
               theme: ImageTheme(width: size * 0.76, height: size * 0.56, shape: RoundedRectangle(size * 0.12)),
             ),
     );

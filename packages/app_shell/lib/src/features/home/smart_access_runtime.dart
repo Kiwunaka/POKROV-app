@@ -150,7 +150,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
 
   Future<List<NativeSmartAccessRestriction>> _recoverNativeSmartAccessRestrictions(RuntimeSnapshot native,
       {required bool forStage, required bool Function() current,
-      bool retryBusyAcknowledgement = false,
+      bool replaceProtected = false,
       TransportRuntimeControl? transportControl,
       required Future<T> Function<T>(Future<T> operation) waitFor}) async {
     final engine = _runtimeEngine;
@@ -183,9 +183,13 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
         }
       }
       _applyNativeSmartAccessRestrictions(retained.restrictions);
-      // A stopped Android tunnel can still have its previous control worker.
-      // Join that owner before restaging; a live tunnel keeps its protection.
-      if (forStage && retained.hasLiveWorker) {
+      // Protected replacement owns the running tunnel until native reload.
+      // Core keeps its live journal entry on ACK. A second or stale worker
+      // must still settle before staging, as must any worker after Stop.
+      final replacingOwner = replaceProtected && !native.connectionPending &&
+          activeDigest != null && activeDigest == _runtimeSnapshot?.effectiveProfileDigest &&
+          retained.liveProfiles.length == 1 && retained.liveProfiles.contains(activeDigest);
+      if (forStage && retained.liveProfiles.isNotEmpty && !replacingOwner) {
         if (_appContext.hostPlatform != HostPlatform.android ||
             native.phase == RuntimePhase.running || native.connectionPending || native.protectionRetained == true) {
           throw const RoutingCatalogFailure('smart_access_recovery_requires_stopped_runtime');
@@ -206,7 +210,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
       try {
         acknowledged = await acknowledge();
       } on PlatformException catch (error) {
-        if (!retryBusyAcknowledgement || retriedBusyAcknowledgement ||
+        if (!replaceProtected || _appContext.hostPlatform != HostPlatform.windows || retriedBusyAcknowledgement ||
             error.code != 'smart_access_restriction_ack_unconfirmed' || error.details != 'runtime_busy') rethrow;
         // The Windows service rejected the receipt before Core saw it. Allow one watchdog tick.
         retriedBusyAcknowledgement = true;
@@ -266,7 +270,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
             throw const RoutingCatalogFailure('smart_access_qa_core_changed');
           }
           await _recoverNativeSmartAccessRestrictions(native, forStage: true, current: current,
-            retryBusyAcknowledgement: replaceProtected && _appContext.hostPlatform == HostPlatform.windows,
+            replaceProtected: replaceProtected,
             waitFor: <T>(Future<T> operation) => operation.timeout(_actionTimeout - elapsed.elapsed));
           if (!current()) throw const ConnectionOperationSuperseded();
           reconciledNativeRestrictions = true;

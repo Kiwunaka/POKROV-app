@@ -40,10 +40,10 @@ class NativeSmartAccessRestriction {
 
 class RetainedSmartAccessNativeJournal {
   const RetainedSmartAccessNativeJournal(this.snapshotSha256, this.restrictions,
-    {required this.hasLiveWorker, required this.bindings});
+    {required this.liveProfiles, required this.bindings});
   final String snapshotSha256;
   final List<NativeSmartAccessRestriction> restrictions;
-  final bool hasLiveWorker;
+  final Set<String> liveProfiles;
   final List<StoredSmartAccessRuntime> bindings;
 }
 
@@ -243,7 +243,7 @@ class SmartAccessRuntimeStore {
     final received = <NativeSmartAccessRestriction>[];
     final identities = <String, List<SmartAccessLeaseIdentity>>{};
     final seen = <String>{};
-    var hasLive = false;
+    final liveProfiles = <String>{};
     for (final entry in entries) {
       if (entry is! Map<String, dynamic> || entry.length != 10 || entry['generation'] is! String ||
           !RegExp(r'^[a-f0-9]{32}$').hasMatch(entry['generation'] as String) ||
@@ -264,7 +264,7 @@ class SmartAccessRuntimeStore {
           leases.any((lease) => !lease.hasRenewalScope || lease.lease['platform'] != platform ||
             lease.lease['audience'] != audience || record.expiresAt == null || lease.activeFlowsUntil.isAfter(record.expiresAt!))) _invalid();
       identities[record.profileDigest] = leases;
-      hasLive = hasLive || entry['live'] == true;
+      if (entry['live'] == true) liveProfiles.add(record.profileDigest);
       received.add(record);
     }
     if (await smartAccessProfileSha256(jsonEncode(_canonicalNative(entries))) != snapshot['snapshot_sha256']) _invalid();
@@ -316,7 +316,7 @@ class SmartAccessRuntimeStore {
       if (!isCurrent()) throw const RoutingCatalogFailure('smart_access_recovery_superseded');
     }
     return RetainedSmartAccessNativeJournal(snapshot['snapshot_sha256'] as String, List.unmodifiable(result),
-      hasLiveWorker: hasLive, bindings: List.unmodifiable(updated));
+      liveProfiles: Set.unmodifiable(liveProfiles), bindings: List.unmodifiable(updated));
   });
 
   // Native identities were retained before adoption, so they can include a

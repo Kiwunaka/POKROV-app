@@ -124,6 +124,7 @@ class _TvShellState extends State<_TvShell> {
     setState(() {
       trail.add((page, index));
       page = next;
+      if (next == _TvPage.help && !checking) check = '';
       index = 0;
     });
     if (page == _TvPage.countries && shell._locationsCatalog == null) {
@@ -438,9 +439,12 @@ class _TvShellState extends State<_TvShell> {
     final speed = shell._connectionSpeed;
     return [
       _TvAction('check', checking ? 'Проверяем связь…' : 'Проверить соединение', Icons.network_check_rounded,
-          checking ? null : _checkConnection),
+          checking || speed.running ? null : _checkConnection),
       _TvAction('speed', speed.running ? 'Измеряем скорость…' : 'Проверить скорость', Icons.speed_rounded,
-          speed.readRoute() == null || speed.running ? null : speed.start,
+          speed.readRoute() == null || speed.running || checking ? null : () {
+            setState(() => check = '');
+            unawaited(speed.start());
+          },
           detail: speed.readRoute() == null ? 'Сначала подключи VPN' : 'Тест использует около 4 МБ'),
       _TvAction('updates', 'Проверить обновления', Icons.update_rounded,
           () => shell._checkForClientUpdate(forcePrompt: true),
@@ -471,12 +475,12 @@ class _TvShellState extends State<_TvShell> {
               : 'Выбери, что будет работать через VPN. Изменения вступят в силу после применения.',
       _TvPage.access =>
         accessNote.isNotEmpty ? accessNote : 'Выбери действие. На экране появится QR-код для телефона.',
+      _TvPage.help when check.isNotEmpty => check,
+      _TvPage.help when shell._connectionSpeed.running => 'Измеряем скорость через VPN…',
       _TvPage.help => shell._connectionSpeed.message ??
           (result != null
               ? 'Скачивание ${_speedMbps(result.downloadMbps)}\nОтдача ${_speedMbps(result.uploadMbps)} · ${result.latencyMs.round()} мс'
-              : check.isEmpty
-                  ? 'Если видео не загружается, проверь соединение или выбери другую страну.'
-                  : check),
+              : 'Если видео не загружается, проверь соединение или выбери другую страну.'),
       _ => '',
     };
   }
