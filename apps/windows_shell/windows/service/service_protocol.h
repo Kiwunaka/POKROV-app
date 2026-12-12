@@ -176,6 +176,7 @@ enum class Command : std::uint16_t {
   kReplaceManagedProfile = 31,
   kObserveNetworkContext = 32,
   kConnectionSpeedTest = 33,
+  kReadTunnelTraffic = 34,
 };
 
 bool IsConnectCommand(Command command);

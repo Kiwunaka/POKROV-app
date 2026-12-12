@@ -509,6 +509,7 @@ class RuntimeConnectionSpeed {
 class RuntimeLiveStats {
   const RuntimeLiveStats({
     required this.available,
+    this.counterOrigin,
     this.counterState = RuntimeTrafficCounterState.unavailable,
     this.uplinkBps,
     this.downlinkBps,
@@ -523,6 +524,7 @@ class RuntimeLiveStats {
 
   const RuntimeLiveStats.unavailable()
       : available = false,
+        counterOrigin = null,
         counterState = RuntimeTrafficCounterState.unavailable,
         uplinkBps = null,
         downlinkBps = null,
@@ -536,6 +538,7 @@ class RuntimeLiveStats {
 
   final bool available;
   final RuntimeTrafficCounterState counterState;
+  final int? counterOrigin;
   final int? uplinkBps;
   final int? downlinkBps;
   final int? uplinkTotalBytes;
@@ -553,6 +556,7 @@ class RuntimeLiveStats {
     }
     return RuntimeLiveStats(
       available: _runtimeBool(map['available']),
+      counterOrigin: _runtimeNullableInt(map['counterOrigin']),
       counterState: RuntimeTrafficCounterState.fromWire(
         map['counterState'] ?? map['counter_state'],
       ),
@@ -566,7 +570,11 @@ class RuntimeLiveStats {
         map['downlinkTotalBytes'] ?? map['downlink_total_bytes'],
       ),
       latencyMs: _runtimeNullableInt(map['latencyMs'] ?? map['latency_ms']),
-      since: _runtimeDateTime(map['since']),
+      since: switch (map['sinceMs']) {
+        int ms when ms > 0 && ms <= 8640000000000000 =>
+            DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true),
+        _ => _runtimeDateTime(map['since']),
+      },
       serverCode: _publicRuntimeNodeCode(
         map['serverCode'] ?? map['server_code'],
       ),

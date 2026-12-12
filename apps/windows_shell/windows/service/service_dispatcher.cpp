@@ -334,6 +334,12 @@ RuntimeResult RuntimeDispatcher::CancelAndConfirm(const std::string& body) {
 
 RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event,
                                          ULONGLONG deadline, HANDLE client_pipe) {
+  if (request.command == Command::kReadTunnelTraffic) {
+    std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
+    if (!execution.owns_lock()) return {Status::kNotReady, {}};
+    auto totals = runtime_->ReadTunnelTraffic();
+    return {totals.empty() ? Status::kNotReady : Status::kOk, std::move(totals)};
+  }
   if (request.command == Command::kConnectionSpeedTest) {
     std::unique_lock<std::mutex> speed_test(speed_test_lock_, std::try_to_lock);
     if (!speed_test.owns_lock()) return {Status::kNotReady, "speed_test_busy"};

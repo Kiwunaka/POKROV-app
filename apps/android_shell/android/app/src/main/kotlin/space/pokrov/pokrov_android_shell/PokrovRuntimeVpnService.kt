@@ -27,6 +27,7 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import space.pokrov.core.libbox.CommandServer
+import space.pokrov.core.libbox.StatusMessage
 import space.pokrov.core.libbox.CommandServerHandler
 import space.pokrov.core.libbox.ConnectionOwner
 import space.pokrov.core.libbox.InterfaceUpdateListener
@@ -557,14 +558,24 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         if (localDpiFallbackSummary != null) {
             AndroidRuntimeState.updateLocalDpiObservation(scope.generation, localDpiFallbackSummary)
         }
+        // Keep aggregate status for the connectivity monitor. The graph must
+        // never include direct routes, even on a Core without tunnel counters.
+        val server = commandServer
+        val readTunnel = runCatching { CommandServer::class.java.getMethod("tunnelTraffic") }.getOrNull()
+        val tracker = AndroidTunnelTrafficTracker()
         val monitor = AndroidTunnelTrafficClient(
             scope = scope,
             onSnapshot = { snapshot ->
                 if (ownsRuntimeSession(scope)) {
                     val localDpiSummary = activeLocalDpi?.observationSummary() ?: localDpiFallbackSummary
                     AndroidRuntimeState.updateLocalDpiObservation(scope.generation, localDpiSummary)
-                    AndroidRuntimeState.updateTunnelTraffic(scope.generation, snapshot)
                     coreEgressMonitor?.onTraffic(snapshot.uplinkTotalBytes, snapshot.downlinkTotalBytes)
+                    val counters = if (snapshot.available && server != null && commandServer === server) {
+                        runCatching { readTunnel?.invoke(server) as? StatusMessage }.getOrNull()
+                    } else null
+                    val filtered = if (counters == null) tracker.unavailable() else tracker.update(
+                        counters.getTrafficAvailable(), counters.getUplinkTotal(), counters.getDownlinkTotal())
+                    AndroidRuntimeState.updateTunnelTraffic(scope.generation, filtered)
                 }
             },
         )

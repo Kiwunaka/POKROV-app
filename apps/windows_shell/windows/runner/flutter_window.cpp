@@ -1443,17 +1443,18 @@ bool FlutterWindow::OnCreate() {
           return;
         }
         if (call.method_name() == "runtimeEngine.liveStats") {
-          if (!QueueRuntime(Command::kStatus, "", [reply](auto snapshot) {
-          flutter::EncodableMap values;
-          values[flutter::EncodableValue("available")] =
-              flutter::EncodableValue(snapshot.running);
-          values[flutter::EncodableValue("serverCode")] =
-              flutter::EncodableValue("");
-          values[flutter::EncodableValue("serverCountry")] =
-              flutter::EncodableValue("");
-          values[flutter::EncodableValue("protocol")] =
-              flutter::EncodableValue(snapshot.running ? "sing-box" : "");
-          reply->Success(flutter::EncodableValue(values));
+          if (!QueueRuntime(Command::kReadTunnelTraffic, "", [reply](auto snapshot) {
+            using Value = flutter::EncodableValue;
+            flutter::EncodableMap values{{Value("available"), Value(snapshot.command_accepted)}};
+            if (snapshot.command_accepted) {
+              values[Value("counterState")] = Value("available");
+              values[Value("uplinkTotalBytes")] = Value(snapshot.tunnel_up);
+              values[Value("downlinkTotalBytes")] = Value(snapshot.tunnel_down);
+              values[Value("counterOrigin")] = Value(snapshot.tunnel_started_ms);
+              values[Value("sinceMs")] = Value(snapshot.tunnel_started_ms);
+              values[Value("protocol")] = Value("sing-box");
+            }
+            reply->Success(Value(values));
           })) reply->Error("runtime_busy", "Runtime request queue is full or shutting down.");
           return;
         }

@@ -177,6 +177,7 @@ bool IsKnownCommand(Command command) {
     case Command::kReplaceManagedProfile:
     case Command::kObserveNetworkContext:
     case Command::kConnectionSpeedTest:
+    case Command::kReadTunnelTraffic:
       return true;
   }
   return false;

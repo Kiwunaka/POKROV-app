@@ -664,6 +664,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
     probe_selected_outbound_ = nullptr;
     probe_runtime_egress_ = nullptr;
     connection_speed_test_ = nullptr;
+    tunnel_traffic_ = nullptr;
     routing_catalog_control_version_ = 0;
     const auto directory = CurrentExecutableDirectory();
     const auto library_path = AppendPath(directory, L"pokrov-core.dll");
@@ -696,6 +697,8 @@ class InstalledCoreRuntime final : public CoreRuntime {
         ::GetProcAddress(module_, "pokrovCoreProbeCandidateV1"));
     connection_speed_test_ = reinterpret_cast<ConnectionSpeedTestFunction>(
         ::GetProcAddress(module_, "pokrovCoreConnectionSpeedTestV1"));
+    tunnel_traffic_ = reinterpret_cast<TunnelTrafficFunction>(
+        ::GetProcAddress(module_, "pokrovCoreTunnelTrafficV1"));
     stop_ = reinterpret_cast<StopFunction>(::GetProcAddress(module_, "stop"));
     confirm_ats_lease_ = reinterpret_cast<ConfirmATSLeaseFunction>(
         ::GetProcAddress(module_, "pokrovCoreConfirmATSLease"));
@@ -971,6 +974,12 @@ class InstalledCoreRuntime final : public CoreRuntime {
     return result;
   }
 
+  std::string ReadTunnelTraffic() override {
+    long long up = 0, down = 0, since = 0;
+    if (!tunnel_traffic_ || !tunnel_traffic_(&up, &down, &since)) return {};
+    return std::to_string(up) + ";" + std::to_string(down) + ";" + std::to_string(since);
+  }
+
   ConnectionSpeedTest PrepareConnectionSpeedTest() override {
     if (connection_speed_test_ == nullptr || free_string_ == nullptr) return {};
     // The verified Core module stays loaded for the life of this process.
@@ -1044,6 +1053,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
   using ProbeSelectedOutboundFunction = char*(__cdecl*)(const char*);
   using ProbeRuntimeEgressFunction = char*(__cdecl*)(const char*, int, InterruptionCallback, void*);
   using ConnectionSpeedTestFunction = char*(__cdecl*)(InterruptionCallback, void*);
+  using TunnelTrafficFunction = int(__cdecl*)(long long*, long long*, long long*);
   using StopFunction = char*(__cdecl*)();
   using FreeStringFunction = void(__cdecl*)(char*);
 
@@ -1167,6 +1177,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
   ProbeSelectedOutboundFunction probe_selected_outbound_ = nullptr;
   ProbeRuntimeEgressFunction probe_runtime_egress_ = nullptr;
   ConnectionSpeedTestFunction connection_speed_test_ = nullptr;
+  TunnelTrafficFunction tunnel_traffic_ = nullptr;
   StopFunction stop_ = nullptr;
   FreeStringFunction free_string_ = nullptr;
   ServiceEventSink* events_ = nullptr;

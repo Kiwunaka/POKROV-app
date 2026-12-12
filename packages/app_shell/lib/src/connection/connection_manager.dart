@@ -110,6 +110,7 @@ class ConnectionManager extends ChangeNotifier {
 
   final SeedAppContext _appContext;
   final PokrovRuntimeEngine _runtimeEngine;
+  final trafficSession = TunnelSession();
   ClientLocationsCatalog? _locationsCatalog;
   bool _nodePreferenceBusy = false;
   AppFirstNodePreferenceService? get _nodePreferenceService =>
@@ -127,6 +128,7 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   Future<void> invalidateAccountSession() async {
+    trafficSession.stop();
     _connectionDiagnostic = null;
     _managedProfileDirty = true;
     _confirmedCandidate = null;
@@ -547,6 +549,15 @@ class ConnectionManager extends ChangeNotifier {
       _activeNodeCode = displayNodeCode;
     }
     _connectionCoordinator.updateSnapshot(value);
+    if (value?.phase == RuntimePhase.running) {
+      trafficSession.started ??= DateTime.now();
+    } else if (value != null && _runtimeStopConfirmed(value)) {
+      if (value.lastStopReason == 'user_requested' && !_runtimeBusy) {
+        trafficSession.stop();
+      } else {
+        trafficSession.pause(DateTime.now());
+      }
+    }
     _protectionRuntimeSnapshot.value = value;
     if (recoveredOwner) _finalizeProvenConnection(value);
     if (_clientExperienceLoaded && _transportCatalog == null && !hadCapabilities &&
@@ -885,6 +896,9 @@ class ConnectionManager extends ChangeNotifier {
           } else {
             return;
           }
+        }
+        if (_runtimeSnapshot != null && _runtimeStopConfirmed(_runtimeSnapshot!)) {
+          trafficSession.stop();
         }
         unawaited(_reportClientLifecycle('runtime_observed'));
       });
@@ -4783,6 +4797,7 @@ class ConnectionManager extends ChangeNotifier {
         _protectedHandoffActive = false;
         _activeCandidateRef = null;
         if (!reconnectAfterDisconnect) {
+          trafficSession.stop();
           _recordProtectionEvent(
             kind: 'disconnected',
             title: 'Защита выключена',

@@ -362,7 +362,8 @@ ExchangeResult Exchange(Command command, const std::string& body,
   const bool short_control = recovery_read || command == Command::kCancel || command == Command::kCancelCandidateProbe ||
       command == Command::kReadCandidateNetwork || command == Command::kReadBootClock ||
       command == Command::kReadTransportNetworkContext ||
-      command == Command::kDiagnosticState || command == Command::kRevokeSmartAccessLease ||
+      command == Command::kReadTunnelTraffic || command == Command::kDiagnosticState ||
+      command == Command::kRevokeSmartAccessLease ||
       command == Command::kRevokeRoutingCatalog || command == Command::kRevokeSmartAccessPolicy ||
       command == Command::kRevokeRoutingCatalogService || command == Command::kRenewSmartAccessLease ||
       command == Command::kConfigureSmartAccessRuntimeControl ||
@@ -936,6 +937,26 @@ ServiceRuntimeSnapshot InvokeService(Command command, const std::string& body,
   }
   result.status = exchange.response->status;
   result.command_accepted = result.status == Status::kOk;
+  if (command == Command::kReadTunnelTraffic) {
+    const auto& text = exchange.response->body;
+    if (!result.command_accepted || text.size() > 59) {
+      result.command_accepted = false;
+      return result;
+    }
+    const auto* cursor = text.data();
+    const auto* end = cursor + text.size();
+    for (auto* field : {&result.tunnel_up, &result.tunnel_down, &result.tunnel_started_ms}) {
+      const auto parsed = std::from_chars(cursor, end, *field);
+      const bool last = field == &result.tunnel_started_ms;
+      if (parsed.ec != std::errc{} || *field < 0 ||
+          (last ? (parsed.ptr != end || *field == 0) : (parsed.ptr == end || *parsed.ptr != ';'))) {
+        result.command_accepted = false;
+        return result;
+      }
+      if (!last) cursor = parsed.ptr + 1;
+    }
+    return result;
+  }
   if (command == Command::kConnectionSpeedTest) {
     if (result.command_accepted && exchange.response->body.size() <= 256) {
       result.connection_speed_json = exchange.response->body;

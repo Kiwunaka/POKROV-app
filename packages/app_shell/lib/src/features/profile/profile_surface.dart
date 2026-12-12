@@ -284,8 +284,11 @@ class _ProfileSection extends StatelessWidget {
         accessTitle: loginRecoveryRequired ? 'Нужно восстановить вход'
             : _accessMainLabel(appContext, summary, freeProfileAccess, subscriptionInfo),
         accessDetail: loginRecoveryRequired ? 'Войди по коду из Telegram или почты аккаунта.'
-            : _freeProfileAccessNotice(freeProfileAccess) ??
-            (expires.isEmpty ? '' : 'До ' + expires),
+            : [
+              _freeProfileAccessNotice(freeProfileAccess) ?? (expires.isEmpty ? '' : 'До ' + expires),
+              if (subscriptionInfo != null && (subscriptionInfo!.usageSource.isNotEmpty || subscriptionInfo!.trafficUsedBytes > 0))
+                'Трафик всех устройств · ${ui.formatTrafficBytes(subscriptionInfo!.trafficUsedBytes)}',
+            ].where((line) => line.isNotEmpty).join('\n'),
         accountLinked: linked.isEmpty ? 'Добавить' : linked.join(' · '),
         bonuses: _bonusHubValue(),
       ),

@@ -51,6 +51,9 @@ struct ServiceRuntimeSnapshot {
   std::optional<bool> candidate_ipv6_available;
   std::string candidate_probe_json;
   std::string connection_speed_json;
+  std::int64_t tunnel_up = 0;
+  std::int64_t tunnel_down = 0;
+  std::int64_t tunnel_started_ms = 0;
   bool routing_catalog_found = false;
   bool core_ready = false;
   bool can_initialize = false;

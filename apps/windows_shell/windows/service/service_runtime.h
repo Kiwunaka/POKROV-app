@@ -54,6 +54,7 @@ class CoreRuntime {
     return "";
   }
   virtual ConnectionSpeedTest PrepareConnectionSpeedTest() { return {}; }
+  virtual std::string ReadTunnelTraffic() { return {}; }
   virtual void SetOperationalEventSink(ServiceEventSink* events) {}
   virtual FirstOwnedDnsState FirstOwnedDnsObservation() const {
     return FirstOwnedDnsState::kUnknown;
@@ -196,6 +197,10 @@ class RuntimeHost {
   RuntimeResult ReadSmartAccessLeases(const std::string& profile_digest);
   // Available after Initialize; probes never read/write the TUN lifecycle state.
   CoreRuntime* CandidateProbeCore() { return initialized_ ? core_.get() : nullptr; }
+  std::string ReadTunnelTraffic() {
+    if (phase_ != Phase::kRunning || TransitionGuardArmed()) return {};
+    return core_->ReadTunnelTraffic();
+  }
   ConnectionSpeedTest PrepareConnectionSpeedTest(const std::string& profile) {
     if (phase_ != Phase::kRunning || !core_egress_validated_ ||
         effective_profile_digest_ != profile || TransitionGuardArmed()) return {};

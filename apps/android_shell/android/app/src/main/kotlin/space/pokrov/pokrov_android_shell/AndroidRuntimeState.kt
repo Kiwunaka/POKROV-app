@@ -800,6 +800,7 @@ internal object AndroidRuntimeState {
         return mapOf(
             "available" to trafficAvailable,
             "counterState" to tunnelTrafficState.wireValue,
+            "counterOrigin" to tunnelTrafficGeneration,
             "uplinkBps" to tunnelUplinkBps,
             "downlinkBps" to tunnelDownlinkBps,
             "uplinkTotalBytes" to tunnelUplinkTotalBytes,

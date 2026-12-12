@@ -157,6 +157,7 @@ const char* CommandName(Command command) {
     case Command::kHello:
       return "hello";
     case Command::kStatus:
+    case Command::kReadTunnelTraffic:
     case Command::kReadTransportNetworkContext:
     case Command::kReadCandidateNetwork:
     case Command::kObserveNetworkContext:

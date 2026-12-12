@@ -66,6 +66,12 @@ choice is persisted.
 
 ## Status and diagnostics
 
+The Windows dashboard uses per-instance Core counters for the live graph.
+The session clock and bytes continue through route changes and network
+recovery. A missing measurement leaves a gap. A confirmed manual stop or
+account change clears the session. Speed tests are user-initiated and tied
+to the current confirmed route. Account usage appears in «Доступ».
+
 Only the existing verified connection presentation may show protection as on.
 Staged, missing and failed evidence must never become a successful connection.
 Consumer screens use plain status language. Diagnostics opens a plain summary;

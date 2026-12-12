@@ -16,6 +16,7 @@ export 'src/models.dart';
 export 'src/renew_screen.dart';
 export 'src/rules_screen.dart';
 export 'src/season.dart';
+export 'src/session_statistics.dart';
 export 'src/settings_screen.dart';
 export 'src/sheets.dart';
 export 'src/start_screen.dart';

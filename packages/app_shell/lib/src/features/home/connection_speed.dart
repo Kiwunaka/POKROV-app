@@ -50,7 +50,12 @@ class _ConnectionSpeedController extends ChangeNotifier {
     final route = readRoute();
     if (route == _lastRoute) return;
     _lastRoute = route;
-    message = null;
+    if (lastTest != null && lastTest!.route != route) {
+      lastTest = null;
+      message = 'Подключение изменилось. Запусти новый тест.';
+    } else if (route == null) {
+      message = null;
+    }
     notifyListeners();
   }
 
@@ -70,6 +75,8 @@ class _ConnectionSpeedController extends ChangeNotifier {
       } else {
         lastTest = (result: result, time: DateTime.now(), route: route);
       }
+    } on Object {
+      if (!_disposed) message = 'Не удалось измерить скорость. Проверь соединение и запусти тест снова.';
     } finally {
       running = false;
       if (!_disposed) notifyListeners();
@@ -84,9 +91,10 @@ class _ConnectionSpeedController extends ChangeNotifier {
 }
 
 class _ConnectionSpeedCard extends StatelessWidget {
-  const _ConnectionSpeedCard({required this.controller});
+  const _ConnectionSpeedCard({required this.controller, this.dashboard = false});
 
   final _ConnectionSpeedController controller;
+  final bool dashboard;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -94,6 +102,47 @@ class _ConnectionSpeedCard extends StatelessWidget {
         builder: (context, _) {
           final route = controller.readRoute();
           final last = controller.lastTest;
+          if (dashboard) {
+            final result = last?.route == route ? last?.result : null;
+            final secondary = ui.pokrovTextStyle(context, ui.PokrovText.caption);
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8, runSpacing: 8, children: [
+                  Text('Тест скорости', style: ui.pokrovTextStyle(context, ui.PokrovText.heading)
+                      .copyWith(fontSize: 17), textScaler: ui.pokrovTitleScaler(context)),
+                  if (route != null || controller.running)
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('home-speed-test'),
+                      onPressed: route != null && !controller.running ? controller.start : null,
+                      icon: controller.running
+                          ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.speed_rounded, size: 20),
+                      label: Text(controller.running ? 'Измеряем…'
+                          : result == null ? 'Измерить скорость' : 'Измерить снова'),
+                    ),
+                ]),
+              const SizedBox(height: 6),
+              if (route == null && !controller.running)
+                Text('Тест доступен при подключении в режимах «Всё через POKROV» и «Россия напрямую».', style: secondary)
+              else Text('До сервера POKROV · около 4 МБ за тест', style: secondary),
+              if (result != null && last != null) ...[
+                const SizedBox(height: 10),
+                Wrap(alignment: WrapAlignment.spaceBetween, spacing: 14, runSpacing: 6, children: [
+                  for (final (label, value) in [
+                    ('Скачивание', _speedMbps(result.downloadMbps)),
+                    ('Отдача', _speedMbps(result.uploadMbps)),
+                    ('Задержка', '${result.latencyMs.round()} мс'),
+                  ]) Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(label, style: secondary),
+                    Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  ]),
+                ]),
+                Text(_speedTestTime(last.time), style: secondary),
+              ],
+              if (controller.message case final message?)
+                Semantics(liveRegion: true, child: Text(message, style: secondary)),
+            ]);
+          }
           if (route == null && last == null && !controller.running)
             return const SizedBox.shrink();
           final palette = PokrovPalette.of(context);

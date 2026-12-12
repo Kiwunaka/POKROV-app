@@ -4248,6 +4248,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       (context) => _QuickConnectSection(
             desktop: _desktop,
             dnsOnly: _dnsOnly,
+            statistics: pokrovPrivateClient || _dnsOnly ? null : _TrafficPanel(
+              session: _connectionManager.trafficSession,
+              connected: connectionPresentation.isVerified,
+              read: _connectionManager.readLiveStats,
+              speed: _connectionSpeed,
+              desktop: _desktop,
+            ),
             locations: _desktop ? sectionBuilders[SeedTab.locations.index](context) : null,
             locationsOpen: _selectedIndex == SeedTab.locations.index && _pageReturnIndex == 0,
             countryCode: selectedCountry,

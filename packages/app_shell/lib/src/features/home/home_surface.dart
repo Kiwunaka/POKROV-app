@@ -4,6 +4,7 @@ class _QuickConnectSection extends StatelessWidget {
   const _QuickConnectSection({
     required this.desktop,
     required this.dnsOnly,
+    required this.statistics,
     required this.locations,
     required this.locationsOpen,
     required this.countryCode,
@@ -39,6 +40,7 @@ class _QuickConnectSection extends StatelessWidget {
   final SeedAppContext appContext;
   final bool desktop;
   final bool dnsOnly;
+  final Widget? statistics;
   final Widget? locations;
   final bool locationsOpen;
   final String countryCode;
@@ -90,6 +92,7 @@ class _QuickConnectSection extends StatelessWidget {
     return ui.HomeScreen(
       desktop: desktop,
       dnsOnly: dnsOnly,
+      statistics: statistics,
       locations: locations,
       locationsOpen: locationsOpen,
       countryCode: countryCode,
