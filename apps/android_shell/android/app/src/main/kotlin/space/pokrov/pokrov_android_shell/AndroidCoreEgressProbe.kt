@@ -154,7 +154,7 @@ internal object AndroidCoreEgressRetryPolicy {
         result: AndroidCoreEgressProbeResult,
         completedAttempts: Int,
     ): Boolean =
-        !target.usesDnsCarrier && !target.usesVkCarrier && !target.usesPsiphonCarrier && completedAttempts < maxAttempts(target) &&
+        !target.needsExtendedProbe && completedAttempts < maxAttempts(target) &&
             (
                 result == AndroidCoreEgressProbeResult.UNAVAILABLE ||
                     (
@@ -183,13 +183,17 @@ internal data class AndroidCoreEgressProbeTarget(
     val bindsDnsUplink: Boolean = false,
     val usesVkCarrier: Boolean = false,
     val usesPsiphonCarrier: Boolean = false,
+    val usesRoomCarrier: Boolean = false,
 ) {
+    val needsExtendedProbe: Boolean
+        get() = usesDnsCarrier || usesVkCarrier || usesPsiphonCarrier || usesRoomCarrier
+
     // Allow the single 60-second Core call to finish and publish its result.
     val startupWatchdogMillis: Long
-        get() = if (usesDnsCarrier || usesVkCarrier || usesPsiphonCarrier) 65_000L else 55_000L
+        get() = if (needsExtendedProbe) 65_000L else 55_000L
 
     val periodicTimeoutMillis: Int
-        get() = if (usesDnsCarrier || usesVkCarrier || usesPsiphonCarrier) AndroidCoreEgressProbe.DNS_PERIODIC_TIMEOUT_MILLIS
+        get() = if (needsExtendedProbe) AndroidCoreEgressProbe.DNS_PERIODIC_TIMEOUT_MILLIS
             else AndroidCoreEgressProbe.PERIODIC_TIMEOUT_MILLIS
 }
 
@@ -263,12 +267,16 @@ internal object AndroidCoreEgressProbe {
             smartAccessTarget(config)?.let { return@runCatching it }
             val tag = protectedTargetTag(config) ?: return@runCatching null
             val outbounds = config.optJSONArray("outbounds") ?: return@runCatching null
+            var pairedRoom = false
             val outboundTypes = mutableMapOf<String, String>()
             val outboundDetours = mutableMapOf<String, String>()
             val selectorMembers = mutableMapOf<String, List<String>>()
             for (index in 0 until outbounds.length()) {
                 val outbound = outbounds.optJSONObject(index) ?: continue
                 val outboundTag = outbound.optString("tag").trim()
+                if (outboundTag == tag && outbound.optString("type") == "hysteria2") {
+                    pairedRoom = outbound.optJSONObject("pokrov_room") != null
+                }
                 if (outboundTag.isNotEmpty()) {
                     outboundTypes[outboundTag] = outbound.optString("type")
                     outboundDetours[outboundTag] = outbound.optString("detour")
@@ -300,6 +308,7 @@ internal object AndroidCoreEgressProbe {
                 usesDnsCarrier = dnsCarrier,
                 usesVkCarrier = carrier == "vk",
                 usesPsiphonCarrier = carrier == "psiphon",
+                usesRoomCarrier = pairedRoom,
                 bindsDnsUplink = dnsCarrier && outboundTypes.size == outbounds.length() &&
                     isDnsUplinkGraph(outboundTypes.values, endpoints?.length() ?: 0),
             )

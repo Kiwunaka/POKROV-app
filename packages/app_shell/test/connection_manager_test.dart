@@ -4374,6 +4374,10 @@ void main() {
       await manager.connect();
       expect(manager.status.phase, ConnectionPhase.connected, reason: choice);
       expect(runtime.stagedPayloads.single.materialCandidate?.candidateRef, ref(expected));
+      if (expected == teams && platform == HostPlatform.android) {
+        expect(runtime.probedPayloads, isEmpty, reason: 'Do not disconnect a disposable Teams call before VPN startup');
+        expect(runtime.stagedPayloads.single.coreEgressProbeRequired, isTrue);
+      }
       expect(manager.offlineState, ManagedProfileOfflineState.apiUnavailable);
     }
     if (platform == HostPlatform.android) {
