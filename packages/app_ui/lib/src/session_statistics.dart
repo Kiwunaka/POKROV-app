@@ -198,12 +198,19 @@ class _RateChart extends CustomPainter {
     for (final p in rates) {
       peak = math.max(peak, math.max(p.down ?? 0, p.up ?? 0));
     }
+    final gridPaint = Paint()..color = grid;
     for (int i = 0; i < 3; i++) {
       final y = 4 + i * height / 2;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), Paint()..color = grid);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
     void trace(Color color, int? Function(_Point) read) {
-      final paint = Paint()..color = color..strokeWidth = 2.2..strokeCap = StrokeCap.round;
+      final path = Path();
+      final paint = Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round;
       Offset? previous;
       for (final point in rates) {
         final value = read(point);
@@ -214,10 +221,15 @@ class _RateChart extends CustomPainter {
         }
         final pos = Offset(size.width * (1 - age.clamp(0, 60000) / 60000),
             4 + height * (1 - value / peak));
-        if (previous != null) canvas.drawLine(previous, pos, paint);
+        if (previous == null) {
+          path.moveTo(pos.dx, pos.dy);
+        } else {
+          path.lineTo(pos.dx, pos.dy);
+        }
         previous = pos;
       }
-      if (previous != null) canvas.drawCircle(previous, 3.5, paint);
+      canvas.drawPath(path, paint);
+      if (previous != null) canvas.drawCircle(previous, 3.5, paint..style = PaintingStyle.fill);
     }
     trace(up, (p) => p.up);
     trace(down, (p) => p.down);

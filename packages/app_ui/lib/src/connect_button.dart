@@ -115,6 +115,9 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
                 innerRadius: widget.diameter / 2,
                 accent: widget.onBanner ? Colors.white70 : pokrovColor(context, PokrovColors.accent),
                 track: widget.onBanner ? Colors.white24 : pokrovColor(context, PokrovColors.track),
+                halo: widget.onBanner
+                    ? (on ? pokrovColor(context, PokrovColors.accent).withValues(alpha: .35) : const Color(0x1f103d2e))
+                    : null,
               ),
             )),
           ),
@@ -132,11 +135,11 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: widget.onBanner ? Colors.white : on ? pokrovColor(context, PokrovColors.accent) : pokrovColor(context, PokrovColors.surface),
-                boxShadow: [
+                boxShadow: widget.onBanner ? null : [
                   BoxShadow(
                     color: on ? pokrovColor(context, PokrovColors.accent).withValues(alpha: 0.35) : Color(0x1F103D2E),
-                    blurRadius: widget.onBanner ? 20 : 44,
-                    offset: Offset(0, widget.onBanner ? 8 : 18),
+                    blurRadius: 44,
+                    offset: const Offset(0, 18),
                   ),
                 ],
               ),
@@ -200,7 +203,8 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
 }
 
 class _RingPainter extends CustomPainter {
-  _RingPainter({required this.phase, required this.spin, required this.waves, required this.innerRadius, required this.accent, required this.track})
+  _RingPainter({required this.phase, required this.spin, required this.waves, required this.innerRadius,
+    required this.accent, required this.track, required this.halo})
       : super(repaint: Listenable.merge([spin, waves]));
 
   final ConnectionPhase phase;
@@ -209,12 +213,20 @@ class _RingPainter extends CustomPainter {
   final double innerRadius;
   final Color accent;
   final Color track;
+  final Color? halo;
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
     final outer = size.shortestSide / 2 - 4;
     final stroke = Paint()..style = PaintingStyle.stroke;
+
+    if (halo case final tint?) {
+      final bounds = Rect.fromCircle(center: center.translate(0, 4), radius: outer);
+      canvas.drawOval(bounds, Paint()..shader = RadialGradient(
+        colors: [tint, tint.withValues(alpha: 0)], stops: const [.74, 1],
+      ).createShader(bounds));
+    }
 
     switch (phase) {
       case ConnectionPhase.off:
@@ -259,5 +271,7 @@ class _RingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_RingPainter oldDelegate) => oldDelegate.phase != phase || oldDelegate.innerRadius != innerRadius || oldDelegate.accent != accent || oldDelegate.track != track;
+  bool shouldRepaint(_RingPainter oldDelegate) => oldDelegate.phase != phase ||
+      oldDelegate.innerRadius != innerRadius || oldDelegate.accent != accent ||
+      oldDelegate.track != track || oldDelegate.halo != halo;
 }

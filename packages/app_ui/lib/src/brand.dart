@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'tokens.dart';
 
 /// Shared treatment for the primary action on the current screen.
-class PokrovBanner extends StatelessWidget {
+class PokrovBanner extends StatefulWidget {
   const PokrovBanner({super.key, required this.child, this.warning = false, this.connected = false});
 
   final Widget child;
@@ -11,18 +11,44 @@ class PokrovBanner extends StatelessWidget {
   final bool connected;
 
   @override
+  State<PokrovBanner> createState() => _PokrovBannerState();
+}
+
+class _PokrovBannerState extends State<PokrovBanner> {
+  // Only the artwork stays still while speed and traffic keep changing.
+  // Buttons, status and the connection ring always paint live.
+  final _artwork = SnapshotController(allowSnapshotting: true);
+
+  @override
+  void didUpdateWidget(PokrovBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.warning != oldWidget.warning || widget.connected != oldWidget.connected) {
+      _artwork.allowSnapshotting = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _artwork.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(26),
     child: Stack(fit: StackFit.passthrough, children: [
-      Positioned.fill(child: RepaintBoundary(
+      Positioned.fill(child: SnapshotWidget(
+        controller: _artwork,
+        autoresize: true,
         child: AnimatedContainer(
+          onEnd: () => _artwork.allowSnapshotting = true,
           duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : PokrovMotion.quick,
           decoration: BoxDecoration(gradient: RadialGradient(
             center: const Alignment(1.02, .94),
             radius: 2.4,
-            colors: warning
+            colors: widget.warning
                 ? const [Color(0xffedb59b), Color(0xff9f4d38), Color(0xff6a3027), Color(0xff381d21)]
-                : connected
+                : widget.connected
                     ? const [Color(0xffbbffe0),Color(0xff19bb7f),Color(0xff006044),Color(0xff003524)]
                     : const [Color(0xffadf1d8),Color(0xff259f7e),Color(0xff005145),Color(0xff062f28)],
             stops: const [0, .22, .58, 1],
@@ -31,7 +57,7 @@ class PokrovBanner extends StatelessWidget {
           child: const CustomPaint(painter: _SilkPainter(), isComplex: true),
         ),
       )),
-      Material(type: MaterialType.transparency, child: child),
+      Material(type: MaterialType.transparency, child: widget.child),
     ]),
   );
 }
