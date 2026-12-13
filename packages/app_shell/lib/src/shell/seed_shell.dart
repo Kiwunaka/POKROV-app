@@ -3756,11 +3756,19 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         await _launchExternalHandoff(deviceLinkBrowserUrl(id));
         return;
       }
+      final revision = _accountUiRevision;
       await showModalBottomSheet<void>(
         context: context, isScrollControlled: true, useSafeArea: true, showDragHandle: true,
         sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
         builder: (context) => _PhoneLinkReview(
           id: id, links: links, onBrowser: _launchExternalHandoff,
+          onLoginProgress: (received) {
+            if (!mounted || revision != _accountUiRevision || _accountSessionChanging) return;
+            // Approval alone doesn't reserve a slot. The receiving device
+            // may also be signing back into an existing slot.
+            if (_devicesUsage.isNotEmpty) setState(() => _devicesUsage = '');
+            if (received) unawaited(_refreshSubscriptionInfo());
+          },
           onDevices: () => _showDevicesSheet(
             context, onSupport: () => unawaited(_showSupportHub(human: true)),
             onFetchDevices: _fetchClientDevices, onRevokeDevice: _revokeClientDevice,

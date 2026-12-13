@@ -82,11 +82,19 @@ class _AcquisitionActions extends _PairingActions
   }
 }
 
-class _QrActions extends _PairingActions implements DeviceLinkClient {
+class _QrActions extends _PairingActions implements DeviceLinkClient, AppFirstClientDataService {
   static const link = 'https://app.pokrov.space/device-link/#abcdefghijklmnopqrstuvwxyz123456';
   bool approved = false;
   int requests = 0;
   int decisions = 0;
+  bool delivered = false;
+
+  @override
+  Future<ClientSubscriptionInfo> fetchClientSubscription({
+    required HostPlatform hostPlatform, Duration? requestTimeout, Future<void>? cancelled,
+  }) async => ClientSubscriptionInfo.fromJson({
+    'lane': 'trialPremium', 'deviceCount': delivered ? 2 : 1, 'deviceLimit': 2,
+  });
 
   @override
   Future<DeviceLinkTicket> start({String purpose = 'login', String platform = 'windows'}) async {
@@ -111,14 +119,14 @@ class _QrActions extends _PairingActions implements DeviceLinkClient {
 
   @override
   Future<DeviceLinkReview> review(String id) async => DeviceLinkReview.fromJson({
-    'purpose': 'login', 'status': 'ready', 'account_label': '@test', 'device_name': 'Ноутбук',
+    'purpose': 'login', 'status': delivered ? 'completed' : 'ready', 'account_label': '@test', 'device_name': 'Ноутбук',
     'platform': 'windows', 'check_code': '2756', 'review': 'test',
   });
 
   @override
   Future<DeviceLinkReview> decide(String id, DeviceLinkReview view, {required bool approve}) async {
     decisions++;
-    return DeviceLinkReview.fromJson({'purpose': 'login', 'status': approve ? 'completed' : 'declined'});
+    return DeviceLinkReview.fromJson({'purpose': 'login', 'status': approve ? 'approved' : 'declined'});
   }
 }
 
@@ -426,7 +434,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.decisions, 1);
     expect(service.claims, 0);
+    expect(find.text('Ждём ответ от ПК'), findsOneWidget);
+    service.delivered = true;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
     expect(find.text('Вход подтверждён'), findsOneWidget);
+    await tester.tap(find.text('Закрыть'));
+    await tester.pumpAndSettle();
+    expect(find.text('Занято мест · 2 из 2'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

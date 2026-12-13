@@ -443,12 +443,14 @@ class _LinkBackground extends CustomPainter {
 
 class _PhoneLinkReview extends StatefulWidget {
   const _PhoneLinkReview(
-      {required this.id, required this.links, required this.onBrowser, required this.onDevices});
+      {required this.id, required this.links, required this.onBrowser, required this.onDevices,
+       required this.onLoginProgress});
 
   final String id;
   final DeviceLinkClient links;
   final Future<bool> Function(Uri) onBrowser;
   final Future<void> Function() onDevices;
+  final ValueChanged<bool> onLoginProgress;
 
   @override
   State<_PhoneLinkReview> createState() => _PhoneLinkReviewState();
@@ -478,6 +480,7 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
     if (_busy) return;
     _timer?.cancel();
     final before = _view;
+    final onLoginProgress = widget.onLoginProgress;
     setState(() {
       _busy = true;
       _error = null;
@@ -486,6 +489,10 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
       final result = approve == null
           ? await widget.links.review(widget.id)
           : await widget.links.decide(widget.id, before!, approve: approve);
+      if (result.purpose == 'login' && result.status != before?.status &&
+          (result.status == 'approved' || result.status == 'completed')) {
+        onLoginProgress(result.status == 'completed');
+      }
       if (!mounted) return;
       _view = result;
       if (result.status == 'approved') {
