@@ -11,19 +11,21 @@ and Unbounded for titles and the wordmark; titles grow with system text up to
 140% so single words stay whole. Feature-local adapters in `app_shell` supply
 real view data and existing callbacks. The UI package has no runtime, network
 or storage access; fake data and simulated connections belong to its example
-and tests only. Android uses a compact layout. Windows adapts to the available
+and tests only. Android phones use a compact layout. Windows adapts to the available
 width with a persistent sidebar, a connection pane and a separate country and
 shortcuts pane. The sidebar collapses to icons when needed. System/light/dark
-choice is persisted.
+choice is persisted. Android TV and Google TV use a landscape layout with
+one visible focus, directional navigation and Back to the previous selection.
+The TV shows the access period and hands renewal and device management to a phone.
 
 ## Screens and actions
 
 - Navigation has four destinations named by task: «Защита», «Доступ»,
   «Помощь», «Настройки». There is no Simple/Advanced switch. Home keeps one
   connection action, the status line and sheet, the notification bell, the
-  channel-bonus next step and the widgets the person chose (default: country,
-  route, bypass, WARP on Android and route, connection check and devices on
-  Windows). The choice and order are saved in
+  channel-bonus next step and the widgets the person chose. The defaults are
+  «Маршрут и приложения» on Android or «Маршрут» on Windows, followed by
+  «Проверить соединение» and «Мои устройства». The choice and order are saved in
   `pokrov-home-tiles.txt`, including an intentionally empty list.
   Windows keeps the connection action visible next to the country picker on
   wide screens. Escape or Back returns to the previous section. The first-connect scope
@@ -39,19 +41,23 @@ choice is persisted.
   the list without changing the route. Country
   selection retains existing admission, manual pin and bridge policies.
   Missing measurements never become fabricated ping or speed labels.
-- Rules keeps its route choice in a local draft until Apply invokes the existing
-  handler. App selection, Selective services and presets use their existing
-  editors. DNS, custom routes, trusted Wi-Fi and Windows stack stay under
+- Selecting a country or server switches the active connection immediately.
+  Route and app edits share a draft with the other connection settings. Back
+  keeps the draft visible on Home. Applying the batch reconnects once. On
+  failure the client checks the previous connection and offers to restore
+  the last verified settings after confirmation.
+  DNS, custom routes, trusted Wi-Fi and Windows stack stay under
   «Для опытных», with the existing saved draft and single apply action.
   Direct DoH remains opt-in and affects resolver traffic only.
 - Account linking, device management and activation live on «Доступ»; theme
   and holiday decoration, notifications, WARP, platform settings, home widgets,
-  About and legal links live on «Настройки». Devices uses the real existing
-  service; the mock «2 из 5» counter is absent.
+  About and legal links live on «Настройки». Devices shows the account's
+  actual occupancy. Removing another device requires confirmation and
+  may require a separate code. Freeing a slot leaves the login request pending.
 - Renewal shows only platform catalog plans and prices, opens the existing
   checkout URL unchanged and asks the user to confirm the term there. No
   introductory price or device quota is invented by the view.
-- Support opens the existing AI conversation and exposes «Позвать человека».
+- Support opens the existing AI conversation and exposes «Позвать оператора».
   Safe assistant sections and allowlisted actions come from the existing
   response parser. Human chat retains history, retry, draft retention, polling,
   feedback and diagnostics attachment consent. A failed send keeps its draft;
@@ -66,7 +72,9 @@ choice is persisted.
 
 ## Status and diagnostics
 
-The Windows dashboard uses per-instance Core counters for the live graph.
+The Windows dashboard shows the live graph alongside the connection controls.
+On a phone, tap the session summary to expand the graph and speed test.
+Both use per-instance Core counters for traffic through the tunnel.
 The session clock and bytes continue through route changes and network
 recovery. A missing measurement leaves a gap. A confirmed manual stop or
 account change clears the session. Speed tests are user-initiated and tied
