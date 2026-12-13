@@ -27,7 +27,15 @@ class ProbeCore final : public CoreRuntime {
   std::string CoreModuleSHA256() const override { return std::string(64, 'a'); }
   int SmartAccessRuntimeControlVersion() const override { return 1; }
   int SmartAccessProbeVersion() const override { return 1; }
-  std::string ReadTunnelTraffic() override { return "1024;2048;1000"; }
+  std::atomic<bool> slow_sample{false}, sampling{false};
+  std::string ReadTunnelTraffic() override {
+    if (slow_sample) {
+      sampling = true;
+      ::Sleep(110);
+      sampling = false;
+    }
+    return "1024;2048;1000";
+  }
   int ConfigureSmartAccessRuntimeControl(const std::string&, const std::string&) override { return 1; }
   std::string ProbeSmartAccess(const std::string&, bool periodic, const CheckInterruption& interrupted) override {
     ++smart_probes;
@@ -183,7 +191,13 @@ void TestPeriodicEgressLifecycle(const std::filesystem::path& root, HANDLE stop)
   Expect(observed->starts == 2 && observed->stops == 1 && !health->overlapped,
          "successful health retry reconnected instead of recovering the current TUN");
 
-  Expect(call(Command::kDisconnect).status == Status::kOk, "failed health could not disconnect");
+  observed->slow_sample = true;
+  std::thread sample([&] { call(Command::kReadTunnelTraffic); });
+  wait_for([&] { return observed->sampling.load(); });
+  const auto stopped = call(Command::kDisconnect);
+  sample.join();
+  Expect(stopped.status == Status::kOk && observed->stops == 2,
+         "a live chart read blocked explicit disconnect");
   health->mode = 0;
   Expect(call(Command::kConnect, ProfileDigest(profile)).status == Status::kOk,
          "healthy successor did not replace failed health");

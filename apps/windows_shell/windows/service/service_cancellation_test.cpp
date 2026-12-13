@@ -29,7 +29,7 @@ class RuntimeDispatcherRetryTestAccess {
     std::unique_lock<std::mutex> execution(dispatcher.execution_lock_);
     {
       std::lock_guard<std::mutex> state(dispatcher.state_lock_);
-      owner->local_dpi_maintenance_active = true;
+      owner->maintenance_active = true;
       dispatcher.active_connect_ = owner;
     }
     RuntimeResult result;
@@ -39,7 +39,7 @@ class RuntimeDispatcherRetryTestAccess {
     ::Sleep(100);
     {
       std::lock_guard<std::mutex> state(dispatcher.state_lock_);
-      owner->local_dpi_maintenance_active = false;
+      owner->maintenance_active = false;
       execution.unlock();
       dispatcher.watch_changed_.notify_all();
     }
@@ -55,7 +55,7 @@ class RuntimeDispatcherRetryTestAccess {
     std::unique_lock<std::mutex> execution(dispatcher.execution_lock_);
     {
       std::lock_guard<std::mutex> state(dispatcher.state_lock_);
-      owner->local_dpi_maintenance_active = true;
+      owner->maintenance_active = true;
       dispatcher.active_connect_ = owner;
     }
     ::SetEvent(entered);
@@ -65,7 +65,7 @@ class RuntimeDispatcherRetryTestAccess {
     child_stopped = StopWindowsLocalDpiChild(job, child);
     {
       std::lock_guard<std::mutex> state(dispatcher.state_lock_);
-      owner->local_dpi_maintenance_active = false;
+      owner->maintenance_active = false;
     }
   }
 };

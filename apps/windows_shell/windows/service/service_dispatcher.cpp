@@ -170,7 +170,7 @@ void RuntimeDispatcher::WatchBoundConnect() {
         {
           std::lock_guard<std::mutex> state(state_lock_);
           if (active_connect_ != operation || closing_ || !execution.try_lock()) continue;
-          operation->local_dpi_maintenance_active = watch_dpi;
+          operation->maintenance_active = true;
         }
         const bool had_dpi = runtime_->HasWindowsLocalDpi();
         if (watch_telegram) runtime_->MaintainTelegramWS([operation] {
@@ -193,7 +193,7 @@ void RuntimeDispatcher::WatchBoundConnect() {
               ? OperationInterruption::kCancelled : OperationInterruption::kNone;
         });
         std::lock_guard<std::mutex> state(state_lock_);
-        operation->local_dpi_maintenance_active = false;
+        operation->maintenance_active = false;
         snapshot_ = runtime_->Snapshot();
         if (active_connect_ == operation && snapshot_.body.rfind("phase=recovery_required;", 0) == 0) {
           operation->cleanup_attempted = true;
@@ -209,7 +209,7 @@ void RuntimeDispatcher::WatchBoundConnect() {
           watch_bound = false;
         }
         execution.unlock();
-        if (watch_dpi) watch_changed_.notify_all();
+        watch_changed_.notify_all();
     }
     if (!watch_bound) {
       CheckRunningEgress();
@@ -277,17 +277,17 @@ void RuntimeDispatcher::CheckRunningEgress() {
 // The helper's regular health check can stop an expired tunnel. Join that
 // check for at most part of a sample period, then read the current Core.
 // Never queue behind a user connection change or cancel maintenance.
-void RuntimeDispatcher::WaitForMaintenance(std::unique_lock<std::mutex>& execution, ULONGLONG deadline) {
+void RuntimeDispatcher::WaitForMaintenance(std::unique_lock<std::mutex>& state,
+                                            std::unique_lock<std::mutex>& execution, ULONGLONG deadline) {
   if (execution.owns_lock()) return;
-  std::unique_lock<std::mutex> state(state_lock_);
   const auto owner = active_connect_;
   const auto now = ::GetTickCount64();
-  if (!owner || !owner->local_dpi_maintenance_active || closing_ || now >= deadline) return;
+  if (!owner || !owner->maintenance_active || closing_ || now >= deadline) return;
   const auto budget = (std::min)(deadline - now, ULONGLONG{650});
   watch_changed_.wait_for(state, std::chrono::milliseconds(budget), [&] {
-    return closing_ || owner != active_connect_ || !owner->local_dpi_maintenance_active;
+    return closing_ || owner != active_connect_ || !owner->maintenance_active;
   });
-  if (!closing_ && active_connect_ == owner && !owner->local_dpi_maintenance_active &&
+  if (!closing_ && active_connect_ == owner && !owner->maintenance_active &&
       ::GetTickCount64() < deadline) {
     (void)execution.try_lock();
   }
@@ -363,16 +363,17 @@ RuntimeResult RuntimeDispatcher::CancelAndConfirm(const std::string& body) {
 RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event,
                                          ULONGLONG deadline, HANDLE client_pipe) {
   if (request.command == Command::kReadTunnelTraffic) {
+    // Pin the live Core only for the local counter read. Release execution
+    // before state so a concurrent Stop cannot mistake this sample for Start.
+    std::unique_lock<std::mutex> state(state_lock_);
     std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
-    WaitForMaintenance(execution, deadline);
-    std::unique_lock<std::mutex> state(state_lock_, std::defer_lock);
+    WaitForMaintenance(state, execution, deadline);
     CoreRuntime* core = nullptr;
     if (execution.owns_lock()) {
       core = runtime_->RunningTrafficCore();
     } else {
       // CheckRunningEgress holds execution throughout. Pin its read-only
       // counter source until the call returns, without reading host state.
-      state.lock();
       if (!closing_ && egress_check_cancelled_ && !egress_check_cancelled_->load()) core = egress_traffic_;
     }
     if (!core) return {Status::kNotReady, {}};
@@ -471,32 +472,34 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
       return {Status::kDeadlineExceeded, "connect_deadline"};
     }
   }
-  std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
   const bool control_read = request.command == Command::kReadSmartAccessRestrictions ||
                             request.command == Command::kReadSmartAccessLeases;
-  if (control_read || request.command == Command::kAcknowledgeSmartAccessRestrictions ||
-      request.command == Command::kReplaceManagedProfile) {
-    WaitForMaintenance(execution, deadline);
-  }
-  if (!execution.owns_lock() && control_read) {
-    WaitForEgressRead(execution, deadline);
-  } else if (!execution.owns_lock()) {
-    bool checking_egress = false;
-    bool stopping_dpi_maintenance = false;
-    {
-      std::lock_guard<std::mutex> state(state_lock_);
-      checking_egress = egress_check_cancelled_ != nullptr;
-      if (checking_egress) *egress_check_cancelled_ = true;
+  std::unique_lock<std::mutex> execution(execution_lock_, std::defer_lock);
+  bool join_check = false;
+  {
+    std::unique_lock<std::mutex> state(state_lock_);
+    (void)execution.try_lock();
+    if (control_read || request.command == Command::kAcknowledgeSmartAccessRestrictions ||
+        request.command == Command::kReplaceManagedProfile) {
+      WaitForMaintenance(state, execution, deadline);
+    }
+    if (!execution.owns_lock() && !control_read) {
+      if (egress_check_cancelled_) {
+        *egress_check_cancelled_ = true;
+        join_check = true;
+      }
       if (request.command == Command::kDisconnect && active_connect_ &&
-          active_connect_->local_dpi_maintenance_active) {
+          active_connect_->maintenance_active) {
         active_connect_->local_dpi_cancelled = true;
-        stopping_dpi_maintenance = true;
+        active_connect_->telegram_ws_cancelled = true;
+        join_check = true;
       }
     }
-    // DNS/WinHTTP waits observe cancellation at most every 50ms. Join that
-    // check, without holding state_lock_, before Stop/Stage/Start can proceed.
-    if (checking_egress || stopping_dpi_maintenance) execution.lock();
   }
+  // Join a known background check outside state_lock_. A competing user
+  // command still gets runtime_busy instead of acting on a later connection.
+  if (join_check) execution.lock();
+  if (!execution.owns_lock() && control_read) WaitForEgressRead(execution, deadline);
   if (!execution.owns_lock()) {
     std::lock_guard<std::mutex> state(state_lock_);
     if (bound) stopped_connect_ = CancellationTarget{request.session_token, request.operation_nonce};

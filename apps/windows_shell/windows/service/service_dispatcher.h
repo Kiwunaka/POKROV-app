@@ -83,7 +83,7 @@ class RuntimeDispatcher {
     bool protected_handoff = false;
     bool local_dpi_owner = false;  // Private captured physical-network owner.
     std::atomic<bool> local_dpi_cancelled{false};
-    bool local_dpi_maintenance_active = false;  // protected by state_lock_
+    bool maintenance_active = false;  // protected by state_lock_
     bool telegram_ws_owner = false;
     std::optional<std::uint64_t> telegram_ws_network_revision;
     std::atomic<bool> telegram_ws_cancelled{false};
@@ -102,7 +102,8 @@ class RuntimeDispatcher {
   void WatchBoundConnect();
   void CheckRunningEgress();
   void WaitForEgressRead(std::unique_lock<std::mutex>& execution, ULONGLONG deadline);
-  void WaitForMaintenance(std::unique_lock<std::mutex>& execution, ULONGLONG deadline);
+  void WaitForMaintenance(std::unique_lock<std::mutex>& state,
+                          std::unique_lock<std::mutex>& execution, ULONGLONG deadline);
   void RefreshBoundNetwork(const std::shared_ptr<ActiveConnect>& operation);
   RuntimeResult ProjectBoundState(RuntimeResult result);  // state_lock_ held
   RuntimeHost* runtime_;
