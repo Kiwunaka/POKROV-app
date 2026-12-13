@@ -309,12 +309,12 @@ class _TvShellState extends State<_TvShell> {
                       ? shell._toggleRuntimeFromHome
                       : null),
       _TvAction('country', 'Страна', Icons.public_rounded, () => _open(_TvPage.countries),
-          detail: shell._homeLocationLabel),
+          detail: shell._selectionLocation(manager._editing).split(' · ').first),
       _TvAction('settings', 'Настройки', Icons.settings_outlined, () => _open(_TvPage.settings),
           detail: hasChanges ? 'Есть изменения' : manager._routeCaption),
       _TvAction('access', 'Доступ', Icons.key_rounded, () => _open(_TvPage.access), detail: expiry),
       _TvAction('help', 'Помощь', Icons.support_outlined, () => _open(_TvPage.help),
-          detail: 'Проверка соединения'),
+          detail: 'Проверка связи'),
       if (hasChanges) _applyAction,
     ];
   }
