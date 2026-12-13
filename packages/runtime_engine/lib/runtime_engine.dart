@@ -984,7 +984,7 @@ String _publicRuntimeMessage({
     case 'config_apply_failed':
       return 'POKROV не смог применить настройки подключения.';
     case 'vpn_permission_denied':
-      return 'Android не получил разрешение на VPN. Нажми «Разрешить VPN» и подтверди запрос.';
+      return 'Нажми «Разрешить VPN» и подтверди запрос Android. Без разрешения VPN останется выключенным.';
     case 'notification_permission_denied':
       return 'Системное уведомление POKROV скрыто в настройках Android.';
     case 'resolver_response_error':
@@ -2221,7 +2221,7 @@ class DesktopRuntimeEngine implements PokrovRuntimeEngine, RuntimeBootClock {
       _phase = RuntimePhase.initialized;
       _lastFailureKind = 'profile_staging_failed';
       _message =
-          'POKROV Core нужен уже собранный sing-box профиль. Обновите приложение или профиль доступа.';
+          'Не удалось прочитать настройки подключения. Обнови приложение или профиль доступа.';
       await _appendRuntimeEvent(
         event: RuntimeLifecycleEventType.profile,
         outcome: 'failed',
@@ -4107,7 +4107,7 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
       canConnect: false,
       message: artifacts.coreArtifact != null
           ? 'Модуль подключения найден. Запустите POKROV на устройстве, чтобы подключиться.'
-          : 'Модуль подключения не найден в этой сборке. Обновите приложение или проверьте сборку.',
+          : 'Не найден модуль подключения. Обнови POKROV и попробуй ещё раз.',
     );
   }
 

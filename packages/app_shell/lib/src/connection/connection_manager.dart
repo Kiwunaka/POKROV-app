@@ -5253,6 +5253,15 @@ class ConnectionManager extends ChangeNotifier {
           diagnostic?.enter(ConnectionDiagnosticStage.permission);
           _finishConnectionDiagnostic('failed',
               errorCode: OperationalFailureMapper.connection(current.lastFailureKind));
+          // A refusal is the user's decision, not a failed server. Retrying
+          // another candidate or the helper would open the system dialog again.
+          _update(() {
+            _runtimeSnapshot = current;
+            _activePhase = ConnectionPhase.actionRequired;
+            _runtimeHeadline = _connectionFailureMessage = current.message;
+          });
+          unawaited(_reportClientRuntimeError('vpn_permission_denied'));
+          return;
         } else if (current.phase == RuntimePhase.running || current.hasCoreEgressProbeFailure) {
           diagnostic?.confirmPermission();
           diagnostic?.enter(ConnectionDiagnosticStage.egress);

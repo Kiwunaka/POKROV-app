@@ -240,7 +240,7 @@ class _TvShellState extends State<_TvShell> {
     if (manager._settingsFailed) return '${manager._settingsFailureTitle}. ${manager._settingsFailureHint}';
     if (expired && !running) return 'Продли доступ на телефоне, чтобы снова подключить VPN.';
     if (shell._firstSessionCoordinator.vpnPermissionDenied && !running) {
-      return 'Нажми «Разрешить» и подтверди запрос на телевизоре.';
+      return 'Нажми «Разрешить VPN» и подтверди запрос на телевизоре.';
     }
     if (status.experience.phase == ConnectionExperiencePhase.idle) {
       return 'Нажми «Подключить», чтобы включить VPN на телевизоре.';
@@ -294,7 +294,7 @@ class _TvShellState extends State<_TvShell> {
               : blocked
                   ? 'Настроить'
                   : retry
-                      ? 'Разрешить'
+                      ? 'Разрешить VPN'
                       : status.primaryActionLabel,
           renew ? Icons.key_outlined : Icons.power_settings_new_rounded,
           renew

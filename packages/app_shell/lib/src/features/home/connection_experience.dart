@@ -328,7 +328,8 @@ class ConnectionPresentation {
       ConnectionExperiencePhase.disconnecting => 'Отключаем…',
       ConnectionExperiencePhase.reconnecting => 'Переподключаем…',
       ConnectionExperiencePhase.blocked => 'Пока недоступно',
-      ConnectionExperiencePhase.failed => 'Подключиться снова',
+      ConnectionExperiencePhase.failed => experience.snapshot?.lastFailureKind == 'vpn_permission_denied'
+          ? 'Разрешить VPN' : 'Подключиться снова',
     };
     final actionEnabled = canCancelConnect || retainedFailure ? true : switch (phase) {
       ConnectionExperiencePhase.idle ||

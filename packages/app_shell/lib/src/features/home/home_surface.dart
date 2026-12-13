@@ -84,6 +84,8 @@ class _QuickConnectSection extends StatelessWidget {
     final snapshot = presentation.experience.snapshot;
     final stoppedFailure = actionRequired && !presentation.discMotionBusy &&
         !presentation.showsTunnelActive;
+    final needsPermission = protectionState.vpnPermissionRecoveryVisible &&
+        !presentation.discMotionBusy && !presentation.showsTunnelActive;
     final restoring = retainsProtection && presentation.isDegraded && !presentation.primaryActionIsDisconnect;
     final snapshotFailure = !restoring && snapshot?.lastFailureKind?.trim().isNotEmpty == true
         ? snapshot!.message : null;
@@ -127,8 +129,9 @@ class _QuickConnectSection extends StatelessWidget {
                 ? 'Проверяем состояние VPN…'
             : presentation.experience.phase == ConnectionExperiencePhase.disconnecting
                 ? 'Отключаем VPN…' : null,
-        actionLabel: presentation.primaryActionLabel,
-        errorTitle: restoring ? 'Защита сети включена' : presentation.isDegraded ? presentation.title : 'Не получилось подключиться',
+        actionLabel: needsPermission ? 'Разрешить VPN' : presentation.primaryActionLabel,
+        errorTitle: needsPermission ? 'Нужно разрешение Android' : restoring
+            ? 'Защита сети включена' : presentation.isDegraded ? presentation.title : 'Не получилось подключиться',
         errorMessage: errorMessage?.isNotEmpty == true ? errorMessage : null,
         notificationsUnread: notificationsUnread,
         tiles: tiles,

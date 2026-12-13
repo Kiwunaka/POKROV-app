@@ -7795,6 +7795,24 @@ void main() {
     expect(manager.status.phase, ConnectionPhase.connected);
   });
 
+  test('Android VPN denial stops all automatic retries until an explicit second tap', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.android)
+      ..supportsCandidates = true
+      ..failFirstActivation = true
+      ..activationFailureKind = 'vpn_permission_denied';
+    final manager = _manager(runtime, _Bootstrapper(catalog: true));
+    addTearDown(manager.dispose);
+    await manager.connect();
+    await Future<void>.delayed(Duration.zero);
+    expect(runtime.connectCalls, 1);
+    expect(manager.status.phase, ConnectionPhase.actionRequired);
+    expect(manager.presentation.primaryActionLabel, 'Разрешить VPN');
+    expect(manager.presentation.isVerified, isFalse);
+    await manager.connect();
+    expect(runtime.connectCalls, 2);
+    expect(manager.presentation.isVerified, isTrue);
+  });
+
   test('first activation egress failure retries stage and connect without protected replacement', () async {
     final runtime = _Runtime(hostPlatform: HostPlatform.windows)
       ..supportsCandidates = true..failFirstActivation = true;

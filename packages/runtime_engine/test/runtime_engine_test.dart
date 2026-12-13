@@ -1326,7 +1326,7 @@ void main() {
 
     expect(snapshot.phase, RuntimePhase.initialized);
     expect(snapshot.canConnect, isFalse);
-    expect(snapshot.message, contains('уже собранный sing-box профиль'));
+    expect(snapshot.message, contains('Обнови приложение или профиль доступа'));
   });
 
   test('desktop lane redacts setup errors instead of generic ready text',
