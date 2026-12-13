@@ -1697,10 +1697,16 @@ void main() {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    var samples = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, isNot(anyOf('runtimeEngine.stageManagedProfile', 'runtimeEngine.connect')));
-      return {'phase': 'initialized', 'coreVersion': '1.2.10',
-        'supportsLiveConnect': true, 'canInitialize': false, 'canConnect': true};
+      if (call.method == 'runtimeEngine.liveStats') {
+        return {'available': true, 'counterOrigin': 1, 'uplinkTotalBytes': 80, 'downlinkTotalBytes': ++samples * 1024};
+      }
+      return {'phase': 'running', 'coreVersion': '1.2.10', 'stagedProfileDigest': 'a' * 64,
+        'effectiveProfileDigest': 'a' * 64, 'profileIdentityOrigin': 'windows_service_stage_request_sha256',
+        'supportsLiveConnect': true, 'canInitialize': false, 'canConnect': true, 'coreEgressValidated': true,
+        'hostHealth': 'healthy', 'dnsState': 'healthy', 'uplinkState': 'healthy', 'dnsReady': true};
     });
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1731,12 +1737,18 @@ void main() {
       return opacity;
     }
     final initialOpacity = homeOpacity();
+    final visibleSamples = samples;
+    await tester.pump(const Duration(seconds: 1));
+    expect(samples, greaterThan(visibleSamples), reason: 'a visible graph stays live while another window has focus');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1200));
     await tester.tap(find.text('Настройки'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1200));
+    final offstageSamples = samples;
+    await tester.pump(const Duration(seconds: 2));
+    expect(samples, offstageSamples, reason: 'a hidden dashboard stops polling');
     await tester.tap(find.text('Защита'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 1200));

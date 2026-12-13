@@ -22,43 +22,41 @@ class _DesktopHome extends StatelessWidget {
       return Stack(fit: StackFit.expand, children: [
         Padding(
           padding: EdgeInsets.only(right: split ? side : 0),
-          child: Offstage(
-            offstage: home.locationsOpen && !split,
-            child: ExcludeFocus(
-              excluding: home.locationsOpen && !split,
-              child: ListView(
-                key: const PageStorageKey('desktop-connection'),
-                primary: false,
-                padding: EdgeInsets.all(padding),
-                children: [
-                  if (compact) Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _Header(accessBadge: data.accessBadge, onAccess: home.onOpenAccess,
-                      onNotifications: home.onNotifications, unread: data.notificationsUnread)),
-                  _ConnectionBanner(home: home),
-                  if (home.pendingChanges case final pending?) pending,
-                  if (home.noticeBanner case final notice?) notice,
-                  if (data.phase == ConnectionPhase.error && home.showErrorCard)
-                    _HomeProblem(home: home),
-                  if (home.statistics case final stats?) stats,
-                  if (home.connectionPath case final path?) ...[
-                    const SizedBox(height: 14), path,
-                  ],
-                  if (data.autoWhitelistEnabled case final enabled?)
-                    CheckboxListTile(
-                      key: const ValueKey('home-auto-whitelist'),
-                      title: const Text('Автоматический обход'),
-                      value: enabled, controlAffinity: ListTileControlAffinity.leading,
-                      contentPadding: EdgeInsets.zero,
-                      onChanged: home.onAutoWhitelistChanged == null ? null :
-                          (value) => home.onAutoWhitelistChanged!(value!),
-                    ),
-                  if (!split && !home.locationsOpen) shortcuts,
-                  if (data.tip != null && home.onTip != null)
-                    _TipCard(tip: data.tip!, onTap: home.onTip),
-                  if (data.showAdSlot && home.adSlot != null) home.adSlot!,
+          child: Visibility(
+            visible: !home.locationsOpen || split,
+            maintainState: true,
+            child: ListView(
+              key: const PageStorageKey('desktop-connection'),
+              primary: false,
+              padding: EdgeInsets.all(padding),
+              children: [
+                if (compact) Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _Header(accessBadge: data.accessBadge, onAccess: home.onOpenAccess,
+                    onNotifications: home.onNotifications, unread: data.notificationsUnread)),
+                _ConnectionBanner(home: home),
+                if (home.pendingChanges case final pending?) pending,
+                if (home.noticeBanner case final notice?) notice,
+                if (data.phase == ConnectionPhase.error && home.showErrorCard)
+                  _HomeProblem(home: home),
+                if (home.statistics case final stats?) stats,
+                if (home.connectionPath case final path?) ...[
+                  const SizedBox(height: 14), path,
                 ],
-              ),
+                if (data.autoWhitelistEnabled case final enabled?)
+                  CheckboxListTile(
+                    key: const ValueKey('home-auto-whitelist'),
+                    title: const Text('Автоматический обход'),
+                    value: enabled, controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    onChanged: home.onAutoWhitelistChanged == null ? null :
+                        (value) => home.onAutoWhitelistChanged!(value!),
+                  ),
+                if (!split && !home.locationsOpen) shortcuts,
+                if (data.tip != null && home.onTip != null)
+                  _TipCard(tip: data.tip!, onTap: home.onTip),
+                if (data.showAdSlot && home.adSlot != null) home.adSlot!,
+              ],
             ),
           ),
         ),

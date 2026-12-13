@@ -37,7 +37,9 @@ class _TrafficPanelState extends State<_TrafficPanel> with WidgetsBindingObserve
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _visible = TickerMode.of(context);
+    // On desktop an unfocused window can still be visible beside another app.
+    // Its animations pause, but the live counters must keep updating.
+    _visible = widget.desktop ? Visibility.of(context) : TickerMode.of(context);
     _sync();
   }
 

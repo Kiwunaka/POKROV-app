@@ -243,14 +243,10 @@ class _LazyIndexedStackState extends State<_LazyIndexedStack> {
       fit: StackFit.expand,
       children: [
         for (final entry in _children.indexed)
-          Offstage(
-            offstage: entry.$1 != widget.index,
-            child: ExcludeFocus(excluding: entry.$1 != widget.index, child: TickerMode(
-              enabled: entry.$1 == widget.index,
-              child: RepaintBoundary(
-                child: entry.$2 ?? const SizedBox.shrink(),
-              ),
-            )),
+          Visibility(
+            visible: entry.$1 == widget.index,
+            maintainState: true,
+            child: RepaintBoundary(child: entry.$2 ?? const SizedBox.shrink()),
           ),
       ],
     );
