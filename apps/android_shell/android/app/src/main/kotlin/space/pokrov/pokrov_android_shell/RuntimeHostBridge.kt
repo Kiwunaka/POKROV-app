@@ -111,6 +111,11 @@ class RuntimeHostBridge(
 
     init {
         AndroidOperationalRuntime.start(activity)
+        // The first initialization also needs the system roots. Load them in
+        // parallel with Flutter startup. Initialization still waits for the
+        // current trust-store generation before using it.
+        val context = activity.applicationContext
+        hostTaskScope.execute { AndroidSystemCertificates.prepare(context) }
     }
 
     fun close() {
