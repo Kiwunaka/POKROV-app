@@ -17,19 +17,20 @@ import '../../observability/release_health_baseline.dart';
 import 'support_mode.dart';
 
 enum PokrovFirstProviderQaAvailabilityReason {
-  ready, pendingAbsent, unsupportedPlatform, unsupportedBootstrapper, unconfigured,
+  ready, pendingAbsent, unsupportedPlatform, managedWindowsDns, unsupportedBootstrapper, unconfigured,
   disposed, runtimeBusy, protectionRetained, vpnRunning, connectionPending,
   appScope, explicitRouting, localDpiEnabled, warpEnabled, attemptConsumed,
 }
 
 String _firstProviderQaAvailabilityLabel(PokrovFirstProviderQaAvailabilityReason reason) => switch (reason) {
-  PokrovFirstProviderQaAvailabilityReason.ready => 'Условия кнопки проверки соблюдены',
-  PokrovFirstProviderQaAvailabilityReason.pendingAbsent => 'Нет принятого ожидающего допуска',
+  PokrovFirstProviderQaAvailabilityReason.ready => 'Можно начать проверку',
+  PokrovFirstProviderQaAvailabilityReason.pendingAbsent => 'Нет приглашения на проверку',
   PokrovFirstProviderQaAvailabilityReason.unsupportedPlatform => 'Проверка доступна в Windows и Android',
+  PokrovFirstProviderQaAvailabilityReason.managedWindowsDns => 'В Windows используется DNS от POKROV. Проверка SmartDNS недоступна',
   PokrovFirstProviderQaAvailabilityReason.unsupportedBootstrapper => 'Этот источник профиля не поддерживает проверку',
   PokrovFirstProviderQaAvailabilityReason.unconfigured => 'Ключи проверки или каталог не настроены',
   PokrovFirstProviderQaAvailabilityReason.disposed => 'Текущий экран подключения закрыт',
-  PokrovFirstProviderQaAvailabilityReason.runtimeBusy => 'Выполняется действие подключения',
+  PokrovFirstProviderQaAvailabilityReason.runtimeBusy => 'Дождись завершения текущего действия',
   PokrovFirstProviderQaAvailabilityReason.protectionRetained => 'Предыдущее подключение требует внимания',
   PokrovFirstProviderQaAvailabilityReason.vpnRunning => 'VPN уже включён',
   PokrovFirstProviderQaAvailabilityReason.connectionPending => 'Подключение ещё выполняется',
@@ -37,7 +38,7 @@ String _firstProviderQaAvailabilityLabel(PokrovFirstProviderQaAvailabilityReason
   PokrovFirstProviderQaAvailabilityReason.explicitRouting => 'Выбраны отдельные правила маршрутизации',
   PokrovFirstProviderQaAvailabilityReason.localDpiEnabled => 'Включён прямой доступ к сервисам',
   PokrovFirstProviderQaAvailabilityReason.warpEnabled => 'Включён WARP',
-  PokrovFirstProviderQaAvailabilityReason.attemptConsumed => 'Попытка этого допуска уже начата',
+  PokrovFirstProviderQaAvailabilityReason.attemptConsumed => 'Проверка по этому приглашению уже запущена',
 };
 
 bool pokrovWindowsCrashCollectionAllowed({

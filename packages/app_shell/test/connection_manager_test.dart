@@ -2241,7 +2241,7 @@ void main() {
     expect(find.byKey(const ValueKey('diagnostics-first-provider-qa-start')), findsNothing);
   });
 
-  testWidgets('production pinned pending QA admission exposes the Diagnostics card without starting', (tester) async {
+  testWidgets('production pinned pending QA admission reflects Windows DNS ownership without starting', (tester) async {
     const admissionId = '1234567890abcdef1234567890abcdef';
     var httpCalls = 0;
     var claimClicks = 0;
@@ -2271,9 +2271,11 @@ void main() {
       await tester.runAsync(manager.refresh);
       expect(manager.snapshot?.phase, RuntimePhase.initialized);
       expect(manager.snapshot?.coreVersion, '1.2.12');
-      expect(manager.firstProviderQaAdmissionId, admissionId);
+      expect(manager.firstProviderQaAdmissionId, windowsOwnedDnsConfigured ? isNull : admissionId);
       expect(manager.firstProviderQaAvailability,
-          (pendingPresent: true, reason: PokrovFirstProviderQaAvailabilityReason.ready));
+          (pendingPresent: true, reason: windowsOwnedDnsConfigured
+              ? PokrovFirstProviderQaAvailabilityReason.managedWindowsDns
+              : PokrovFirstProviderQaAvailabilityReason.ready));
       final report = PokrovDiagnosticsPresenter.fromRuntime(
         hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel,
         snapshot: manager.snapshot, statusLabel: 'idle', warpState: 'disabled', now: DateTime.now().toUtc(),
@@ -2294,22 +2296,27 @@ void main() {
       await tester.pump();
       await _openTechnicalDiagnostics(tester);
       final card = find.byKey(const ValueKey('diagnostics-first-provider-qa'));
-      expect(card, findsOneWidget);
-      await tester.ensureVisible(card);
       final start = find.byKey(const ValueKey('diagnostics-first-provider-qa-start'));
-      expect(start, findsOneWidget);
-      expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
+      if (windowsOwnedDnsConfigured) {
+        expect(card, findsNothing);
+        expect(start, findsNothing);
+      } else {
+        expect(card, findsOneWidget);
+        await tester.ensureVisible(card);
+        expect(start, findsOneWidget);
+        expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
+      }
       final details = find.byKey(const ValueKey('diagnostics-first-provider-qa-details'));
       await tester.ensureVisible(details);
       await tester.tap(find.descendant(of: details, matching: find.text('Технические сведения')));
       await tester.pumpAndSettle();
       expect(find.text('Допуск в приложении: да'), findsOneWidget);
-      expect(find.textContaining('(ready)'), findsOneWidget);
+      expect(find.textContaining(windowsOwnedDnsConfigured ? 'DNS от POKROV' : '(ready)'), findsOneWidget);
       account.updateSubscriptionInfo(ClientSubscriptionInfo.fromJson({'lane': 'paid', 'access_state': 'paid_unlimited'}));
       await tester.tap(find.byKey(const ValueKey('diagnostics-refresh-action')));
       await tester.pumpAndSettle();
       expect(find.text('Допуск в приложении: нет'), findsOneWidget);
-      expect(find.textContaining('(pendingAbsent)'), findsOneWidget,
+      expect(find.textContaining(windowsOwnedDnsConfigured ? '(managedWindowsDns)' : '(pendingAbsent)'), findsOneWidget,
           reason: 'normal Diagnostics refresh reads current eligibility instead of the initial open value');
       expect(claimClicks, 0);
       expect(httpCalls, 0);

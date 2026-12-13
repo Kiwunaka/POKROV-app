@@ -920,7 +920,8 @@ class ConnectionManager extends ChangeNotifier {
   ({String? admissionId, bool pendingPresent, PokrovFirstProviderQaAvailabilityReason reason}) _firstProviderQaEligibility() {
     final id = _subscriptionInfo?.firstProviderQaAdmissionId;
     final preferences = _clientExperience.routingPreferences;
-    final reason = _usesOwnedWindowsDns || !const {HostPlatform.android, HostPlatform.windows}.contains(_appContext.hostPlatform) ? PokrovFirstProviderQaAvailabilityReason.unsupportedPlatform
+    final reason = _usesOwnedWindowsDns ? PokrovFirstProviderQaAvailabilityReason.managedWindowsDns
+        : !const {HostPlatform.android, HostPlatform.windows}.contains(_appContext.hostPlatform) ? PokrovFirstProviderQaAvailabilityReason.unsupportedPlatform
         : _bootstrapper is! AppFirstRuntimeBootstrapper ? PokrovFirstProviderQaAvailabilityReason.unsupportedBootstrapper
         : !(_bootstrapper as AppFirstRuntimeBootstrapper).firstProviderQaConfigured ? PokrovFirstProviderQaAvailabilityReason.unconfigured
         : _disposed ? PokrovFirstProviderQaAvailabilityReason.disposed
