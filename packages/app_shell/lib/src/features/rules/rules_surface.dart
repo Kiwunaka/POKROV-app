@@ -1415,6 +1415,7 @@ class _SelectedAppCandidateRow extends StatelessWidget {
       selected: selected,
       label: displayLabel,
       value: selected ? 'Уже выбрано' : 'Не выбрано',
+      onTap: onTap,
       hint: onTap == null
           ? null
           : selected

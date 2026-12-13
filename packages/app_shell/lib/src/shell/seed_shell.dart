@@ -609,6 +609,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   /// Tab that a full-screen page (country, route) returns to.
   int _pageReturnIndex = 0;
   FocusNode? _pageOrigin;
+  final _allCountriesButton = FocusNode(debugLabel: 'Все страны');
   bool get _desktop => _useDesktopLayout(widget.appContext.hostPlatform);
   TelevisionPlatform? get _television => widget.appContext.television;
   _RuleTarget? _ruleTarget;
@@ -1888,6 +1889,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   @override
   void dispose() {
+    _allCountriesButton.dispose();
     if (_hasPushBridge || _windowsNotices) _pushChannel.setMethodCallHandler(null);
     _notificationsRefreshTimer?.cancel();
     _notificationsRefreshTimer = null;
@@ -4604,6 +4606,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onCancelPairingCode: _cancelDevicePairingCode,
           ),
       (context) => _LocationsSection(
+            allCountriesButton: _allCountriesButton,
             onShowAll: _desktop && _selectedIndex == SeedTab.protection.index
                 ? protectionIntents.openLocations : null,
             activeNode: connectionPresentation.isVerified ? _activeNodeCode : '',

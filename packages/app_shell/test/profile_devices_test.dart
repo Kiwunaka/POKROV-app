@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pokrov_app_shell/app_shell.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
@@ -31,6 +32,11 @@ void main() {
 
     final revoke = find.byKey(const ValueKey('profile-device-revoke-other'));
     await tester.ensureVisible(revoke);
+    await tester.tap(revoke);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('profile-device-revoke-confirm')), findsNothing);
     await tester.tap(revoke);
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('profile-device-revoke-approve')));

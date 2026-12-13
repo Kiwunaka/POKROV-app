@@ -72,6 +72,7 @@ class _PokrovPressableState extends State<PokrovPressable> {
         _setPressed(false);
       },
       child: GestureDetector(
+        excludeFromSemantics: true,
         onTapDown: (_) => _setPressed(true),
         onTapUp: (_) => _setPressed(false),
         onTapCancel: () => _setPressed(false),

@@ -94,8 +94,25 @@ class _SidePane extends StatefulWidget {
 }
 
 class _SidePaneState extends State<_SidePane> {
+  final _pickerFocus = FocusScopeNode();
   Widget? _picker;
   Widget? _shortcuts;
+
+  @override
+  void didUpdateWidget(_SidePane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.picker != null && oldWidget.picker == null && _picker != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.picker != null) _pickerFocus.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _pickerFocus.dispose();
+    super.dispose();
+  }
 
   Widget _pane(Widget? child, bool active) => Offstage(
     offstage: !active,
@@ -108,7 +125,7 @@ class _SidePaneState extends State<_SidePane> {
   Widget build(BuildContext context) {
     final open = widget.picker != null;
     if (open) {
-      _picker = FocusScope(autofocus: true, child: widget.picker!);
+      _picker = FocusScope(node: _pickerFocus, autofocus: true, child: widget.picker!);
     } else {
       _shortcuts = widget.shortcuts;
     }

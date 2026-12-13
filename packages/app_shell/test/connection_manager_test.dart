@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, SemanticsAction, SemanticsActionEvent;
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/test/test_flutter_secure_storage_platform.dart';
@@ -2637,7 +2637,8 @@ void main() {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     final experience = _CatalogPickerExperience();
-    await tester.pumpWidget(MaterialApp(theme: ui.pokrovUiTheme(), home: PokrovSeedShell(
+    final theme = ui.pokrovUiTheme().copyWith(platform: TargetPlatform.windows);
+    await tester.pumpWidget(MaterialApp(theme: theme, home: PokrovSeedShell(
       appContext: buildSeedAppContext(hostPlatform: HostPlatform.windows),
       bootstrapper: bootstrapper, firstLaunchStore: _FirstLaunchStore(), clientExperienceStore: experience,
       themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
@@ -2651,12 +2652,16 @@ void main() {
     final search = find.byKey(const ValueKey('country-search'));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(search, findsNothing, reason: 'Escape also closes the panel before the search field receives focus');
-    await tester.tap(all, kind: PointerDeviceKind.mouse);
+    expect(search, findsNothing);
+    final opener = tester.widget<TextButton>(all).focusNode!;
+    opener.requestFocus();
     await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
     await tester.enterText(search, 'Поль');
     await tester.pumpAndSettle();
-    for (final width in [960.0, 720.0, 1600.0, 1280.0]) {
+    for (final width in [960.0, 720.0, 1600.0, 1280.0, 720.0]) {
       tester.view.physicalSize = Size(width, 720);
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(search).controller!.text, 'Поль');
@@ -2668,6 +2673,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(search, findsNothing);
     expect(all, findsOneWidget);
+    expect(opener.hasFocus, isTrue, reason: 'Escape returns focus to the opener even in a single pane');
+    tester.view.physicalSize = const Size(1280, 720);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('nav-settings')), kind: PointerDeviceKind.mouse);
     await tester.pumpAndSettle();
     final settings = find.byKey(const ValueKey('settings-search'));
@@ -3056,7 +3064,14 @@ void main() {
     await tester.enterText(search, 'Яндекс');
     await tester.pumpAndSettle();
     for (final id in [disk, music]) {
-      await tester.tap(find.byKey(ValueKey('rules-selected-app-option-$id')));
+      final option = find.byKey(ValueKey('rules-selected-app-option-$id'));
+      if (id == disk) {
+        tester.binding.platformDispatcher.onSemanticsActionEvent!(SemanticsActionEvent(
+          type: SemanticsAction.tap, nodeId: tester.getSemantics(option).id, viewId: tester.view.viewId,
+        ));
+      } else {
+        await tester.tap(option);
+      }
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(search).controller!.text, 'Яндекс');
     }

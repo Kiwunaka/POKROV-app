@@ -69,6 +69,7 @@ ThemeData pokrovUiTheme({Brightness brightness = Brightness.light, PokrovSeason?
       surface: dark ? const Color(0xFF161D1A) : PokrovColors.surface,
     ),
     splashFactory: InkRipple.splashFactory,
+    focusColor: dark ? const Color(0x4470F4BF) : const Color(0x32009263),
   );
   return base.copyWith(
     textTheme: base.textTheme.apply(fontFamily: pokrovFontFamily),

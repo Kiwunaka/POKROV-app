@@ -132,13 +132,14 @@ void main() {
   });
 
   testWidgets('home stays readable at 200% text', (tester) async {
+    PokrovTab? destination;
     await _pump(tester, Column(children: [
       Expanded(child: HomeScreen(
         data: HomeViewData(phase: ConnectionPhase.off, tiles: _tiles(), autoWhitelistEnabled: true),
         onToggle: _noop, onOpenStatus: _noop, onOpenAccess: _noop, onEditTiles: _noop,
         onAutoWhitelistChanged: (_) {},
       )),
-      PokrovTabBar(current: PokrovTab.protection, onSelect: (_) {}),
+      PokrovTabBar(current: PokrovTab.protection, onSelect: (tab) => destination = tab),
     ]), textScale: 2);
     expect(tester.takeException(), isNull);
     final label = find.descendant(of: find.byType(PokrovConnectButton), matching: find.text('Подключить'));
@@ -155,6 +156,11 @@ void main() {
       final tabLabel = find.descendant(of: find.byType(PokrovTabBar), matching: find.text(tab));
       expect(tester.renderObject<RenderParagraph>(tabLabel).didExceedMaxLines, isFalse, reason: '$tab must not be clipped');
     }
+    final help = tester.getSemantics(find.byKey(const ValueKey('nav-help')));
+    tester.binding.platformDispatcher.onSemanticsActionEvent!(SemanticsActionEvent(
+      type: SemanticsAction.tap, nodeId: help.id, viewId: tester.view.viewId,
+    ));
+    expect(destination, PokrovTab.help);
   });
 
   testWidgets('status sheet on and off', (tester) async {

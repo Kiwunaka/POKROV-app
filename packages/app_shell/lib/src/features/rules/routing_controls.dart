@@ -814,10 +814,10 @@ class _RoutingToggleRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Switch.adaptive(
+                ExcludeFocus(child: Switch.adaptive(
                   value: value,
                   onChanged: enabled ? onChanged : null,
-                ),
+                )),
               ],
             ),
           ),

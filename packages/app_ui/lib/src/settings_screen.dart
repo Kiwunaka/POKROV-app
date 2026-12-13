@@ -71,6 +71,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           KeyedSubtree(key: _searchKey, child: TextField(
             key: const ValueKey('settings-search'),
             controller: _query,
+            style: TextStyle(color: pokrovColor(context, PokrovColors.ink), fontWeight: FontWeight.w500),
             onChanged: (_) => setState(() {}),
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
@@ -96,6 +97,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             color: Colors.transparent,
             child: ListTile(
             selected: group == current,
+            selectedColor: pokrovColor(context, PokrovColors.accentDeep),
             selectedTileColor: pokrovColor(context, PokrovColors.accentSoft),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             title: Text(group), trailing: const Icon(Icons.chevron_right_rounded),

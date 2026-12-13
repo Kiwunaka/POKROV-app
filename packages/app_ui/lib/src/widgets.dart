@@ -57,7 +57,8 @@ class PokrovCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: pokrovColor(context, borderColor)),
       ),
-      child: child,
+      // Row focus and pressed feedback must paint above the card fill.
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 }

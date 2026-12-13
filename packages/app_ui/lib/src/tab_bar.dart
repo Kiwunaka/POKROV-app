@@ -29,7 +29,7 @@ class PokrovTabBar extends StatelessWidget {
           color: pokrovColor(context, PokrovColors.surface),
           border: Border(top: BorderSide(color: pokrovColor(context, PokrovColors.line))),
         ),
-        child: Row(
+        child: Material(type: MaterialType.transparency, child: Row(
           children: [
             for (final (tab, label, icon, activeIcon) in pokrovTabs)
               Expanded(
@@ -38,10 +38,11 @@ class PokrovTabBar extends StatelessWidget {
                   selected: tab == current,
                   button: true,
                   label: label,
+                  onTap: () => onSelect(tab),
                   excludeSemantics: true,
-                  child: InkResponse(
+                  child: InkWell(
                     onTap: () => onSelect(tab),
-                    radius: 36,
+                    borderRadius: BorderRadius.circular(14),
                     child: Padding(
                       padding: EdgeInsets.symmetric(horizontal: 3),
                       child: ConstrainedBox(
@@ -83,7 +84,7 @@ class PokrovTabBar extends StatelessWidget {
                 ),
               ),
           ],
-        ),
+        )),
       ),
     );
   }

@@ -98,15 +98,19 @@ class _StartScreenState extends State<StartScreen> with SingleTickerProviderStat
                   SizedBox(height: 10),
                   SecondaryButton(key: ValueKey('first-launch-returning-user'), label: 'У меня есть код', onPressed: widget.onHaveCode),
                   SizedBox(height: 16),
-                  if (widget.showPrivacyNotice) GestureDetector(
+                  if (widget.showPrivacyNotice) InkWell(
                     onTap: widget.onPrivacy,
-                    child: Text.rich(
-                      TextSpan(
-                        text: 'Историю сайтов не собираем. Для диагностики видим IP и оператора, храним до 72 часов. ',
-                        children: [if (widget.onPrivacy != null) TextSpan(text: 'Подробнее', style: TextStyle(color: pokrovColor(context, PokrovColors.accent), fontWeight: FontWeight.w600))],
-                      ),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, height: 1.45, color: pokrovColor(context, PokrovColors.muted)),
+                    borderRadius: BorderRadius.circular(14),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Center(child: Text.rich(
+                        TextSpan(
+                          text: 'Историю сайтов не собираем. Для диагностики видим IP и оператора, храним до 72 часов. ',
+                          children: [if (widget.onPrivacy != null) TextSpan(text: 'Подробнее', style: TextStyle(color: pokrovColor(context, PokrovColors.accent), fontWeight: FontWeight.w600))],
+                        ),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, height: 1.45, color: pokrovColor(context, PokrovColors.muted)),
+                      )),
                     ),
                   ),
                 ],

@@ -3,6 +3,7 @@ part of pokrov_app_shell;
 class _LocationsSection extends StatefulWidget {
   const _LocationsSection({
     this.onShowAll,
+    required this.allCountriesButton,
     required this.activeNode,
     required this.pending,
     required this.appContext,
@@ -38,6 +39,7 @@ class _LocationsSection extends StatefulWidget {
   final SeedAppContext appContext;
   final PokrovInterfaceMode interfaceMode;
   final VoidCallback? onShowAll;
+  final FocusNode allCountriesButton;
   final String activeNode;
   final bool pending;
 
@@ -318,6 +320,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
             if (country.cities.any((city) => city.code == node)) country.code.toUpperCase(),
       };
       return ui.QuickCountries(data: data, recent: recent,
+        openFocus: widget.allCountriesButton,
         onOpen: show, connected: widget.activeNode.isNotEmpty,
         onAuto: widget.nodePreferenceBusy ? null : widget.onAutomaticLocationSelected,
         onSelect: widget.nodePreferenceBusy ? null : widget.onPreferredCountrySelected);

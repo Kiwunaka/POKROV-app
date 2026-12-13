@@ -437,7 +437,6 @@ class _DevicesSheetState extends State<_DevicesSheet> {
     if (device.current) return;
     final outcome = await showDialog<_DeviceOutcome>(
       context: context,
-      barrierDismissible: false,
       builder: (context) => _RemoveDeviceDialog(
         device: device,
         onRemove: widget.onRevokeDevice,
@@ -508,12 +507,10 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Введи одноразовый код на новом устройстве. Он действует 10 минут.',
-                            style:
-                                Theme.of(context).textTheme.bodySmall?.copyWith(
-                                      color: tokens.muted,
-                                      height: 1.35,
-                                    ),
+                            'Введи код на новом устройстве в течение 10 минут.',
+                            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: tokens.ink, height: 1.35, fontWeight: FontWeight.w500,
+                            ),
                           ),
                           const SizedBox(height: 10),
                           OutlinedButton.icon(
@@ -659,7 +656,10 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                         ),
                         const SizedBox(height: 10),
                       ],
-                      if (list.full) const Text('Все места заняты. Чтобы освободить место, выбери старое устройство.'),
+                      if (list.full) Text(
+                        'Все места заняты. Чтобы освободить место, выбери старое устройство.',
+                        style: TextStyle(color: tokens.ink, fontWeight: FontWeight.w500),
+                      ),
                       for (final device in items)
                         _DeviceRow(
                           key: ValueKey('profile-device-${device.id}'),
@@ -793,6 +793,10 @@ class _RemoveDeviceDialogState extends State<_RemoveDeviceDialog> {
       canPop: !_busy,
       child: AlertDialog(
         key: const ValueKey('profile-device-revoke-confirm'),
+        backgroundColor: tokens.surface,
+        contentTextStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          color: tokens.ink, fontWeight: FontWeight.w500,
+        ),
         scrollable: true,
         title: Text(_checking ? 'Проверь результат' : needsCode ? 'Подтверди отвязку' : 'Отвязать «$name»?'),
         content: Column(
@@ -867,11 +871,16 @@ class _DeviceRow extends StatelessWidget {
     };
     final lastSeen = _formatClientDate(device.lastSeen);
     final name = device.label.trim();
+    final title = name.isEmpty || name == 'Current device' ? platform : name;
+    final subtitle = [
+      if (title != platform) platform,
+      if (lastSeen.isNotEmpty) 'Последняя активность · $lastSeen',
+    ].join(' · ');
     final action = device.current ? null : TextButton(
       key: ValueKey('profile-device-revoke-${device.id}'),
       onPressed: onRevoke,
       style: TextButton.styleFrom(foregroundColor: tokens.danger, minimumSize: const Size(48, 48)),
-      child: const Text('Отвязать'),
+      child: Text('Отвязать', semanticsLabel: 'Отвязать «$title»'),
     );
     return LayoutBuilder(builder: (context, constraints) {
       final narrow = constraints.maxWidth < 360 || MediaQuery.textScalerOf(context).scale(14) > 18;
@@ -886,13 +895,12 @@ class _DeviceRow extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(name.isEmpty || name == 'Current device' ? platform : name,
+            Text(title,
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(color: tokens.ink, fontWeight: FontWeight.w600)),
             if (device.current) Text('Это устройство', style: TextStyle(color: tokens.accent, fontWeight: FontWeight.w600)),
-            Text([
-              if (name.isNotEmpty && name != 'Current device' && name != platform) platform,
-              if (lastSeen.isNotEmpty) 'Последняя активность · $lastSeen',
-            ].join(' · '), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: tokens.muted, height: 1.35)),
+            if (subtitle.isNotEmpty) Text(subtitle, style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: tokens.muted, height: 1.35, fontWeight: FontWeight.w500,
+            )),
             if (narrow && action != null) action,
           ])),
           if (!narrow && action != null) action,

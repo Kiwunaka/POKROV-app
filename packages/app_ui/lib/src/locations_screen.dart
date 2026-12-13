@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'connection_picker.dart';
@@ -60,18 +61,17 @@ class LocationsScreen extends StatelessWidget {
             key: ValueKey('locations-auto-section'),
             selected: auto,
             button: true,
-            child: InkWell(
-              onTap: onAuto,
-              borderRadius: BorderRadius.circular(PokrovRadii.card),
-              child: AnimatedContainer(
-                duration: PokrovMotion.quick,
-                padding: EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: auto ? pokrovColor(context, PokrovColors.accentWash) : pokrovColor(context, PokrovColors.surface),
-                  borderRadius: BorderRadius.circular(PokrovRadii.card),
-                  border: Border.all(color: auto ? pokrovColor(context, PokrovColors.accent) : pokrovColor(context, PokrovColors.line), width: 2),
-                ),
-                child: Row(
+            child: Material(
+              color: pokrovColor(context, auto ? PokrovColors.accentWash : PokrovColors.surface),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(PokrovRadii.card),
+                side: BorderSide(color: pokrovColor(context, auto ? PokrovColors.accent : PokrovColors.line), width: 2),
+              ),
+              animationDuration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : PokrovMotion.quick,
+              child: InkWell(
+                onTap: onAuto,
+                borderRadius: BorderRadius.circular(PokrovRadii.card),
+                child: Padding(padding: const EdgeInsets.all(18), child: Row(
                   children: [
                     IconSquare(icon: Icons.bolt_rounded, size: 48, background: pokrovColor(context, PokrovColors.accent), color: pokrovOnAccent(context)),
                     SizedBox(width: 14),
@@ -86,7 +86,7 @@ class LocationsScreen extends StatelessWidget {
                     ),
                     SelectionCheck(visible: auto),
                   ],
-                ),
+                )),
               ),
             ),
           ),
@@ -114,13 +114,14 @@ class LocationsScreen extends StatelessWidget {
 /// handlers as the full picker. A refresh never selects a country.
 class QuickCountries extends StatelessWidget {
   const QuickCountries({super.key, required this.data, required this.recent,
-    required this.onAuto, required this.onOpen, required this.onSelect,
+    required this.onAuto, required this.onOpen, this.openFocus, required this.onSelect,
     required this.connected});
 
   final LocationsViewData data;
   final Set<String> recent;
   final VoidCallback? onAuto;
   final VoidCallback onOpen;
+  final FocusNode? openFocus;
   final ValueChanged<String>? onSelect;
   final bool connected;
 
@@ -133,7 +134,7 @@ class QuickCountries extends StatelessWidget {
       Row(children: [
         Expanded(child: Text('Страна', style: pokrovTextStyle(context, PokrovText.heading),
           textScaler: pokrovTitleScaler(context))),
-        TextButton(onPressed: onOpen, key: const ValueKey('all-countries'), child: const Row(
+        TextButton(focusNode: openFocus, onPressed: onOpen, key: const ValueKey('all-countries'), child: const Row(
           mainAxisSize: MainAxisSize.min, children: [Text('Все страны'), Icon(Icons.chevron_right_rounded, size: 20)])),
       ]),
       _CountryRow(selected: data.selectedCode == null, onTap: onAuto),
@@ -175,10 +176,16 @@ class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMix
   Widget build(BuildContext context) {
     super.build(context);
     final data = widget.data;
-    final query = _query.text.trim().toLowerCase();
+    final empty = _query.text.isEmpty;
+    final searching = _query.text.trim().isNotEmpty;
     final selected = data.selectedCode;
-    final countries = data.countries.where((c) =>
-        c.name.toLowerCase().contains(query) || c.code.toLowerCase() == query).toList();
+    List<CountryOption> matches(String text) {
+      final query = text.trim().toLowerCase();
+      if (query.isEmpty) return data.countries;
+      return data.countries.where((c) =>
+          c.name.toLowerCase().contains(query) || c.code.toLowerCase() == query).toList();
+    }
+    final countries = matches(_query.text);
     final many = MediaQuery.textScalerOf(context).scale(16) > 20;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (widget.protocol != null && !data.countries.any((c) => c.code == selected))
@@ -188,18 +195,25 @@ class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMix
         child: Text(notice, style: pokrovTextStyle(context, PokrovText.caption))),
       Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: TextField(
         key: const ValueKey('country-search'), controller: _query,
-        onChanged: (_) => setState(() {}),
+        autofocus: Theme.of(context).platform == TargetPlatform.windows,
+        style: TextStyle(color: pokrovColor(context, PokrovColors.ink), fontWeight: FontWeight.w500),
+        onChanged: (text) {
+          // The field paints each keystroke. Rebuild the list only if its contents change.
+          if (empty != text.isEmpty || searching != text.trim().isNotEmpty || !listEquals(countries, matches(text))) {
+            setState(() {});
+          }
+        },
         textInputAction: TextInputAction.search,
         decoration: InputDecoration(
           hintText: 'Найти страну', prefixIcon: const Icon(Icons.search_rounded),
-          suffixIcon: _query.text.isEmpty ? null : IconButton(
+          suffixIcon: empty ? null : IconButton(
             tooltip: 'Очистить поиск', icon: const Icon(Icons.close_rounded),
             onPressed: () => setState(_query.clear)),
           filled: true, fillColor: pokrovColor(context, PokrovColors.chip),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
         ),
       )),
-      if (countries.isEmpty && query.isNotEmpty)
+      if (countries.isEmpty && searching)
         const Text('Такой страны нет в списке. Проверь название или очисти поиск.'),
       if (countries.isNotEmpty) PokrovCard(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -265,11 +279,12 @@ class _CountryRow extends StatelessWidget {
     return Semantics(
       key: ValueKey(c == null ? 'quick-auto' : 'locations-country-${c.code}'),
       selected: selected, button: true, enabled: onTap != null,
-      child: Material(
-        color: selected ? pokrovColor(context, PokrovColors.accentSoft) : Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(onTap: onTap, child: Container(
+      child: Ink(
+        decoration: selected ? BoxDecoration(
+          color: pokrovColor(context, PokrovColors.accentSoft),
+          borderRadius: BorderRadius.circular(14),
+        ) : null,
+        child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(14), child: Container(
           constraints: const BoxConstraints(minHeight: 50),
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
           child: Row(children: [
@@ -306,7 +321,9 @@ class _ServerStatusRow extends StatelessWidget {
       child: InkWell(
         key: ValueKey('location-server-${server.code}'),
         onTap: server.onTap,
-        child: Padding(
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.fromLTRB(12, 8, 2, 8),
           child: Row(
             children: [

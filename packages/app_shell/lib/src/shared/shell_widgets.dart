@@ -68,7 +68,7 @@ class _SectionCard extends StatelessWidget {
             ],
             if (child != null) ...[
               SizedBox(height: lines.isEmpty ? 12 : 14),
-              child!,
+              Material(type: MaterialType.transparency, child: child!),
             ],
           ],
         ),
@@ -93,7 +93,7 @@ class _SeedBackdrop extends StatelessWidget {
           end: Alignment.bottomCenter,
         ),
       ),
-      child: Stack(children: [child]),
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 }
