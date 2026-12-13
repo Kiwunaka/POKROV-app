@@ -1323,6 +1323,27 @@ class ConnectionManager extends ChangeNotifier {
 
   Future<RuntimeLiveStats> readLiveStats() => _withRuntimeActionTimeout(
       'protectionLiveStats', _runtimeEngine.liveStats);
+
+  Future<void> _recordTrafficBeforeReplacement(int generation) async {
+    // Home stops polling while hidden. Read the outgoing counters once,
+    // before native replacement discards the old counter origin.
+    final sessionStart = trafficSession.started;
+    if (sessionStart == null || _runtimeSnapshot?.phase != RuntimePhase.running) return;
+    try {
+      final totals = await _connectionCoordinator.runWithTimeout(
+        'trafficBeforeReplacement', _runtimeEngine.liveStats,
+        ownerGeneration: generation, timeout: const Duration(milliseconds: 100),
+      );
+      if (trafficSession.started != sessionStart) return;
+      trafficSession.record(totals, DateTime.now());
+    } on ConnectionOperationSuperseded {
+      rethrow;
+    } on Object {
+      // Missing statistics must not prevent a route change.
+    }
+    trafficSession.pause(DateTime.now());
+  }
+
   Future<RuntimeSnapshot?> applyTransportAdmission(
       TransportAdmission admission) async {
     final native =
@@ -2030,6 +2051,7 @@ class ConnectionManager extends ChangeNotifier {
             ownerGeneration: generation);
     _publish();
     try {
+      await _recordTrafficBeforeReplacement(generation);
       var current = await runOwnedRuntimeAction(
         'trustedWifiDisconnect',
         _runtimeEngine.disconnect,
@@ -2172,6 +2194,7 @@ class ConnectionManager extends ChangeNotifier {
       }
       onStep?.call(_ProtectionRepairStep.stopOldConnection);
       if (current.phase == RuntimePhase.running || current.connectionPending) {
+        await _recordTrafficBeforeReplacement(generation);
         current = await runOwnedRuntimeAction(
           'repairDisconnect',
           _runtimeEngine.disconnect,
@@ -4801,6 +4824,7 @@ class ConnectionManager extends ChangeNotifier {
                 : ConnectionTransitionIntent.disconnect;
           });
         }
+        if (reconnectAfterDisconnect) await _recordTrafficBeforeReplacement(generation);
         var current = await runOwnedRuntimeAction(
           'disconnect',
           _runtimeEngine.disconnect,
@@ -6503,6 +6527,7 @@ class ConnectionManager extends ChangeNotifier {
             return;
           }
         }
+        await _recordTrafficBeforeReplacement(generation);
         try {
           current = await _withRuntimeActionTimeout('replaceManagedProfile',
               () => _stageManagedProfileWithLeaseBinding(prepared, replaceProtected: true), ownerGeneration: generation);

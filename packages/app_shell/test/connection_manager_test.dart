@@ -1121,9 +1121,9 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
         applied: true, effectiveAt: 'next_connect', fallbackUsed: true);
   }
 
+  RuntimeLiveStats traffic = const RuntimeLiveStats.unavailable();
   @override
-  Future<RuntimeLiveStats> liveStats() async =>
-      const RuntimeLiveStats.unavailable();
+  Future<RuntimeLiveStats> liveStats() async => traffic;
   @override
   Future<RuntimePushToken> pushToken() async =>
       const RuntimePushToken.unavailable();
@@ -8103,6 +8103,29 @@ void main() {
     expect(runtime.handoffCalls, 1);
     expect(runtime.calls, isNot(contains('disconnect')));
     expect(manager.status.phase, ConnectionPhase.actionRequired);
+  });
+
+  test('a server change includes traffic received while the dashboard was hidden', () async {
+    final runtime = _Runtime()..supportsCandidates = true;
+    final manager = _manager(runtime, _Bootstrapper(catalog: true));
+    addTearDown(manager.dispose);
+    await manager.connect();
+    final session = manager.trafficSession;
+    final started = session.started;
+    expect(started, isNotNull);
+    RuntimeLiveStats totals(int origin, int mb) => RuntimeLiveStats(
+      available: true, counterOrigin: origin, uplinkTotalBytes: 0,
+      downlinkTotalBytes: mb * 1024 * 1024, counterState: RuntimeTrafficCounterState.available);
+    session.record(totals(1, 800), DateTime.now());
+    runtime.traffic = totals(1, 920);
+    await manager.reconnect();
+    expect(runtime.handoffCalls, 1);
+    session.record(totals(2, 30), DateTime.now());
+    expect(session.bytes, 950 * 1024 * 1024);
+    expect(session.started, started);
+    expect(session.rates.last.down, isNull);
+    await manager.disconnect();
+    expect(session.bytes, isNull);
   });
 
   test('healthy catalog reconnect and repair cancellation retain protection until explicit off', () async {
