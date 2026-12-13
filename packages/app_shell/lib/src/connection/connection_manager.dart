@@ -723,7 +723,9 @@ class ConnectionManager extends ChangeNotifier {
         snapshot != null && snapshot.protectionRetained &&
         snapshot.supportsLiveConnect && !snapshot.connectionPending &&
         snapshot.phase != RuntimePhase.running && snapshot.phase != RuntimePhase.artifactMissing &&
-        snapshot.lastFailureKind == 'transition_guard_active';
+        (snapshot.lastFailureKind == 'transition_guard_active' ||
+            (snapshot.lastFailureKind == 'transition_guard_failed' &&
+                snapshot.phase == RuntimePhase.configStaged && snapshot.stagedProfileDigest != null));
   }
 
   TransportCandidateCatalog? get transportCatalog => _transportCatalog;
@@ -5270,7 +5272,6 @@ class ConnectionManager extends ChangeNotifier {
         final stagedDigest = current.stagedProfileDigest;
         current = await activate();
         if (_appContext.hostPlatform == HostPlatform.windows &&
-            cacheInputs.routeMode == RouteMode.allExceptRu &&
             actionIntent == ConnectionTransitionIntent.connect && qa == null &&
             !_disposed && _connectionCoordinator.ownsOperation(generation) &&
             profileRevision == _managedProfileRevision && !_accessDenialPending &&
@@ -5278,7 +5279,9 @@ class ConnectionManager extends ChangeNotifier {
             current.supportsLiveConnect && !current.connectionPending &&
             current.phase == RuntimePhase.configStaged &&
             stagedDigest != null && current.stagedProfileDigest == stagedDigest &&
-            const {'core_start_failed', 'network_context_unavailable'}.contains(current.lastFailureKind)) {
+            ((current.lastFailureKind == 'transition_guard_failed' && current.protectionRetained) ||
+                (cacheInputs.routeMode == RouteMode.allExceptRu &&
+                    const {'core_start_failed', 'network_context_unavailable'}.contains(current.lastFailureKind)))) {
           // Windows confirmed rollback and retained this profile. Retry once
           // under the same deadline and keep any native transition guard.
           diagnostic?.recordRuntime(current);
@@ -5289,6 +5292,20 @@ class ConnectionManager extends ChangeNotifier {
         }
         _finishAndroidVpnPermission(current);
         diagnostic?.recordRuntime(current);
+        if (_appContext.hostPlatform == HostPlatform.windows && current.lastFailureKind == 'transition_guard_failed') {
+          // A local guard refusal says nothing about reachability of the chosen exit.
+          // Replacing its profile here would hide the failure behind a digest mismatch.
+          final code = OperationalFailureMapper.connection(current.lastFailureKind);
+          _finishConnectionDiagnostic('failed', errorCode: code);
+          _update(() {
+            _runtimeSnapshot = current;
+            _activePhase = ConnectionPhase.actionRequired;
+            _runtimeHeadline = _connectionFailureMessage = current.message;
+          });
+          unawaited(_reportClientRuntimeError(code, failureKind: 'transition_guard_failed',
+              failureOperation: 'core_connect'));
+          return;
+        }
         if (current.lastFailureKind == 'vpn_permission_denied') {
           diagnostic?.complete('unknown');
           diagnostic?.enter(ConnectionDiagnosticStage.permission);

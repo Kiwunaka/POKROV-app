@@ -810,6 +810,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
   String? failedHandoffProtocol;
   bool declineNextHandoff = false;
   bool failFirstActivation = false;
+  int guardFailures = 0;
   String activationFailureKind = 'core_egress_timeout';
   String periodicFailureKind = 'core_egress_probe_failed';
   RuntimeProfileSource? profileSource;
@@ -993,7 +994,9 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
         smartAccessRuntimeControlVersion: smartAccessRuntimeControlVersion,
         protectionRetained: restoredHandoffGuard || (guardPeriodicEgressFailure && warpEgressFailure),
         canInitialize: phase == RuntimePhase.artifactReady || coreInitializationPending,
-        canConnect: phase.index >= RuntimePhase.configStaged.index,
+        // The Windows bridge clears canConnect on a rejected command even
+        // when the same staged profile remains available for another Start.
+        canConnect: phase.index >= RuntimePhase.configStaged.index && !(guardFailures > 0 && restoredHandoffGuard),
         message: statusMessage,
         connectionPending: connectionPending,
         lastStopReason: lastStopReason,
@@ -1101,6 +1104,11 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
   Future<RuntimeSnapshot> connect() {
     _request = 'request-${++connectCalls}';
     if (connectFailure != null) return Future.error(connectFailure!);
+    if (guardFailures > 0) {
+      restoredHandoffGuard = connectCalls <= guardFailures;
+      restoredGuardFailureKind = 'transition_guard_failed';
+      if (restoredHandoffGuard) return mutate('connect', RuntimePhase.configStaged);
+    }
     return mutate('connect', failFirstActivation && connectCalls == 1
         ? RuntimePhase.configStaged : RuntimePhase.running);
   }
@@ -7238,6 +7246,33 @@ void main() {
     expect(runtime.calls, isNot(contains('disconnect')));
     expect(manager.status.phase, ConnectionPhase.connected);
   });
+
+  for (final failures in [1, 2]) {
+    test('Windows keeps the staged route after $failures network guard refusals', () async {
+      final runtime = _Runtime(hostPlatform: HostPlatform.windows)
+        ..supportsCandidates = true
+        ..guardFailures = failures
+        ..profileDigest = 'a' * 64;
+      final manager = _manager(runtime, _Bootstrapper(catalog: true),
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed,
+          experienceStore: _CatalogPickerExperience(routeMode: RouteMode.fullTunnel));
+      addTearDown(manager.dispose);
+      await manager.connect();
+      await Future<void>.delayed(Duration.zero);
+      expect(runtime.connectCalls, 2);
+      expect(runtime.stagedPayloads, hasLength(1));
+      expect(runtime.handoffCalls, 0);
+      expect(runtime.calls, isNot(contains('disconnect')));
+      expect(manager.status.phase, failures == 1 ? ConnectionPhase.connected : ConnectionPhase.actionRequired);
+      if (failures == 2) {
+        expect(manager.snapshot?.lastFailureKind, 'transition_guard_failed');
+        expect(manager.retainsProtection, isTrue);
+        await manager.connect();
+        expect(runtime.handoffCalls, 0);
+        expect(manager.status.phase, ConnectionPhase.connected);
+      }
+    });
+  }
 
   test('Windows Russia Direct retries a rolled-back start under the same staged profile', () async {
     final runtime = _Runtime(hostPlatform: HostPlatform.windows)
