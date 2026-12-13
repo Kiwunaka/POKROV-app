@@ -109,34 +109,42 @@ class _RewardsHubSheetState extends State<_RewardsHubSheet> {
     final result = _wheelResult;
     return ui.BonusesScreen(
       data: ui.BonusesViewData(
-        total: history.isEmpty ? '—' : '+' + total.toString(),
-        totalCaption: history.isEmpty ? 'История пока пуста' : 'дней в истории',
-        breakdown: 'Подтверждённые бонусы',
+        total: total > 0 ? '+$total' : '',
+        totalCaption: history.isEmpty ? 'История пока пуста' : total > 0 ? 'Начислено дней' : 'История бонусов',
+        breakdown: history.isEmpty ? 'Здесь появятся твои награды.' : 'По последним начислениям',
         notice: result != null ? result.rewardKind == 'discount' && result.discountPct > 0
             ? 'Скидка ' + result.discountPct.toString() + '% на продление'
-            : result.rewardDays > 0 ? 'Добавлено: ' + ruDays(result.rewardDays) : 'Результат сохранён в истории.'
+            : result.rewardDays > 0 ? 'Добавили ${ruDays(result.rewardDays)} к подписке' : 'Результат сохранён в истории.'
             : busy ? 'Обновляем бонусы…' : null,
         items: [
           if (summary != null) ui.BonusItem(id: 'telegram', title: 'Telegram',
             subtitle: summary.channelBonusClaimed ? 'Бонус получен' : _telegramBonusHomeLabel(summary),
             state: summary.channelBonusClaimed ? ui.BonusState.done : ui.BonusState.available),
           ui.BonusItem(id: 'referral', title: 'Пригласить друга',
-            subtitle: paidRequired ? 'Откроется после первой оплаты' : 'Поделиться приглашением',
+            subtitle: 'Другу ${ruDays(PlatformProductFacts.referralFriendDays)}, тебе ${ruDays(PlatformProductFacts.referralReferrerDays)}. '
+                '${paidRequired ? "Условия" : "Условия и ссылка"}',
             state: paidRequired ? ui.BonusState.locked : ui.BonusState.available),
-          if (wheel.isVisible) ui.BonusItem(id: 'wheel', title: 'Рулетка',
-            subtitle: paidRequired ? 'После первой оплаты' : wheel.availabilityText,
+          if (wheel.isVisible) ui.BonusItem(id: 'wheel', title: wheel.canRun && !paidRequired ? 'Крутить колесо' : 'Рулетка',
+            subtitle: paidRequired ? 'Нужна действующая платная подписка'
+                : wheel.canRun && wheel.cooldownHours > 0
+                    ? 'Одна попытка раз в ${ruDays(wheel.cooldownHours ~/ 24)}'
+                    : wheel.availabilityText,
             state: !paidRequired && wheel.canRun ? ui.BonusState.available : ui.BonusState.locked,
             actionable: !paidRequired && wheel.canRun && !busy),
-          if (calendar.isVisible) ui.BonusItem(id: 'calendar', title: 'Календарь',
-            subtitle: calendar.availabilityText,
-            state: calendar.canRun ? ui.BonusState.available : ui.BonusState.locked,
+          if (calendar.isVisible) ui.BonusItem(id: 'calendar',
+            title: calendar.canRun ? 'Отметить день' : 'Календарь активности',
+            subtitle: calendar.state == 'checked_in_today' ? 'Сегодня уже отмечено'
+                : calendar.canRun ? 'За 7 дней подряд добавим день к подписке'
+                    : paidRequired ? 'Нужна действующая платная подписка' : calendar.availabilityText,
+            state: calendar.state == 'checked_in_today' ? ui.BonusState.done
+                : calendar.canRun ? ui.BonusState.available : ui.BonusState.locked,
             actionable: calendar.canRun && !busy),
           if (summary?.promoSlots.visibleForPlacement('rewards').isNotEmpty ?? false)
             const ui.BonusItem(id: 'promos', title: 'Акции', subtitle: 'Предложения для тебя', state: ui.BonusState.available),
           const ui.BonusItem(id: 'history', title: 'История бонусов', subtitle: 'Все начисления', state: ui.BonusState.available),
         ],
         achievements: [for (final item in summary?.achievementItems ?? const <AppFirstAchievementItem>[])
-          ui.Achievement(item.title, earned: item.unlocked)],
+          ui.Achievement(item.title, earned: item.unlocked, description: item.description)],
       ),
       onBack: () => Navigator.of(context).maybePop(),
       onRefresh: busy ? null : () => unawaited(_refresh()),
@@ -496,15 +504,17 @@ class _RewardsReferralCardState extends State<_RewardsReferralCard> {
             ? ''
             : 'https://t.me/pokrov_vpnbot?start=ref_$code';
     final shareLink = _safeReferralShareHref(referralShareLink);
+    final days = widget.referralSummary.bonusDays > 0
+        ? widget.referralSummary.bonusDays
+        : PlatformProductFacts.referralReferrerDays;
     return Container(
       key: const ValueKey('rewards-referral-card'),
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        // Reward feature wears the reward tint — warning amber means trouble.
-        color: p.reward.withValues(alpha: 0.10),
+        color: p.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: p.reward.withValues(alpha: 0.20)),
+        border: Border.all(color: p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -513,39 +523,95 @@ class _RewardsReferralCardState extends State<_RewardsReferralCard> {
             children: [
               Icon(Icons.group_add_outlined, color: p.accent),
               const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Пригласить друга',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            color: p.ink,
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                    Text(
-                      widget.paidRequired
-                          ? 'Откроется после первой оплаты.'
-                          : widget.referralSummary.bonusDays > 0
-                              ? '+${ruDays(widget.referralSummary.bonusDays)} после первой оплаты друга · приглашений: ${widget.referralSummary.count}'
-                              : 'Приглашений: ${widget.referralSummary.count}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: p.muted,
-                          ),
-                    ),
-                  ],
-                ),
-              ),
+              Expanded(child: Text('Пригласить друга',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(color: p.ink, fontWeight: FontWeight.w700))),
             ],
           ),
+          const SizedBox(height: 10),
+          Text(
+            'Пусть друг откроет ссылку и нажмёт «Старт» до первой покупки. '
+            'После первой оплаты он получит ${ruDays(PlatformProductFacts.referralFriendDays)}.\n\n'
+            'Тебе добавим ${ruDays(days)} после проверки, не раньше чем через '
+            '${PlatformProductFacts.referralHoldHours} часа после оплаты. '
+            'При возврате платежа бонусы отменяются.',
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: p.ink, height: 1.45, fontWeight: FontWeight.w500),
+          ),
+          if (widget.paidRequired || shareLink == null) ...[
+            const SizedBox(height: 12),
+            Container(
+              key: const ValueKey('rewards-referral-unavailable'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: p.surface.withValues(alpha: 0.72),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: p.line),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    widget.paidRequired
+                        ? Icons.lock_outline_rounded
+                        : Icons.sync_rounded,
+                    color: p.muted,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.paidRequired
+                          ? 'Чтобы пригласить друга из приложения, нужна действующая платная подписка.'
+                          : 'Ссылка пока не загрузилась. Закрой это окно и обнови бонусы.',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: p.muted,
+                            height: 1.3,
+                          ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (!widget.paidRequired && shareLink != null) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  key: const ValueKey('rewards-referral-share-action'),
+                  onPressed: () => widget.onOpenHandoff('download', Uri.https('t.me', '/share/url', {
+                    'url': shareLink.toString(),
+                    'text': 'Приглашаю в POKROV VPN',
+                  }).toString()),
+                  icon: const Icon(Icons.ios_share_rounded),
+                  label: const Text('Поделиться'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('rewards-referral-copy-action'),
+                  onPressed: () async {
+                    try {
+                      await Clipboard.setData(ClipboardData(text: shareLink.toString()));
+                      if (mounted) _flashCopied();
+                    } on PlatformException {
+                      if (context.mounted) showPokrovSnack(context, 'Не удалось скопировать ссылку. Нажми «Поделиться».');
+                    }
+                  },
+                  icon: _copyMorphIcon(
+                    copied: _linkCopied,
+                    idleIcon: Icons.link_rounded,
+                  ),
+                  label: Text(_linkCopied ? 'Скопировано' : 'Скопировать ссылку'),
+                ),
+              ],
+            ),
+          ],
           if (widget.referralSummary.conversion.invited > 0 ||
               widget.referralSummary.history.isNotEmpty) ...[
             const SizedBox(height: 12),
             Divider(height: 1, color: p.line),
             const SizedBox(height: 12),
             Text(
-              'Конверсия',
+              'Твои приглашения',
               style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     color: p.ink,
                     fontWeight: FontWeight.w700,
@@ -622,71 +688,6 @@ class _RewardsReferralCardState extends State<_RewardsReferralCard> {
                   ),
             ),
           ],
-          if (widget.paidRequired || shareLink == null) ...[
-            const SizedBox(height: 12),
-            Container(
-              key: const ValueKey('rewards-referral-unavailable'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: p.surface.withValues(alpha: 0.72),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: p.line),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    widget.paidRequired
-                        ? Icons.lock_outline_rounded
-                        : Icons.sync_rounded,
-                    color: p.muted,
-                    size: 19,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.paidRequired
-                          ? 'Ссылка появится автоматически после первой оплаты.'
-                          : 'Ссылка пока не готова. Нажми «Обновить сводку».',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: p.muted,
-                            height: 1.3,
-                          ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (!widget.paidRequired && shareLink != null) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  key: const ValueKey('rewards-referral-share-action'),
-                  onPressed: () =>
-                      widget.onOpenHandoff('download', shareLink.toString()),
-                  icon: const Icon(Icons.ios_share_rounded),
-                  label: const Text('Пригласить'),
-                ),
-                OutlinedButton.icon(
-                  key: const ValueKey('rewards-referral-copy-action'),
-                  onPressed: () {
-                    Clipboard.setData(
-                      ClipboardData(text: shareLink.toString()),
-                    );
-                    _flashCopied();
-                  },
-                  icon: _copyMorphIcon(
-                    copied: _linkCopied,
-                    idleIcon: Icons.link_rounded,
-                  ),
-                  label: const Text('Скопировать ссылку'),
-                ),
-              ],
-            ),
-          ],
         ],
       ),
     );
@@ -738,6 +739,8 @@ String _referralStatusLabel(String value) => switch (value) {
       'paid' => 'Оплата подтверждена',
       'rewarded' => 'Бонус начислен',
       'review' => 'Требует проверки',
+      'rejected' => 'Бонус не одобрен',
+      'reversed' => 'Платёж возвращён',
       _ => 'Перешёл по приглашению',
     };
 
@@ -746,6 +749,7 @@ IconData _referralStatusIcon(String value) => switch (value) {
       'paid' || 'hold' => Icons.payments_outlined,
       'activated' => Icons.person_add_alt_1_rounded,
       'review' => Icons.schedule_rounded,
+      'rejected' || 'reversed' => Icons.info_outline_rounded,
       _ => Icons.link_rounded,
     };
 

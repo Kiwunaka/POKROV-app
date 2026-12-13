@@ -282,10 +282,11 @@ class BonusItem {
 }
 
 class Achievement {
-  const Achievement(this.label, {required this.earned});
+  const Achievement(this.label, {required this.earned, this.description = ''});
 
   final String label;
   final bool earned;
+  final String description;
 }
 
 class BonusesViewData {

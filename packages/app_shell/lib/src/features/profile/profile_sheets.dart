@@ -630,7 +630,8 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                       child: Text(
                         'Пока нет устройств.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: tokens.muted,
+                              color: tokens.ink,
+                              fontWeight: FontWeight.w600,
                             ),
                       ),
                     );

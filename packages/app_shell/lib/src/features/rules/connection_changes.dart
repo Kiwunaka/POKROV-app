@@ -157,18 +157,23 @@ extension ConnectionChanges on ConnectionManager {
     return 'Настройки сохранены. VPN не подключён';
   }
 
-  String get _settingsFailureHint => switch (_handoffIssue) {
-    'API-011' => 'Сервер ещё готовит подключение. Попробуй чуть позже.',
-    'catalog_unavailable' => 'Не удалось обновить список серверов. Проверь интернет и повтори попытку.',
-    'request_timeout' => 'Сервер не ответил вовремя. Попробуй ещё раз.',
-    'runtime_busy' => 'POKROV ещё проверял соединение. Повтори попытку.',
-    'network_context_unavailable' => 'Не удалось определить сеть. Проверь интернет и повтори попытку.',
-    'profile_identity_mismatch' => 'Не удалось подтвердить новые настройки. Попробуй ещё раз.',
-    'smart_access_lease_read_unconfirmed' || 'smart_access_restriction_ack_unconfirmed' ||
-        'smart_access_restriction_read_unconfirmed' => 'Не удалось проверить правила доступа. Повтори попытку.',
-    'protected_handoff_unavailable' => 'Не удалось безопасно переключить соединение. Попробуй ещё раз.',
-    _ => 'Попробуй ещё раз или выбери другой сервер.',
-  };
+  String get _settingsFailureHint {
+    if (!presentation.isVerified && _runtimeSnapshot?.lastFailureKind == 'core_egress_dns_failed') {
+      return 'VPN не смог найти адрес проверочного сайта. Подключись снова или выбери другую страну.';
+    }
+    return switch (_handoffIssue) {
+      'API-011' => 'Сервер ещё готовит подключение. Попробуй чуть позже.',
+      'catalog_unavailable' => 'Не удалось обновить список серверов. Проверь интернет и повтори попытку.',
+      'request_timeout' => 'Сервер не ответил вовремя. Попробуй ещё раз.',
+      'runtime_busy' => 'POKROV ещё проверял соединение. Повтори попытку.',
+      'network_context_unavailable' => 'Не удалось определить сеть. Проверь интернет и повтори попытку.',
+      'profile_identity_mismatch' => 'Не удалось подтвердить новые настройки. Попробуй ещё раз.',
+      'smart_access_lease_read_unconfirmed' || 'smart_access_restriction_ack_unconfirmed' ||
+          'smart_access_restriction_read_unconfirmed' => 'Не удалось проверить правила доступа. Повтори попытку.',
+      'protected_handoff_unavailable' => 'Не удалось безопасно переключить соединение. Попробуй ещё раз.',
+      _ => 'Попробуй ещё раз или выбери другой сервер.',
+    };
+  }
 
   String? _rememberWorking() {
     if (!_managedProfileDirty && presentation.isVerified && !_runtimeBusy && !_settingsFailed) {
@@ -324,8 +329,7 @@ extension ConnectionChanges on ConnectionManager {
   }
 
   Future<bool> applyPendingSettings() async {
-    final next = _pendingSettings ??
-        (_settingsFailed && _runtimeSnapshot?.phase == RuntimePhase.running ? _savedSettings : null);
+    final next = _pendingSettings ?? (_settingsFailed ? _savedSettings : null);
     if (next == null) return false;
     return _applySelection(next);
   }
@@ -343,6 +347,7 @@ extension ConnectionChanges on ConnectionManager {
     final original = _rememberWorking();
     final previous = _savedSettings;
     final wasConnected = _runtimeSnapshot?.phase == RuntimePhase.running;
+    final retrySaved = _settingsFailed && !hasPendingSettings;
     _update(() {
       _applyingSettings = true;
       _restoringSettings = restore;
@@ -386,7 +391,7 @@ extension ConnectionChanges on ConnectionManager {
       if (!listEquals(previous.apps, next.apps)) _recordAndroidSelectedAppCount();
       _invalidateQuickSettingsProfile();
       _queueClientExperienceWrite();
-      if (!wasConnected && !restore) {
+      if (!wasConnected && !restore && !retrySaved) {
         _update(() => _runtimeHeadline = 'Настройки сохранены. Они вступят в силу при подключении.');
         if (!previous.sameLocation(next)) unawaited(refreshTransportCatalog(force: true));
         return true;
@@ -552,6 +557,8 @@ extension _SettingsPresentation on _PokrovSeedShellState {
     final applying = manager._applyingSettings;
     if (draft == null && !failed && !applying) return null;
     final running = _runtimeSnapshot?.phase == RuntimePhase.running;
+    // The main power button releases retained protection. A retry must keep it in place.
+    final retrySaved = failed && (rules || sheet != null || manager.presentation.primaryActionIsDisconnect);
     final busy = applying || _runtimeBusy || _nodePreferenceBusy || _warpPolicyBusy;
     final saved = manager._savedSettings;
     final from = (failed || applying) && working != null && draft == null ? working : saved;
@@ -598,7 +605,7 @@ extension _SettingsPresentation on _PokrovSeedShellState {
           const SizedBox(height: 10),
           if (needsApps && !applying)
             FilledButton(onPressed: busy ? null : _pickAndroidApps, child: const Text('Выбрать приложения'))
-          else if (draft != null || running || applying)
+          else if (draft != null || running || retrySaved || applying)
             FilledButton(
               key: ValueKey(sheet != null
                   ? 'profile-local-dpi-apply'

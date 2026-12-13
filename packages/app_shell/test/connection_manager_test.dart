@@ -1287,13 +1287,13 @@ class _CalendarBootstrapper extends _Bootstrapper implements AppFirstBonusAction
   int checkIns = 0;
 
   AppFirstBonusSummary get summary => AppFirstBonusSummary(
-    referralCount: 0, referralCode: '', referralBonusDays: 0, streakMonths: 0,
+    referralCount: 0, referralCode: 'SWAZTEST', referralBonusDays: 10, streakMonths: 0,
     lastWheelSpin: '', channelBonusPremiumDays: 0, channelBonusClaimedAt: '',
     openingBonusPremiumDays: 0, openingBonusClaimed: false, channelUsername: '',
     tierKey: '', tierPercent: 0, paidReferrals: 0, nextTierKey: '', nextTierAt: null,
     rewardAccess: const AppFirstRewardAccess(eligible: true, state: 'paid', reason: '', message: ''),
     calendarState: AppFirstBonusFeatureState(ok: true, enabled: true,
-      state: claimed ? 'cooldown' : 'ready', featureFlag: 'BONUS_CALENDAR_ENABLED',
+      state: claimed ? 'checked_in_today' : 'ready', featureFlag: 'BONUS_CALENDAR_ENABLED',
       featureFlagEnabled: true, actionEndpoint: '/api/bonuses/calendar/checkin',
       lastActionAt: '', streakMonths: 0, actionAllowed: !claimed),
     historyItems: claimed ? const [AppFirstBonusHistoryItem(kind: 'days', source: 'calendar',
@@ -2401,6 +2401,7 @@ void main() {
 
   testWidgets('calendar check-in updates the open bonuses screen after completion', (tester) async {
     final bootstrapper = _CalendarBootstrapper();
+    final opened = <Uri>[];
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (_) async =>
@@ -2418,6 +2419,7 @@ void main() {
       appContext: buildSeedAppContext(hostPlatform: HostPlatform.windows),
       bootstrapper: bootstrapper, firstLaunchStore: _FirstLaunchStore(),
       clientExperienceStore: _ExperienceStore(), themeMode: ThemeMode.light,
+      handoffLauncher: (uri) async { opened.add(uri); return true; },
       onThemeModeChanged: (_) {},
     )));
     await tester.pumpAndSettle();
@@ -2429,7 +2431,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ui.BonusesScreen), findsOneWidget);
     expect(find.text('История пока пуста'), findsOneWidget);
-    await tester.tap(find.text('Календарь'));
+    await tester.tap(find.text('Отметить день'));
     await tester.pump();
     expect(bootstrapper.checkIns, 1);
     expect(find.text('Обновляем бонусы…'), findsOneWidget);
@@ -2441,7 +2443,15 @@ void main() {
     final calendar = tester.widget<ui.BonusesScreen>(find.byType(ui.BonusesScreen))
         .data.items.singleWhere((item) => item.id == 'calendar');
     expect(calendar.actionable, isFalse);
+    expect(calendar.state, ui.BonusState.done);
     expect(find.text('Обновляем бонусы…'), findsNothing);
+    await tester.tap(find.text('Пригласить друга'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('72 часа'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('rewards-referral-share-action')));
+    await tester.pumpAndSettle();
+    expect(opened.single.path, '/share/url');
+    expect(opened.single.queryParameters['url'], 'https://t.me/pokrov_vpnbot?start=ref_SWAZTEST');
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
@@ -8378,6 +8388,34 @@ void main() {
     await manager.readSnapshot();
     expect(manager.presentation.isVerified, isFalse, reason: 'a different profile cannot inherit that proof');
     expect(runtime.calls, isNot(contains('disconnect')));
+  });
+
+  test('Windows can retry the saved country under protection without disconnecting', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows);
+    final account = _Bootstrapper();
+    final manager = _manager(runtime, account,
+        authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+    addTearDown(manager.dispose);
+    await manager.connect();
+    final started = manager.trafficSession.started;
+    runtime
+      ..failHandoff = true
+      ..restoredHandoffGuard = true
+      ..restoredGuardFailureKind = 'core_egress_dns_failed';
+    await manager.chooseCountry('PL');
+    expect(manager.canRestoreWorkingSettings, isTrue);
+    expect(manager.snapshot?.phase, RuntimePhase.configStaged, reason: manager.headline);
+    expect(manager.presentation.primaryActionIsDisconnect, isTrue);
+    runtime.failHandoff = false;
+    final beforeRetry = runtime.handoffCalls;
+    final retry = manager.applyPendingSettings();
+    expect(await manager.applyPendingSettings(), isFalse);
+    expect(await retry, isTrue);
+    expect(runtime.handoffCalls, beforeRetry + 1);
+    expect(account.requestedCountries.last, 'PL');
+    expect(runtime.calls, isNot(contains('disconnect')));
+    expect(manager.trafficSession.started, started);
+    expect(manager.canRestoreWorkingSettings, isFalse);
   });
 
   test('connection draft restores only a verified selection for the current account', () async {
