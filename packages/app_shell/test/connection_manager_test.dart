@@ -1685,6 +1685,66 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('a restored tunnel keeps its speed result on resume until the route changes', (tester) async {
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var active = 'a' * 64;
+    var tests = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'runtimeEngine.connectionSpeedTest') {
+        tests++;
+        expect(call.arguments['profileDigest'], active);
+        return jsonEncode({'latency_ms': 123, 'download_mbps': 27, 'upload_mbps': 16});
+      }
+      return {'phase': 'running', 'supportsLiveConnect': true, 'canInitialize': false, 'canConnect': true,
+        'stagedProfileDigest': active, 'effectiveProfileDigest': active,
+        'profileIdentityOrigin': 'android_private_stage_request_sha256',
+        'hostHealth': 'healthy', 'dnsState': 'healthy', 'uplinkState': 'healthy',
+        'dns_ready': true, 'core_egress_validated': true};
+    });
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      messenger.setMockMethodCallHandler(channel, null);
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    await tester.pumpWidget(MaterialApp(home: PokrovSeedShell(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      bootstrapper: _Bootstrapper(), firstLaunchStore: _FirstLaunchStore(),
+      clientExperienceStore: _CatalogPickerExperience(routeMode: RouteMode.allExceptRu),
+      themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.byKey(const ValueKey('toggle-session-stats')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final measure = find.byKey(const ValueKey('home-speed-test'));
+    expect(measure, findsOneWidget);
+    expect(tests, 0);
+    await tester.ensureVisible(measure);
+    await tester.tap(measure);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final result = find.text('123 мс');
+    expect(result, findsOneWidget);
+    Future<void> resume() async {
+      (tester.state(find.byType(PokrovSeedShell)) as WidgetsBindingObserver)
+          .didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    await resume();
+    expect(result, findsOneWidget);
+    active = 'b' * 64;
+    await resume();
+    expect(result, findsNothing);
+    expect(tests, 1);
+  });
+
   testWidgets('rejected session keeps the paid healthy tunnel and reusable native profile', (tester) async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

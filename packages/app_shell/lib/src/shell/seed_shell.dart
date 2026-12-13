@@ -311,7 +311,11 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   bool _subscriptionReadFailed = false;
   void _onConnectionChanged() {
     if (!mounted) return;
-    _connectionSpeed.syncRoute();
+    // A resume or country-list read temporarily hides the controls. Compare
+    // the measured route with the returned snapshot, not with that busy state.
+    if (!_runtimeBusy || _connectionManager._runtimeIntent != ConnectionTransitionIntent.none) {
+      _connectionSpeed.syncRoute();
+    }
     final wasVerified = _verifiedConnection;
     _verifiedConnection = _connectionPresentation.isVerified;
     if (!wasVerified && _verifiedConnection && !_accountSessionChanging &&

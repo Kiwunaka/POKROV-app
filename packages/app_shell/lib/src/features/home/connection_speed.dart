@@ -11,12 +11,17 @@ extension on _PokrovSeedShellState {
     final engine = _connectionManager._runtimeEngine;
     final snapshot = _runtimeSnapshot;
     final profile = snapshot?.effectiveProfileDigest;
+    // At cold start the next profile still needs preparing. A verified tunnel
+    // can already be running with the same profile the service has staged.
+    final restored = _clientExperienceLoaded && _managedProfileRevision == 0 &&
+        _connectionManager.attemptId == 0 && snapshot?.profileIdentityOrigin != null &&
+        profile == snapshot?.stagedProfileDigest;
     if (engine is! MobileArtifactRuntimeEngine ||
         !const {HostPlatform.android, HostPlatform.windows}
             .contains(engine.hostPlatform) ||
         !const {RouteMode.fullTunnel, RouteMode.allExceptRu}
             .contains(_selectedRouteMode) ||
-        _managedProfileDirty ||
+        (_managedProfileDirty && !restored) ||
         _runtimeBusy ||
         !_connectionPresentation.isVerified ||
         snapshot?.coreEgressValidated != true ||
@@ -62,13 +67,14 @@ class _ConnectionSpeedController extends ChangeNotifier {
   Future<void> start() async {
     final route = readRoute();
     if (route == null || running) return;
+    _lastRoute = route;
     running = true;
     message = null;
     notifyListeners();
     try {
       final result = await route.engine.measureConnectionSpeed(route.profile);
       if (_disposed) return;
-      if (readRoute() != route) {
+      if (_lastRoute != route) {
         message = 'Подключение изменилось. Запусти замер ещё раз.';
       } else if (result == null) {
         message = 'Не удалось измерить скорость. Проверь соединение и повтори тест.';
