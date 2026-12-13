@@ -187,6 +187,7 @@ class AndroidRuntimeStateTest {
         AndroidRuntimeState.markDegraded("protected_handoff_failed", "protected replacement failed")
         AndroidRuntimeState.markStopRequested(stopReason = "user_requested")
         assertEquals("protected_handoff_failed", AndroidRuntimeState.snapshot()["last_failure_kind"])
+        assertEquals("running", AndroidRuntimeState.snapshot()["phase"])
 
         AndroidRuntimeState.markStopped(
             message = "POKROV выключен на этом устройстве.",
@@ -631,6 +632,8 @@ class AndroidRuntimeStateTest {
         assertEquals("running", snapshot["phase"])
         assertEquals(null, snapshot["stagedConfigPath"])
         AndroidRuntimeState.markStopRequested(stopReason = "quick_settings")
+        assertEquals("running", AndroidRuntimeState.snapshot()["phase"])
+        AndroidRuntimeState.markStopped("VPN выключен.", stopReason = "user_requested")
 
         snapshot = AndroidRuntimeState.snapshot()
         assertEquals("initialized", snapshot["phase"])

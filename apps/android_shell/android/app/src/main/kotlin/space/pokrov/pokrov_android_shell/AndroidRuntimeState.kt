@@ -493,7 +493,11 @@ internal object AndroidRuntimeState {
         if (stopReason == "user_requested") AndroidForegroundNetworkEligibility.explicitStop()
         activeProfileDigest = null
         connectionPending = false
+        // ACTION_STOP only queues teardown. While the TUN still exists, the
+        // client waits for markStopped instead of reporting an early stop and
+        // rediscovering the same live tunnel on the next service snapshot.
         phase = when {
+            phase == AndroidRuntimePhase.RUNNING -> AndroidRuntimePhase.RUNNING
             stagedConfigPath != null -> AndroidRuntimePhase.CONFIG_STAGED
             environment != null -> AndroidRuntimePhase.INITIALIZED
             else -> AndroidRuntimePhase.ARTIFACT_MISSING
