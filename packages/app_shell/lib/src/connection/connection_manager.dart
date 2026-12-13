@@ -259,15 +259,20 @@ class ConnectionManager extends ChangeNotifier {
     if ((_appContext.hostPlatform == HostPlatform.android ||
         _appContext.hostPlatform == HostPlatform.windows) && !_runtimeBusy) {
       try {
-        await _runRuntimeAction(() async {
-          final current = await _withRuntimeActionTimeout('snapshot', _runtimeEngine.snapshot);
+        // Opening the list only observes the running connection. The operation
+        // generation fences commands, and a newer observation wins over this one.
+        final previous = _runtimeSnapshot;
+        final current = await _withRuntimeActionTimeout('snapshot', _runtimeEngine.snapshot);
+        if (_disposed || _runtimeBusy) return false;
+        if (identical(previous, _runtimeSnapshot)) {
           if (!retainsProtection && !current.protectionRetained && !current.connectionPending &&
               current.canInitialize && (current.phase == RuntimePhase.artifactReady ||
                   current.phase == RuntimePhase.configStaged && current.coreVersion == null)) {
-            return _withRuntimeActionTimeout('initialize', _runtimeEngine.initialize);
+            await _runRuntimeAction(() => _withRuntimeActionTimeout('initialize', _runtimeEngine.initialize));
+          } else {
+            _update(() => _runtimeSnapshot = current);
           }
-          return current;
-        });
+        }
       } on Object {
         return false;
       }

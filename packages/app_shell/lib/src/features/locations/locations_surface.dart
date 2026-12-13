@@ -20,6 +20,7 @@ class _LocationsSection extends StatefulWidget {
     required this.hasOrdinaryTransportCatalog,
     required this.locationsCatalog,
     required this.locationsCatalogBusy,
+    required this.readingStatus,
     required this.locationsCatalogError,
     required this.locationsUsingCache,
     required this.locationsCachedAt,
@@ -57,6 +58,7 @@ class _LocationsSection extends StatefulWidget {
   final bool hasOrdinaryTransportCatalog;
   final ClientLocationsCatalog? locationsCatalog;
   final bool locationsCatalogBusy;
+  final bool readingStatus;
   final String? locationsCatalogError;
   final bool locationsUsingCache;
   final String locationsCachedAt;
@@ -332,7 +334,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
             ? _selectedCountryCode : selectedNodeCountry?.toUpperCase(),
         countries: countries,
         notice: widget.locationsCatalogBusy && countries.isEmpty ? 'Загружаем страны…'
-            : widget.nodePreferenceBusy ? 'Проверяем подключение…'
+            : widget.nodePreferenceBusy && !widget.readingStatus ? 'Проверяем подключение…'
             : (widget.locationsCatalogError ?? '').isNotEmpty
                 ? widget.locationsCatalogError
                 : countries.isEmpty ? 'Пока доступен автоматический выбор.'
@@ -358,7 +360,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
       onAuto: widget.nodePreferenceBusy ? null : widget.onAutomaticLocationSelected,
       onSelect: widget.onPreferredCountrySelected,
       onRefresh: widget.onRefreshLocationsCatalog,
-      refreshing: widget.locationsCatalogBusy,
+      refreshing: widget.locationsCatalogBusy || widget.readingStatus,
       onSelectConnection: (!pokrovPrivateClient || pokrovPrivateTools) && protocolAvailable
           ? _selectConnection : null,
       onBack: widget.onBack,

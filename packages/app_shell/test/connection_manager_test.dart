@@ -6369,6 +6369,7 @@ void main() {
   testWidgets('Advanced Locations keeps country Auto and offers admitted manual connections', (tester) async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final nativeMutations = <String>[];
+    Completer<void>? readStatus;
     var nativeSnapshots = 0;
     final features = RuntimeTransportFeature.values.map((feature) => feature.wireName).toList()..sort();
     final naive = TransportCandidate(candidateRef: 'ch:naive_h2', profileRef: 'naive_h2', nodeCode: 'ch',
@@ -6401,7 +6402,10 @@ void main() {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'runtimeEngine.snapshot') nativeSnapshots++;
+      if (call.method == 'runtimeEngine.snapshot') {
+        nativeSnapshots++;
+        if (readStatus != null) await readStatus.future;
+      }
       if (const {'runtimeEngine.initialize', 'runtimeEngine.stageManagedProfile', 'runtimeEngine.connect'}
           .contains(call.method)) nativeMutations.add(call.method);
       return {'phase': 'initialized', 'coreVersion': '1.2.10',
@@ -6496,8 +6500,17 @@ void main() {
         matching: find.text('Исландия')), findsOneWidget);
     expect(nativeMutations, isEmpty);
 
+    readStatus = Completer<void>();
     await _openLocations(tester);
+    final country = find.byKey(const ValueKey('locations-country-IS'));
+    final whileChecking = tester.getCenter(country).dy;
+    final reading = tester.widget<ui.LocationsScreen>(find.byType(ui.LocationsScreen));
+    expect(reading.busy, isFalse, reason: 'observing a ready Core must not disable the existing choices');
+    readStatus.complete();
+    readStatus = null;
     await tester.pumpAndSettle();
+    expect(tester.getCenter(country).dy, whileChecking,
+        reason: 'reading device state must not move the country row under a finger');
     final stalled = Completer<ClientLocationsCatalog>();
     bootstrapper.locationsGate = stalled.future;
     final refresh = find.byKey(const ValueKey('locations-refresh-measurements'));
@@ -6542,6 +6555,23 @@ void main() {
     expect(experience.saved.preferredVariantId, 'ru-spb', reason: 'refresh must never switch a bridge to direct');
     expect(find.textContaining('Выбери сервер заново'), findsOneWidget);
     expect(nativeMutations, isEmpty);
+  });
+
+  test('a late country-list read cannot replace a newer live VPN status', () async {
+    final runtime = _Runtime(heldOperation: 'snapshot', hostPlatform: HostPlatform.windows);
+    final manager = _manager(runtime, _Bootstrapper());
+    addTearDown(manager.dispose);
+    final opening = manager.prepareLocationsTransportCatalog();
+    await runtime.operationEntered.future;
+    runtime.phase = RuntimePhase.running;
+    await manager.readSnapshot();
+    final verified = manager.snapshot;
+    expect(manager.presentation.isVerified, isTrue);
+    runtime.phase = RuntimePhase.artifactReady;
+    runtime.releaseOperation.complete();
+    await opening;
+    expect(manager.snapshot, same(verified));
+    expect(runtime.calls, isNot(contains('initialize')));
   });
 
   test('locations refreshes cached choices after initializing cold Android Core', () async {

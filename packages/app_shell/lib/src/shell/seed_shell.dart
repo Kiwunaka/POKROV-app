@@ -4652,6 +4652,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                 _connectionManager.transportCatalog != null,
             locationsCatalog: _locationsCatalog,
             locationsCatalogBusy: _locationsCatalogBusy,
+            readingStatus: connectionPresentation.experience.phase == ConnectionExperiencePhase.preparing,
             locationsCatalogError: _locationsCatalogError,
             locationsUsingCache: _locationsUsingCache,
             locationsCachedAt: _clientExperience.locationsCachedAt,
