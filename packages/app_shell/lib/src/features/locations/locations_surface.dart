@@ -368,7 +368,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
       onBack: widget.onBack,
       selectedConnectionLabel: whitelist.isNotEmpty ? 'Обход белых списков · ${_whitelistMethod(whitelist).name}'
           : preferredCandidate == null ? null : _locationCandidateProtocol(preferredCandidate),
-      onMtsBridge: const {'mts', 'vk'}.contains(preferredCandidate?.transport) || widget.mtsBridgeRunning
+      onMtsBridge: preferredCandidate?.transport == 'mts' || widget.mtsBridgeRunning
           ? widget.onMtsBridge : null,
       mtsBridgeRunning: widget.mtsBridgeRunning,
     );

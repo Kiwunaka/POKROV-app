@@ -95,14 +95,17 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
       final protocol = text(item['protocol'], refPattern, 32);
       final transport = text(item['transport'], refPattern, 32);
       final protection = text(item['protection'], refPattern, 32);
+      // A cached catalog can still contain the retired VK Calls and Avito rows.
+      if (transport == 'vk' || transport == 'avito') {
+        if (ref == selected) throw const TransportManifestFailure('transport_catalog_incompatible');
+        continue;
+      }
       final supported = switch (protocol) {
         'vless' => (transport == 'tcp' && protection == 'reality') ||
             (const {'grpc', 'xhttp'}.contains(transport) && protection == 'tls') ||
             (transport == 'xhttp' && protection == 'reality') ||
             (transport == 'dnstt' && protection == 'noise') ||
             (transport == 'mts' && protection == 'noise') ||
-            (transport == 'avito' && protection == 'openflux') ||
-            (transport == 'vk' && protection == 'reality') ||
             (rtcRoomProviders.contains(transport) && protection == 'reality' &&
                 profile == '${transport}_vless') ||
             (transport == 'slipstream' && protection == 'tls'),
@@ -122,11 +125,11 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
       if (!const {'tcp', 'udp'}.contains(parameters['network']) ||
           !const {'', 'xtls-rprx-vision'}.contains(parameters['flow'])) throw const FormatException();
       if (transport == 'xhttp' && parameters['flow'] != '') throw const FormatException();
-      if (const {'dnstt', 'slipstream', 'mts', 'avito'}.contains(transport) && (parameters['network'] != 'tcp' ||
+      if (const {'dnstt', 'slipstream', 'mts'}.contains(transport) && (parameters['network'] != 'tcp' ||
           parameters['flow'] != '' || warpMode != null || deliveryId != null)) {
         throw const FormatException();
       }
-      if ((transport == 'vk' || rtcRoomProviders.contains(transport)) && (parameters['network'] != 'tcp' ||
+      if (rtcRoomProviders.contains(transport) && (parameters['network'] != 'tcp' ||
           parameters['flow'] != 'xtls-rprx-vision' || warpMode != null || deliveryId != null)) {
         throw const FormatException();
       }
@@ -165,11 +168,6 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
         final known = HostPlatform.values.where((item) => item.name == name);
         if (known.isEmpty || !platforms.add(known.single)) throw const FormatException();
       }
-      if (transport == 'vk' && (platforms.length != 1 || !platforms.contains(HostPlatform.android) ||
-          _transportReleaseCompare(minimumClientVersion, '2.0.9') < 0 || minimumCore == null ||
-          _transportReleaseCompare(minimumCore as String, '1.2.18') < 0)) {
-        throw const FormatException();
-      }
       final features = <RuntimeTransportFeature>{};
       for (final name in featureNames) {
         final known = RuntimeTransportFeature.values.where((item) => item.wireName == name);
@@ -186,8 +184,6 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
           'xhttp' => RuntimeTransportFeature.xhttp,
           'dnstt' => RuntimeTransportFeature.dnsttVless,
           'mts' => RuntimeTransportFeature.mtsVless,
-          'avito' => RuntimeTransportFeature.avitoVless,
-          'vk' => RuntimeTransportFeature.vkVless,
           'mtslink' || 'ktalk' => RuntimeTransportFeature.roomVless,
           'slipstream' => RuntimeTransportFeature.slipstreamVless,
           _ => RuntimeTransportFeature.reality,
@@ -197,7 +193,7 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
         candidateFeatures.addAll({RuntimeTransportFeature.tls,
           RuntimeTransportFeature.utls, RuntimeTransportFeature.reality});
       }
-      if (transport == 'vk' || rtcRoomProviders.contains(transport)) {
+      if (rtcRoomProviders.contains(transport)) {
         candidateFeatures.addAll({RuntimeTransportFeature.tls,
           RuntimeTransportFeature.utls, RuntimeTransportFeature.reality});
       }

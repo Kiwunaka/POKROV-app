@@ -86,8 +86,8 @@ const _attemptTransports = {
 const _additionalCatalogFeatures = {
   RuntimeTransportFeature.slipstreamVless,
   RuntimeTransportFeature.mtsVless,
-  RuntimeTransportFeature.vkVless,
-  RuntimeTransportFeature.avitoVless,
+  RuntimeTransportFeature.roomHy2,
+  RuntimeTransportFeature.roomVless,
 };
 const _windowsDiscordUpdaterPath =
     r'(?i)[\\/]Discord[\\/](?:app-[^\\/]+[\\/])?Update\.exe$';
@@ -8051,7 +8051,9 @@ class AppFirstRuntimeBootstrapper
         'candidate_material_limit': selectedCandidateRef.isNotEmpty && !includeReserves ? '1'
             : '${6 + runtimeFeatures.intersection(_additionalCatalogFeatures).length}',
         'client_release': _managedCatalogClientRelease,
-        'runtime_features': (runtimeFeatures.map((feature) => feature.wireName).toList()..sort()).join(','),
+        'runtime_features': (runtimeFeatures
+            .where((feature) => feature != RuntimeTransportFeature.vkVless && feature != RuntimeTransportFeature.avitoVless)
+            .map((feature) => feature.wireName).toList()..sort()).join(','),
         if (coreRelease != null && coreRelease.isNotEmpty) 'core_release': coreRelease,
         if (selectedCandidateRef.isNotEmpty) 'selected_candidate_ref': selectedCandidateRef,
         'whitelist_profile': manualWhitelistProfile.isEmpty ? 'none' : manualWhitelistProfile,

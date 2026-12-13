@@ -4578,6 +4578,13 @@ void main() {
         reason: 'an explicit Advanced candidate pin is not migrated into country Auto');
   });
 
+  test('retired manual and automatic choices are cleared on upgrade', () {
+    for (final ref in ['de:vk_vless', 'auto:avito_vless', 'de:vk_teams_hy2']) {
+      final restored = PokrovClientExperienceState.fromJson({'preferredCandidateRef': ref});
+      expect(restored.preferredCandidateRef, ref.endsWith('vk_teams_hy2') ? ref : '');
+    }
+  });
+
   for (final platform in [HostPlatform.android, HostPlatform.windows]) {
   test('${platform.name} selects cached whitelist routes on Connect and on network change with both API origins down', () async {
     final originalHttpOverrides = HttpOverrides.current;
@@ -4597,16 +4604,16 @@ void main() {
     const bitrix = ('de', 'bitrix_hy2', 'bitrix', 'bitrix', 'tls', 'singbox_hysteria2_v1');
     const bitrixSecond = ('es', 'bitrix_hy2', 'bitrix', 'bitrix', 'tls', 'singbox_hysteria2_v1');
     const mts = ('de', 'mts_vless', 'mts', 'mts', 'noise', 'mts_vless_v1');
-    const avito = ('de', 'avito_vless', 'avito', 'avito', 'openflux', 'avito_vless_v1');
+    const dns = ('de', 'dnstt_vless', 'dnstt', 'dnstt', 'noise', 'dnstt_vless_v1');
     const teams = ('de', 'vk_teams_hy2', 'vk_teams', 'vk_teams', 'tls', 'pokrov_room_hy2_v1');
     const board = ('de', 'yandex_board_hy2', 'yandex_board', 'yandex_board', 'tls', 'pokrov_room_hy2_v1');
     const link = ('de', 'mtslink_vless', 'mtslink', 'mtslink', 'reality', 'pokrov_room_vless_v1');
     const talk = ('de', 'ktalk_vless', 'ktalk', 'ktalk', 'reality', 'pokrov_room_vless_v1');
-    const catalog = [ordinary, bitrix, bitrixSecond, mts, avito, teams, board, link, talk];
+    const catalog = [ordinary, bitrix, bitrixSecond, mts, dns, teams, board, link, talk];
     const fixtureUuid = '11111111-1111-4111-8111-111111111111';
     String ref((String, String, String, String, String, String) entry) => '${entry.$1}:${entry.$2}';
     Map<String, Object?> material(String kind) {
-      final avito = kind == 'avito';
+      final dns = kind == 'dnstt';
       final mts = kind == 'mts';
       final bitrix = kind == 'bitrix';
       if (kind == link.$3 || kind == talk.$3) {
@@ -4635,15 +4642,14 @@ void main() {
             'password': 'fixture', 'tls': {'enabled': true, 'server_name': 'fixture.invalid'}}
         else
           {'type': 'vless', 'tag': 'proxy', 'uuid': fixtureUuid,
-            'server': avito ? '192.0.2.5' : mts ? '127.0.0.1' : 'fixture.invalid',
-            'server_port': avito || mts ? 12543 : 443,
-            if (avito || mts) ...{'network': 'tcp', 'flow': '', 'detour': '$kind-tunnel'}
+            'server': dns || mts ? '127.0.0.1' : 'fixture.invalid',
+            'server_port': dns || mts ? 12543 : 443,
+            if (dns || mts) ...{'network': 'tcp', 'flow': '', 'detour': dns ? 'dns-tunnel' : 'mts-tunnel'}
             else 'tls': {'enabled': true, 'server_name': 'fixture.invalid'}},
         if (mts) {'type': 'mts', 'tag': 'mts-tunnel', 'board_url': 'https://fixture.invalid/board',
           'public_key': 'a' * 64, 'network': 'tcp'},
-        if (avito) {'type': 'avito', 'tag': 'avito-tunnel', 'server': '192.0.2.5', 'server_port': 12543,
-          'rooms': ['22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'],
-          'session_key': 'A' * 43, 'domain_resolver': {'server': 'dns-direct'}},
+        if (dns) {'type': 'dnstt', 'tag': 'dns-tunnel', 'domain': 't.fixture.invalid',
+          'publicKey': 'a' * 64, 'resolvers': ['192.0.2.53:53'], 'network': 'tcp', 'tunnel_per_resolver': 1},
       ], 'route': {'final': 'proxy'}};
     }
 
@@ -4671,7 +4677,8 @@ void main() {
               'expiry_at': DateTime.now().toUtc().add(const Duration(days: 10)).toIso8601String()},
             'transport_catalog': {'schema_version': 'pokrov-transport-catalog-v1',
               'revision': 'fixture-catalog', 'selected_candidate_ref': ref(selected),
-              'candidates': [for (final (index, entry) in catalog.indexed) {
+              'candidates': [for (final (index, entry) in [...catalog,
+                ('de', 'avito_vless', 'avito', 'avito', 'openflux', 'avito_vless_v1')].indexed) {
                 'candidate_ref': ref(entry), 'profile_ref': entry.$2, 'node_code': entry.$1,
                 'country_code': entry.$1.toUpperCase(), 'protocol': entry.$2.endsWith('_hy2') ? 'hysteria2' : 'vless',
                 'transport': entry.$4, 'protection': entry.$5, 'priority': index,
@@ -4712,7 +4719,7 @@ void main() {
     await onlineManager.refresh();
     expect(await onlineManager.refreshTransportCatalog(force: true), isTrue);
     expect(downloads.where((profile) => profile != 'none'),
-        unorderedEquals([bitrix.$2, mts.$2, avito.$2, teams.$2, board.$2, link.$2, talk.$2]));
+        unorderedEquals([bitrix.$2, mts.$2, dns.$2, teams.$2, board.$2, link.$2, talk.$2]));
 
     ConnectionManager offlineManager(_Runtime runtime) {
       final manager = _manager(runtime, bootstrapper(offline: true),
@@ -4723,14 +4730,14 @@ void main() {
     }
 
     final coldRuntime = _Runtime(hostPlatform: platform)..supportsCandidates = true
-      ..failedProbeCandidates.addAll(catalog.where((candidate) => candidate != avito).map(ref));
+      ..failedProbeCandidates.addAll(catalog.where((candidate) => candidate != dns).map(ref));
     final cold = offlineManager(coldRuntime);
     cold.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
         preferredCountryCode: 'ES', firstRouteScopeConfirmed: true, firstRouteScopeMode: mode), const {});
     await cold.connect();
     expect(coldRuntime.probedPayloads.map((profile) => profile.materialCandidate!.profileRef),
-        containsAll([mts.$2, avito.$2]), reason: cold.headline);
-    expect(coldRuntime.stagedPayloads.single.materialCandidate?.candidateRef, ref(avito));
+        containsAll([mts.$2, dns.$2]), reason: cold.headline);
+    expect(coldRuntime.stagedPayloads.single.materialCandidate?.candidateRef, ref(dns));
     expect(coldRuntime.connectCalls, 1);
     expect(cold.presentation.isVerified, isTrue);
     expect(cold.usingWhitelistTransport, isTrue);
@@ -4777,7 +4784,7 @@ void main() {
     await online.resolveManagedProfile(hostPlatform: platform, routeMode: mode,
         preferredCountryCode: 'DE', runtimeFeatures: features, selectCandidate: false);
     for (final (choice, expected) in [('auto:${bitrix.$2}', bitrix), (ref(bitrixSecond), bitrixSecond),
-      ('auto:${mts.$2}', mts), (ref(avito), avito), (ref(teams), teams), ('auto:${board.$2}', board),
+      ('auto:${mts.$2}', mts), (ref(dns), dns), (ref(teams), teams), ('auto:${board.$2}', board),
       (ref(link), link), ('auto:${talk.$2}', talk)]) {
       final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true;
       final manager = offlineManager(runtime);
@@ -4799,11 +4806,11 @@ void main() {
     }
     if (platform == HostPlatform.android) {
       final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true
-        ..failedProbeCandidates.addAll([ref(avito), ref(bitrix), ref(bitrixSecond)]);
+        ..failedProbeCandidates.addAll([ref(dns), ref(bitrix), ref(bitrixSecond)]);
       final manager = offlineManager(runtime);
       manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
           firstRouteScopeConfirmed: true, firstRouteScopeMode: mode,
-          interfaceMode: PokrovInterfaceMode.advanced, preferredCandidateRef: 'auto:${avito.$2}'), const {});
+          interfaceMode: PokrovInterfaceMode.advanced, preferredCandidateRef: 'auto:${dns.$2}'), const {});
       await manager.connect();
       final deadline = DateTime.now().add(const Duration(seconds: 3));
       while (!manager.presentation.isVerified && DateTime.now().isBefore(deadline)) {
@@ -4811,7 +4818,7 @@ void main() {
       }
       expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
       expect(runtime.stagedPayloads.single.materialCandidate?.candidateRef, ref(mts));
-      expect(runtime.probedPayloads.where((p) => p.materialCandidate?.candidateRef == ref(avito)), hasLength(1));
+      expect(runtime.probedPayloads.where((p) => p.materialCandidate?.candidateRef == ref(dns)), hasLength(1));
     }
   });
   }

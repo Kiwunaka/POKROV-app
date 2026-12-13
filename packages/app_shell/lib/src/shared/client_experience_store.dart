@@ -352,6 +352,7 @@ String _experienceCountryCode(Object? value) {
 
 String _experienceCandidateRef(Object? value) {
   final ref = _experienceText(value);
+  if (ref.endsWith(':vk_vless') || ref.endsWith(':avito_vless')) return '';
   return RegExp(r'^[a-z0-9_.:-]{1,128}$').hasMatch(ref) ? ref : '';
 }
 
