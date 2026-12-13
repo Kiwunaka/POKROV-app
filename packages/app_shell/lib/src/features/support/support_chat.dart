@@ -76,7 +76,7 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
         _attachDiagnosticsToNextMessage = false;
       },
     )..addListener(_onConversationChanged);
-    _composer = TextEditingController();
+    _composer = TextEditingController(text: _humanMode ? widget.initialQuestion : null);
     _composerFocusNode = FocusNode(debugLabel: 'support-composer');
     _messageListController = ScrollController(
       debugLabel: 'support-message-list',
@@ -207,16 +207,23 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
     return 'Не включен';
   }
 
-  /// Opens the AI mini chat sheet. When the user picks the human escape row
-  /// inside, the sheet closes and focus lands on the existing ticket
-  /// composer so escalation stays one motion away.
+  void _prepareOperatorDraft(String question) {
+    if (_composer.text.trim().isEmpty && question.isNotEmpty) {
+      _composer.value = TextEditingValue(text: question, selection: TextSelection.collapsed(offset: question.length));
+    }
+    if (!_humanMode) setState(() => _humanMode = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _composerFocusNode.requestFocus();
+    });
+  }
+
   Future<void> _openAssistantSheet() async {
     final askAssistant = widget.askAssistant;
     if (askAssistant == null) {
       return;
     }
     PokrovHaptics.tap();
-    var escalated = false;
+    String? draft;
     var diagnosticsRequested = false;
     await showModalBottomSheet<void>(
       context: context,
@@ -226,11 +233,12 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
       builder: (sheetContext) {
         return _AssistantChatSheet(
           askAssistant: askAssistant,
-          onEscalate: () {
-            escalated = true;
+          onEscalate: (question) {
+            draft = question;
             Navigator.of(sheetContext).maybePop();
           },
-          onAttachDiagnostics: () {
+          onAttachDiagnostics: (question) {
+            draft = question;
             diagnosticsRequested = true;
             Navigator.of(sheetContext).maybePop();
           },
@@ -241,9 +249,9 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
       return;
     }
     if (diagnosticsRequested) {
-      _showDiagnosticsPreview();
-    } else if (escalated) {
-      _composerFocusNode.requestFocus();
+      _showDiagnosticsPreview(draft ?? '');
+    } else if (draft != null) {
+      _prepareOperatorDraft(draft!);
     }
   }
 
@@ -271,7 +279,7 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
             : const <String, Object?>{},
       );
 
-  void _showDiagnosticsPreview() {
+  void _showDiagnosticsPreview([String question = '']) {
     late final PreparedSupportBundle prepared;
     try {
       prepared = _prepareSupportBundlePreview();
@@ -300,258 +308,115 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
             : null;
     final encryptedDeliveryAvailable =
         bundleService?.supportBundleEncryptionConfigured ?? false;
+    FocusScope.of(context).unfocus();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
       builder: (context) {
-        final p = PokrovPalette.of(context);
+        final body = ui.pokrovTextStyle(context, ui.PokrovText.body);
+        final caption = ui.pokrovTextStyle(context, ui.PokrovText.caption);
         return SafeArea(
           top: false,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              return ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: constraints.maxHeight),
-                child: Padding(
-                  key: const ValueKey('support-diagnostics-preview'),
-                  padding: EdgeInsets.fromLTRB(
-                    22,
-                    4,
-                    22,
-                    24 + MediaQuery.viewInsetsOf(context).bottom,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Диагностика', style: ui.PokrovText.heading),
-                      Flexible(
-                        child: SingleChildScrollView(
-                          child: ExpansionTile(
-                            title: const Text('Технические детали'),
-                            children: [Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Предпросмотр диагностики',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .titleLarge
-                                    ?.copyWith(
-                                      color: p.ink,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                              ),
-                              const SizedBox(height: 12),
-                              _KeyValueLine(
-                                label: 'Код поддержки',
-                                value: '••••-••••',
-                              ),
-                              const SizedBox(height: 4),
-                              Wrap(
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                spacing: 8,
-                                runSpacing: 4,
-                                children: [
-                                  OutlinedButton.icon(
-                                    key: const ValueKey(
-                                      'support-diagnostics-copy-code',
-                                    ),
-                                    style: OutlinedButton.styleFrom(
-                                      minimumSize: const Size(0, 44),
-                                    ),
-                                    onPressed: () {
-                                      Clipboard.setData(
-                                        ClipboardData(
-                                          text: supportCode,
-                                        ),
-                                      );
-                                      showPokrovSnack(
-                                        context,
-                                        'Код поддержки скопирован.',
-                                        tone: PokrovSnackTone.success,
-                                      );
-                                    },
-                                    icon: const Icon(
-                                      Icons.copy_rounded,
-                                      size: 18,
-                                    ),
-                                    label: const Text('Скопировать код'),
-                                  ),
-                                  Text(
-                                    'Его можно передать поддержке без загрузки файла.',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(color: p.muted),
-                                  ),
-                                ],
-                              ),
-                              const _KeyValueLine(
-                                label: 'Профиль',
-                                value: 'Краткий',
-                              ),
-                              _KeyValueLine(
-                                label: 'Категории',
-                                value: preview.categories
-                                    .map(_diagnosticCategoryLabel)
-                                    .join(', '),
-                              ),
-                              _KeyValueLine(
-                                label: 'Размер',
-                                value: '${preview.totalPlaintextBytes} байт',
-                              ),
-                              _KeyValueLine(
-                                label: 'Удалено полей',
-                                value: '${preview.removedFieldCount}',
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Файлы пакета',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .labelLarge
-                                    ?.copyWith(
-                                      color: p.ink,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                              ),
-                              const SizedBox(height: 4),
-                              for (final file in preview.files)
-                                _KeyValueLine(
-                                  label: file.path,
-                                  value: '${file.size} байт',
-                                ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Не включены: система, события и сбои. Это дополнительные категории других профилей.',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(color: p.muted, height: 1.3),
-                              ),
-                              const SizedBox(height: 14),
-                              Text(
-                                'Краткая сводка для сообщения',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .labelLarge
-                                    ?.copyWith(
-                                      color: p.ink,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                              ),
-                              const SizedBox(height: 6),
-                              _KeyValueLine(
-                                label: 'Устройство',
-                                value: widget.appContext.hostPlatform.label,
-                              ),
-                              _KeyValueLine(
-                                label: 'Режим',
-                                value: _routeModeShortLabel(
-                                  widget.selectedRouteMode,
-                                ),
-                              ),
-                              _KeyValueLine(
-                                label: 'Статус VPN',
-                                value: widget.statusLabel,
-                              ),
-                              _KeyValueLine(
-                                label: 'Версия',
-                                value: pokrovClientVersion,
-                              ),
-                              _KeyValueLine(
-                                label: 'WARP',
-                                value: _safeWarpSummary(),
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                encryptedDeliveryAvailable
-                                    ? 'Пакет будет зашифрован на проверенный подписанный ключ поддержки. При обрыве сети сохранится только зашифрованный файл для безопасного повтора.'
-                                    : 'Зашифрованный пакет выше не отправляется без отдельного шифрования на подписанный ключ поддержки. Код диагностики и показанная краткая сводка остаются доступны без загрузки.',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(color: p.muted, height: 1.3),
-                              ),
-                            ],
-                          )],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        alignment: WrapAlignment.end,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          TextButton(
-                            key: const ValueKey('support-diagnostics-close'),
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(0, 48),
-                            ),
-                            onPressed: () => Navigator.of(context).maybePop(),
-                            child: const Text('Отмена'),
-                          ),
-                          FilledButton.icon(
-                            key: const ValueKey(
-                              'support-diagnostics-attach-next',
-                            ),
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size(0, 48),
-                            ),
-                            onPressed: () {
-                              setState(() {
-                                _attachDiagnosticsToNextMessage = true;
-                              });
-                              Navigator.of(context).maybePop();
-                            },
-                            icon: const Icon(
-                              Icons.attach_file_rounded,
-                              size: 18,
-                            ),
-                            label: const Text('Добавить краткую сводку'),
-                          ),
-                          if (encryptedDeliveryAvailable)
-                            FilledButton.icon(
-                              key: const ValueKey(
-                                'support-diagnostics-send-encrypted',
-                              ),
-                              style: FilledButton.styleFrom(
-                                minimumSize: const Size(0, 48),
-                              ),
-                              onPressed: _sendingBundle
-                                  ? null
-                                  : () {
-                                      Navigator.of(context).maybePop();
-                                      unawaited(
-                                        _sendEncryptedSupportBundle(
-                                          prepared,
-                                          bundleService!,
-                                        ),
-                                      );
-                                    },
-                              icon: const Icon(
-                                Icons.lock_outline_rounded,
-                                size: 18,
-                              ),
-                              label: const Text('Отправить зашифрованно'),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
+          child: SingleChildScrollView(
+            key: const ValueKey('support-diagnostics-preview'),
+            padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(child: Text('Диагностика',
+                  style: ui.pokrovTextStyle(context, ui.PokrovText.heading),
+                  textScaler: ui.pokrovTitleScaler(context))),
+                IconButton(
+                  key: const ValueKey('support-diagnostics-close'),
+                  tooltip: 'Закрыть диагностику', onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.close_rounded),
                 ),
-              );
-            },
+              ]),
+              const SizedBox(height: 8),
+              Text('Краткая сводка останется в черновике, пока ты не отправишь сообщение.', style: body),
+              const SizedBox(height: 14),
+              ui.PokrovCard(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Column(children: [
+                  _KeyValueLine(label: 'Устройство', value: widget.appContext.hostPlatform.label),
+                  _KeyValueLine(label: 'Маршрут', value: _routeModeShortLabel(widget.selectedRouteMode)),
+                  _KeyValueLine(label: 'Статус VPN', value: widget.statusLabel),
+                  _KeyValueLine(label: 'Версия', value: '$pokrovClientVersion ($pokrovClientBuildNumber)'),
+                  _KeyValueLine(label: 'WARP', value: _safeWarpSummary()),
+                  if (widget.diagnosticsReport?.errorCode case final code?)
+                    _KeyValueLine(label: 'Код ошибки', value: code),
+                ]),
+              ),
+              if (widget.diagnosticsReport != null) ...[
+                const SizedBox(height: 8),
+                Text('В сводку также войдут результаты проверок и сведения о последней попытке подключения.', style: caption),
+              ],
+              const SizedBox(height: 14),
+              ui.PrimaryButton(
+                key: const ValueKey('support-diagnostics-attach-next'),
+                icon: Icons.attach_file_rounded, label: 'Добавить краткую сводку',
+                onPressed: () {
+                  setState(() => _attachDiagnosticsToNextMessage = true);
+                  Navigator.of(context).pop();
+                  _prepareOperatorDraft(question);
+                },
+              ),
+              const SizedBox(height: 10),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('Код поддержки и детали отчёта'),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _KeyValueLine(label: 'Код поддержки', value: '••••-••••'),
+                  OutlinedButton.icon(
+                    key: const ValueKey('support-diagnostics-copy-code'),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: supportCode));
+                      if (context.mounted) showPokrovSnack(context, 'Код поддержки скопирован.', tone: PokrovSnackTone.success);
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 18), label: const Text('Скопировать код'),
+                  ),
+                  const SizedBox(height: 6),
+                  Text('Можешь передать код оператору без отправки отчёта.', style: caption),
+                  const SizedBox(height: 14),
+                  const _KeyValueLine(label: 'Профиль', value: 'Краткий'),
+                  _KeyValueLine(label: 'Категории', value: preview.categories.map(_diagnosticCategoryLabel).join(', ')),
+                  _KeyValueLine(label: 'Размер', value: '${preview.totalPlaintextBytes} байт'),
+                  _KeyValueLine(label: 'Удалено полей', value: '${preview.removedFieldCount}'),
+                  const SizedBox(height: 8),
+                  Text('Файлы отчёта', style: ui.pokrovTextStyle(context, ui.PokrovText.rowTitle)),
+                  const SizedBox(height: 6),
+                  for (final file in preview.files) _KeyValueLine(label: file.path, value: '${file.size} байт'),
+                  Text('В этот отчёт не входят системные данные, журнал событий и сведения о сбоях.', style: caption),
+                  const SizedBox(height: 12),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(encryptedDeliveryAvailable
+                ? 'Полный отчёт отправится оператору отдельно, в зашифрованном виде.'
+                : 'Сейчас можно отправить только краткую сводку с сообщением.', style: caption),
+              if (encryptedDeliveryAvailable) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const ValueKey('support-diagnostics-send-encrypted'),
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                  onPressed: _sendingBundle ? null : () {
+                    Navigator.of(context).pop();
+                    unawaited(_sendEncryptedSupportBundle(prepared, bundleService!));
+                  },
+                  icon: const Icon(Icons.lock_outline_rounded, size: 18),
+                  label: Text(_sendingBundle ? 'Отправляем отчёт…' : 'Отправить полный отчёт'),
+                ),
+              ],
+            ]),
           ),
         );
       },
     );
   }
-
   Future<void> _sendEncryptedSupportBundle(
     PreparedSupportBundle prepared,
     SupportBundleTransferService service,
@@ -618,10 +483,7 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
       return _AssistantChatSheet(
         askAssistant: widget.askAssistant!,
         initialQuestion: widget.initialQuestion,
-        onEscalate: () {
-          setState(() => _humanMode = true);
-          _composerFocusNode.requestFocus();
-        },
+        onEscalate: _prepareOperatorDraft,
         onAttachDiagnostics: _showDiagnosticsPreview,
       );
     }
@@ -636,7 +498,7 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
       }, child: ui.SupportScreen(
         key: const ValueKey('support-chat-screen'),
         data: ui.SupportViewData(
-          subtitle: 'Чат с человеком · ответ придёт сюда',
+          subtitle: _conversation.ticketId == null ? 'Здесь ответит оператор' : 'Обращение №${_conversation.ticketId} · ответ придёт сюда',
           topics: const [],
           messages: [for (final message in _conversation.messages)
             message.role == SupportChatRole.user
@@ -647,10 +509,9 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
           busy: _conversation.sending || _conversation.loadingThread,
           busyLabel: _conversation.loadingThread ? 'Загружаем переписку…' : 'Отправляем…',
           notice: _conversation.sendError ?? switch (_conversation.lifecycle) {
-            SupportConversationLifecycle.offline => 'Переписка не обновилась. Попробуй ещё раз.',
+            SupportConversationLifecycle.offline => 'Не удалось обновить переписку. Проверь соединение.',
             SupportConversationLifecycle.closed => 'Обращение закрыто. Можешь написать снова.',
-            _ => _attachDiagnosticsToNextMessage
-                ? 'К следующему сообщению добавим краткую сводку.' : null,
+            _ => null,
           },
         ),
         composer: _composer, composerFocus: _composerFocusNode, scrollController: _messageListController,
@@ -659,9 +520,13 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
           onOpenHandoff: widget.onOpenHandoff, onPromoEvent: widget.onPromoEvent),
 
         onSend: (_) => unawaited(_sendMessage()),
-        retryLabel: _conversation.sendError != null ? 'Отправить сообщение снова' : 'Загрузить переписку',
-        onRetry: _conversation.sendError != null ? () => unawaited(_sendMessage())
-            : _conversation.lifecycle == SupportConversationLifecycle.offline ? _conversation.retry : null,
+        onRemoveReport: _attachDiagnosticsToNextMessage
+            ? () => setState(() => _attachDiagnosticsToNextMessage = false) : null,
+        sendLabel: _conversation.canResend(_composer.text, _attachDiagnosticsToNextMessage)
+            ? 'Отправить ещё раз' : 'Отправить',
+        onDraftChanged: _conversation.editDraft,
+        onRetry: _conversation.sendError == null && _conversation.lifecycle == SupportConversationLifecycle.offline
+            ? _conversation.retry : null,
         onAssistant: widget.askAssistant == null ? null : () => unawaited(_openAssistantSheet()),
         onReport: _showDiagnosticsPreview,
         onFeedback: () => unawaited(_openFeedbackForm()),
@@ -924,8 +789,8 @@ class _AssistantChatSheet extends StatefulWidget {
     String message,
     String? assistantSessionId,
   ) askAssistant;
-  final VoidCallback onEscalate;
-  final VoidCallback onAttachDiagnostics;
+  final ValueChanged<String> onEscalate;
+  final ValueChanged<String> onAttachDiagnostics;
   final String? initialQuestion;
 
   @override
@@ -933,9 +798,6 @@ class _AssistantChatSheet extends StatefulWidget {
 }
 
 class _AssistantChatSheetState extends State<_AssistantChatSheet> {
-  static const _noAnswerFallback =
-      'Не нашёл ответа. Позови человека, он ответит здесь.';
-
   late final TextEditingController _composer;
   late final FocusNode _composerFocusNode;
   late final ScrollController _listController;
@@ -980,9 +842,9 @@ class _AssistantChatSheetState extends State<_AssistantChatSheet> {
     });
   }
 
-  Future<void> _send({String? retryQuestion}) async {
+  Future<void> _send({String? retryQuestion, String? suggestedQuestion}) async {
     final isRetry = retryQuestion != null;
-    final text = (retryQuestion ?? _composer.text).trim();
+    final text = (retryQuestion ?? suggestedQuestion ?? _composer.text).trim();
     if (text.isEmpty || _thinking) {
       return;
     }
@@ -1001,12 +863,12 @@ class _AssistantChatSheetState extends State<_AssistantChatSheet> {
       }
       _thinking = true;
     });
-    if (!isRetry) {
+    if (!isRetry && suggestedQuestion == null) {
       _composer.clear();
     }
     _scrollToLatest();
 
-    var answer = _noAnswerFallback;
+    String answer;
     var answerLabel = ClientSupportAssistantSource.localFallback.consumerLabel;
     final attemptedAssistantSessionId = _assistantSessionId;
     String? returnedAssistantSessionId;
@@ -1021,10 +883,8 @@ class _AssistantChatSheetState extends State<_AssistantChatSheet> {
       answerLabel = reply.source.consumerLabel;
       shouldEscalate = reply.shouldEscalate;
       actions = _supportAssistantActions(reply.suggestedActions);
-      final body = reply.reply.trim();
-      if (body.isNotEmpty) {
-        answer = body;
-      }
+      answer = reply.reply.trim();
+      if (answer.isEmpty) throw const FormatException('empty_reply');
     } catch (_) {
       if (!mounted) {
         return;
@@ -1064,17 +924,23 @@ class _AssistantChatSheetState extends State<_AssistantChatSheet> {
   @override
   Widget build(BuildContext context) => ui.SupportScreen(
     data: ui.SupportViewData(
-      subtitle: _shouldEscalate ? 'Можешь позвать человека — он поможет дальше' : 'Сначала ответит ИИ, потом человек',
+      subtitle: _shouldEscalate ? 'Передай вопрос оператору, если нужна проверка' : 'Отвечает ИИ POKROV',
       topics: const ['Не подключается', 'Медленно', 'Сайт не открывается'],
       messages: [for (final message in _messages) _assistantViewMessage(message)],
       busy: _thinking,
-      notice: _failedQuestion == null ? null : 'Не удалось получить ответ. Можно попробовать снова.',
+      notice: _failedQuestion == null ? null : 'Не удалось получить ответ',
     ),
     composer: _composer, composerFocus: _composerFocusNode, scrollController: _listController,
     onSend: (_) => unawaited(_send()),
-    onTopic: (topic) { _composer.text = topic; unawaited(_send()); },
+    onTopic: (topic) {
+      if (_composer.text.trim().isNotEmpty) {
+        _composerFocusNode.requestFocus();
+        return;
+      }
+      unawaited(_send(suggestedQuestion: topic));
+    },
     onHuman: _openHumanSupport,
-    retryLabel: 'Задать вопрос снова',
+    retryLabel: 'Запросить ответ ещё раз',
     onRetry: _failedQuestion == null || _thinking ? null : () => unawaited(_send(retryQuestion: _failedQuestion)),
     onAnswerAction: (key) {
       for (final message in _messages.reversed) {
@@ -1086,19 +952,24 @@ class _AssistantChatSheetState extends State<_AssistantChatSheet> {
     onBack: () => Navigator.of(context).maybePop(),
   );
 
+  String get _operatorDraft {
+    final last = _messages.reversed.where((m) => m.role == PokrovAssistantRole.user).firstOrNull;
+    return _composer.text.trim().isNotEmpty ? _composer.text.trim() : last?.safeBody ?? '';
+  }
+
   void _openHumanSupport() {
     PokrovHaptics.tap();
-    widget.onEscalate();
+    widget.onEscalate(_operatorDraft);
   }
 
   void _activateAction(PokrovAssistantSafeAction action) {
     PokrovHaptics.tap();
     switch (action.effect) {
       case PokrovAssistantSafeActionEffect.attachDiagnostics:
-        widget.onAttachDiagnostics();
+        widget.onAttachDiagnostics(_operatorDraft);
         return;
       case PokrovAssistantSafeActionEffect.openHandoff:
-        widget.onEscalate();
+        _openHumanSupport();
         return;
       case PokrovAssistantSafeActionEffect.none:
       case PokrovAssistantSafeActionEffect.navigate:
@@ -1108,8 +979,7 @@ class _AssistantChatSheetState extends State<_AssistantChatSheet> {
           _ => '',
         };
         if (prompt.isNotEmpty && !_thinking) {
-          _composer.text = prompt;
-          unawaited(_send());
+          unawaited(_send(suggestedQuestion: prompt));
         }
         return;
     }
@@ -1127,7 +997,8 @@ ui.ChatMessage _assistantViewMessage(PokrovAssistantMessage message) {
         : message.safeBody,
     steps: sections.action == null ? const [] : [section(sections.action)],
     author: message.sourceLabel ?? 'ИИ-помощник',
-    actions: [for (final action in message.actions) (id: action.key, label: action.label)],
+    actions: [for (final action in message.actions)
+      if (action.effect != PokrovAssistantSafeActionEffect.openHandoff) (id: action.key, label: action.label)],
   );
 }
 
@@ -1259,12 +1130,12 @@ List<PokrovAssistantSafeAction> _supportAssistantActions(
         ),
       'open_subscription' => const PokrovAssistantSafeAction(
           key: 'open_subscription',
-          label: 'Проверить доступ',
+          label: 'Как проверить доступ',
           effect: PokrovAssistantSafeActionEffect.none,
         ),
       'create_ticket' => const PokrovAssistantSafeAction(
           key: 'create_ticket',
-          label: 'Написать человеку',
+          label: 'Позвать оператора',
           effect: PokrovAssistantSafeActionEffect.openHandoff,
         ),
       _ => null,

@@ -173,6 +173,8 @@ class _TicketService implements SupportTicketService {
     required RouteMode routeMode,
     required String statusLabel,
     required String body,
+    required String clientMessageId,
+    bool requestOperator = false,
     String subject = '',
     Map<String, Object?> diagnostics = const {},
   }) async => const SupportTicketReceipt(
@@ -197,6 +199,8 @@ class _TicketService implements SupportTicketService {
     required HostPlatform hostPlatform,
     required int ticketId,
     required String body,
+    required String clientMessageId,
+    bool requestOperator = false,
     RouteMode? routeMode,
     String statusLabel = '',
     Map<String, Object?> diagnostics = const {},

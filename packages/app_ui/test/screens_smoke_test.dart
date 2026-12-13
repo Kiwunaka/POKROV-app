@@ -302,7 +302,7 @@ void main() {
       onAssistant: () => opened.add('assistant'), onHuman: () => opened.add('human'),
       onReport: () => opened.add('report'), onHistory: () => opened.add('history'), onFeedback: () => opened.add('idea'),
     ));
-    for (final title in ['Проверить соединение', 'Медленно', 'Спросить помощника', 'Позвать человека', 'Отправить отчёт', 'История и скорость', 'Предложить идею']) {
+    for (final title in ['Проверить соединение', 'Медленно', 'Спросить помощника', 'Позвать оператора', 'Открыть диагностику', 'История и скорость', 'Предложить идею']) {
       final target = find.text(title);
       await tester.ensureVisible(target);
       await tester.pump();
@@ -375,7 +375,7 @@ void main() {
       }
     }
     await _pump(tester, SupportScreen(data: PokrovSampleData.support, onSend: (_) {}, onBack: _noop, onHuman: _noop));
-    expect(find.text('Позвать человека'), findsOneWidget);
+    expect(find.text('Позвать оператора'), findsOneWidget);
     await _pump(tester, BonusesScreen(data: PokrovSampleData.bonuses, onBack: _noop));
     expect(find.text('+24'), findsOneWidget);
     for (final on in [true, false]) {
@@ -405,11 +405,12 @@ void main() {
       onHuman: () => human = true,
     ));
     await tester.enterText(find.byKey(const ValueKey('support-composer')), 'Не открывается сайт');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('support-send-action')));
     await tester.pump();
     expect(sent, ['Не открывается сайт']);
     expect(composer.text, 'Не открывается сайт', reason: 'only the real send controller may clear an accepted draft');
-    await tester.tap(find.text('Позвать человека'));
+    await tester.tap(find.text('Позвать оператора'));
     expect(human, isTrue);
     expect(find.text('Переподключить'), findsNothing, reason: 'no fabricated assistant action without a callback');
     await tester.pumpWidget(const SizedBox.shrink());

@@ -183,21 +183,17 @@ class PokrovAssistantContract {
     PokrovAssistantSuggestion(
       key: 'support-ai-suggestion-connectivity',
       title: 'Не подключается',
-      prompt:
-          'Не подключается. Проверьте сведения о приложении и подключении, затем подскажите '
-          'следующий шаг без сырых настроек.',
+      prompt: 'VPN не подключается. Что проверить в приложении?',
     ),
     PokrovAssistantSuggestion(
       key: 'support-ai-suggestion-speed',
       title: 'Медленно',
-      prompt: 'Работает медленно. Подскажите, что проверить в приложении '
-          'без смены скрытых параметров вручную.',
+      prompt: 'Работает медленно. Как проверить скорость?',
     ),
     PokrovAssistantSuggestion(
       key: 'support-ai-suggestion-bonus',
       title: 'Бонусы',
-      prompt: 'Нужно разобраться с бонусом или подпиской. Проверьте общий '
-          'сценарий без персональных данных.',
+      prompt: 'Где можно проверить бонусы и срок доступа?',
     ),
   ];
 }

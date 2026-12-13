@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
+import 'package:pokrov_observability_runtime/observability_runtime.dart';
 
 import '../../../app_first_runtime_bootstrap.dart';
 import 'support_polling.dart';
@@ -51,13 +52,23 @@ class SupportConversationController extends ChangeNotifier {
   String _threadVersion = '';
   String? _threadError;
   String? _sendError;
+  ({String text, bool attached, String id})? _pendingDraft;
+  ({String subject, String text, bool attached, String id})? _pendingFeedback;
   List<SupportChatMessage> _messages = _supportGreetingMessages();
 
   bool get sending => _sending;
   bool get loadingThread => _loadingThread;
   int? get ticketId => _ticketId;
   String? get sendError => _sendError;
+  bool canResend(String text, bool attached) => _sendError != null &&
+      _pendingDraft?.text == text.trim() && _pendingDraft?.attached == attached;
   List<SupportChatMessage> get messages => List.unmodifiable(_messages);
+
+  void editDraft(String value) {
+    if (_sendError != null && _pendingDraft?.text != value.trim()) {
+      _change(() => _sendError = null);
+    }
+  }
 
   void setForeground(bool foreground) {
     _supportPollingForeground = foreground;
@@ -294,6 +305,15 @@ class SupportConversationController extends ChangeNotifier {
     if (text.isEmpty || _sending || _loadingThread) {
       return;
     }
+    if (text.length > 2000) {
+      _change(() => _sendError = 'Сократи сообщение до 2 000 символов или отправь его по частям.');
+      _onMessagesChanged?.call();
+      return;
+    }
+    final previous = _pendingDraft;
+    final clientId = previous != null && previous.text == text && previous.attached == attachDiagnostics
+        ? previous.id : OperationalIdFactory().uuidV4();
+    _pendingDraft = (text: text, attached: attachDiagnostics, id: clientId);
     final pendingMessage = SupportChatMessage(
       role: SupportChatRole.user,
       body: text,
@@ -313,13 +333,16 @@ class SupportConversationController extends ChangeNotifier {
           hostPlatform: _hostPlatform,
           ticketId: activeTicketId,
           body: text,
+          clientMessageId: clientId,
+          requestOperator: true,
           routeMode: attachDiagnostics ? routeMode : null,
           statusLabel: attachDiagnostics ? statusLabel : '',
-          diagnostics: diagnostics,
+          diagnostics: attachDiagnostics ? diagnostics : const {},
         );
         if (!_active) {
           return;
         }
+        _pendingDraft = null;
         _onMessageAccepted?.call(text);
         _change(() {
           _sending = false;
@@ -337,12 +360,15 @@ class SupportConversationController extends ChangeNotifier {
         statusLabel: attachDiagnostics ? statusLabel : '',
         subject: 'Обращение из приложения POKROV',
         body: text,
-        diagnostics: diagnostics,
+        clientMessageId: clientId,
+        requestOperator: true,
+        diagnostics: attachDiagnostics ? diagnostics : const {},
       );
       _ticketId = receipt.ticketId;
       if (!_active) {
         return;
       }
+      _pendingDraft = null;
       _onMessageAccepted?.call(text);
       _change(() {
         _sending = false;
@@ -387,8 +413,9 @@ class SupportConversationController extends ChangeNotifier {
       _change(() {
         _sending = false;
         _messages.remove(pendingMessage);
-        _sendError = 'Сообщение не отправлено. Проверь интернет и повтори.';
+        _sendError = 'Отправка не подтверждена. Текст сохранён.';
       });
+      _onMessagesChanged?.call();
       _syncThreadPolling();
     }
   }
@@ -468,6 +495,11 @@ class SupportConversationController extends ChangeNotifier {
     if (_sending) {
       return 'Дождись отправки текущего сообщения.';
     }
+    final previous = _pendingFeedback;
+    final clientId = previous != null && previous.text == body &&
+            previous.subject == subject && previous.attached == diagnostics.isNotEmpty
+        ? previous.id : OperationalIdFactory().uuidV4();
+    _pendingFeedback = (subject: subject, text: body, attached: diagnostics.isNotEmpty, id: clientId);
     try {
       final receipt = await _service.createTicket(
         hostPlatform: _hostPlatform,
@@ -475,8 +507,10 @@ class SupportConversationController extends ChangeNotifier {
         statusLabel: statusLabel,
         subject: subject,
         body: body,
+        clientMessageId: clientId,
         diagnostics: diagnostics,
       );
+      _pendingFeedback = null;
       if (!_active) {
         return null;
       }
@@ -521,9 +555,9 @@ List<SupportChatMessage> _supportGreetingMessages() {
   return <SupportChatMessage>[
     SupportChatMessage(
       role: SupportChatRole.assistant,
-      label: 'Помощник POKROV',
+      label: 'Поддержка',
       body:
-          'Напиши, что случилось. POKROV приложит только сведения о приложении и подключении, а ответ появится здесь.',
+          'Опиши, что случилось. Проверь текст перед отправкой. Если нужно, приложи сводку из диагностики.',
     ),
   ];
 }

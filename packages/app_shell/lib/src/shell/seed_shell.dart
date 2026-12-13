@@ -4105,7 +4105,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         : await _tvConfirm(context,
             title: recovery ? 'Нужно разрешение на VPN' : 'Разреши подключение',
             message: 'Телевизор покажет запрос на подключение к VPN. Выбери «ОК», чтобы включить POKROV.',
-            action: 'Продолжить', dismiss: 'Не сейчас');
+            action: 'Запросить разрешение', dismiss: 'Не сейчас');
     if (!mounted) {
       return false;
     }

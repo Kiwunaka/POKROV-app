@@ -2251,7 +2251,7 @@ class _TimelineAttemptView extends StatelessWidget {
               'dial': 'не удалось открыть соединение', 'tls': 'не удалось завершить защищённое соединение',
               'write': 'не удалось отправить запрос', 'read_headers': 'не удалось получить ответ сервера',
               'read_body': 'не удалось дочитать ответ сервера', 'validate_response': 'сервер вернул неожиданный ответ',
-            }[(detail['primary_error'] as Map? ?? detail)['operation']]}. Повторите подключение или выберите другой сервер.', style: theme.textTheme.bodySmall),
+            }[(detail['primary_error'] as Map? ?? detail)['operation']]}. Подключись снова или выбери другой сервер.', style: theme.textTheme.bodySmall),
             ExpansionTile(
               title: const Text('Подробности проверки'), tilePadding: EdgeInsets.zero,
               children: [for (final error in [if (detail['primary_error'] case final Map primary) primary, detail])

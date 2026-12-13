@@ -225,7 +225,7 @@ Future<bool> _showVpnPermissionExplainer(
         FilledButton(
           key: const ValueKey('vpn-permission-continue'),
           onPressed: () => Navigator.of(context).pop(true),
-          child: Text(recovery ? 'Повторить запрос' : 'Продолжить'),
+          child: Text(recovery ? 'Запросить ещё раз' : 'Запросить разрешение'),
         ),
       ],
     ),

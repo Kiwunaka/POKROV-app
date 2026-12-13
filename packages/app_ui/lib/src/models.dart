@@ -236,7 +236,7 @@ class ChatMessage {
 }
 
 class SupportViewData {
-  const SupportViewData({required this.topics, required this.messages, this.busy = false, this.busyLabel = 'Готовим ответ…', this.notice, this.subtitle = 'Сначала ответит ИИ, потом человек'});
+  const SupportViewData({required this.topics, required this.messages, this.busy = false, this.busyLabel = 'Готовим ответ…', this.notice, this.subtitle = 'Напиши вопрос в чат'});
 
   final List<String> topics;
   final List<ChatMessage> messages;

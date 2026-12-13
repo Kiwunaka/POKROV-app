@@ -11841,6 +11841,8 @@ abstract interface class SupportTicketService {
     required RouteMode routeMode,
     required String statusLabel,
     required String body,
+    required String clientMessageId,
+    bool requestOperator,
     String subject,
     Map<String, Object?> diagnostics,
   });
@@ -11849,6 +11851,8 @@ abstract interface class SupportTicketService {
     required HostPlatform hostPlatform,
     required int ticketId,
     required String body,
+    required String clientMessageId,
+    bool requestOperator,
     RouteMode? routeMode,
     String statusLabel,
     Map<String, Object?> diagnostics,
@@ -12616,6 +12620,8 @@ class AppFirstSupportTicketService
     required RouteMode routeMode,
     required String statusLabel,
     required String body,
+    required String clientMessageId,
+    bool requestOperator = false,
     String subject = _defaultSubject,
     Map<String, Object?> diagnostics = const <String, Object?>{},
   }) async {
@@ -12649,13 +12655,17 @@ class AppFirstSupportTicketService
                   ? _defaultSubject
                   : _trimForTicket(subject, 200),
               'body': cleanBody,
-              'media_type': _diagnosticMediaType,
-              'media_payload': _diagnosticsPayload(
-                hostPlatform: hostPlatform,
-                routeMode: routeMode,
-                statusLabel: statusLabel,
-                diagnostics: diagnostics,
-              ),
+              'client_message_id': clientMessageId,
+              if (requestOperator) 'request_operator': true,
+              if (diagnostics.isNotEmpty) ...{
+                'media_type': _diagnosticMediaType,
+                'media_payload': _diagnosticsPayload(
+                  hostPlatform: hostPlatform,
+                  routeMode: routeMode,
+                  statusLabel: statusLabel,
+                  diagnostics: diagnostics,
+                ),
+              },
             },
           );
           return _receiptFromResponse(response);
@@ -12689,6 +12699,8 @@ class AppFirstSupportTicketService
     required HostPlatform hostPlatform,
     required int ticketId,
     required String body,
+    required String clientMessageId,
+    bool requestOperator = false,
     RouteMode? routeMode,
     String statusLabel = '',
     Map<String, Object?> diagnostics = const <String, Object?>{},
@@ -12700,6 +12712,8 @@ class AppFirstSupportTicketService
 
     final payload = <String, Object?>{
       'body': cleanBody,
+      'client_message_id': clientMessageId,
+      if (requestOperator) 'request_operator': true,
     };
     if (diagnostics.isNotEmpty) {
       payload
