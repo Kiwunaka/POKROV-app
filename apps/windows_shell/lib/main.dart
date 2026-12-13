@@ -44,14 +44,10 @@ Future<void> main(List<String> arguments) async {
       minimumSize: pokrovWindowsMinimumSize,
       center: true,
     );
-    await windowManager.waitUntilReadyToShow(options, () async {
-      if (startHidden) {
-        await windowManager.hide();
-      } else {
-        await windowManager.show();
-        await windowManager.focus();
-      }
-    });
+    // The runner shows the first rendered frame. Showing it here too can
+    // restore a maximized launch while Flutter is drawing at the larger size.
+    await windowManager.waitUntilReadyToShow(options);
+    if (startHidden) await windowManager.hide();
   }
   runApp(
     PokrovWindowsActivityGate(
