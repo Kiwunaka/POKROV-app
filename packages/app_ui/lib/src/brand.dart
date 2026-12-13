@@ -15,9 +15,9 @@ class PokrovBanner extends StatefulWidget {
 }
 
 class _PokrovBannerState extends State<PokrovBanner> {
-  // Only a live session needs the background cached across graph updates.
-  // Taking an offscreen snapshot before the first frame delays cold starts.
-  late final _artwork = SnapshotController(allowSnapshotting: widget.connected);
+  // Only the artwork stays still while speed and traffic keep changing.
+  // Buttons, status and the connection ring always paint live.
+  final _artwork = SnapshotController(allowSnapshotting: true);
 
   @override
   void didUpdateWidget(PokrovBanner oldWidget) {
@@ -41,7 +41,7 @@ class _PokrovBannerState extends State<PokrovBanner> {
         controller: _artwork,
         autoresize: true,
         child: AnimatedContainer(
-          onEnd: () => _artwork.allowSnapshotting = widget.connected,
+          onEnd: () => _artwork.allowSnapshotting = true,
           duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : PokrovMotion.quick,
           decoration: BoxDecoration(gradient: RadialGradient(
             center: const Alignment(1.02, .94),
