@@ -6,6 +6,7 @@ enum RuntimeTransportFeature {
   mtsVless('mts_vless_v1'),
   avitoVless('avito_vless_v1'),
   roomHy2('pokrov_room_hy2_v1'),
+  roomVless('pokrov_room_vless_v1'),
   vkVless('vk_vless_v1'),
   atsLease('pokrov_ats_lease_v1'),
   awg31('pokrov_awg31_endpoint_v1'),
@@ -27,19 +28,32 @@ enum RuntimeTransportFeature {
   final String wireName;
 }
 
-const pairedRoomProviders = {'vk_teams', 'yandex_board'};
+const rtcRoomProviders = {'mtslink', 'ktalk'};
+const pairedRoomProviders = {'vk_teams', 'yandex_board', ...rtcRoomProviders};
 
 bool validPairedRoom(Map<String, Object?> leaf) {
   final room = leaf['pokrov_room'];
-  if (room is! Map || room.length != 3 || leaf['type'] != 'hysteria2' ||
+  if (room is! Map || room.length != 3 ||
       leaf['server'] != 'room.invalid' || leaf['server_port'] != 443 ||
-      leaf['disable_path_mtu_discovery'] != true ||
       leaf['tag'] != 'pokrov-${room['provider']}') return false;
+  if (rtcRoomProviders.contains(room['provider'])) {
+    final tls = leaf['tls'];
+    if (leaf['type'] != 'vless' || leaf['flow'] != 'xtls-rprx-vision' ||
+        leaf['packet_encoding'] != 'xudp' || leaf.containsKey('network') ||
+        leaf.containsKey('detour') || leaf.containsKey('transport') ||
+        tls is! Map || tls['enabled'] != true || tls['insecure'] == true ||
+        tls['reality'] is! Map || tls['reality']['enabled'] != true ||
+        tls['utls'] is! Map || tls['utls']['enabled'] != true) return false;
+  } else if (leaf['type'] != 'hysteria2' || leaf['disable_path_mtu_discovery'] != true) {
+    return false;
+  }
   final pairing = room['pairing'];
   final invitation = room['invitation'];
   if (pairing is! String || !RegExp(r'^[a-f0-9]{64}$').hasMatch(pairing) ||
       invitation is! String) return false;
   return switch (room['provider']) {
+    'mtslink' => RegExp(r'^https://my\.mts-link\.ru/j/[0-9]{1,20}/[a-zA-Z0-9_-]{1,96}$').hasMatch(invitation),
+    'ktalk' => RegExp(r'^https://[a-z0-9][a-z0-9-]{0,62}\.ktalk\.ru/[a-z0-9]{1,96}$').hasMatch(invitation),
     'vk_teams' => RegExp(r'^https://calls\.myteam\.mail\.ru/join/[A-Za-z0-9_-]{20,256}$').hasMatch(invitation),
     'yandex_board' => RegExp(r'^https://boards\.yandex\.ru/whiteboard/\?hash=[a-f0-9]{32}$').hasMatch(invitation),
     _ => false,

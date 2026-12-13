@@ -12,7 +12,7 @@ Use the [release procedure](../docs/operations/cutover-readiness.md) for the seq
 - [build-windows-release.ps1](build-windows-release.ps1) validates the runtime and sidecars, executable versions, installer identity and the requested signing mode. `-SkipBuild` requires matching existing outputs. The [reproducible wrapper](build-windows-release-reproducible.ps1) uses a temporary drive mapping. Use the existing approved certificate configuration for a trusted-signed release.
 - Both production builders require `-TransportTrustDefinesFile` with the signed routing catalog trust settings used by the app and native runtime, and `-CandidateRankerModelPath` for the approved v1 model. They validate the bundled model asset. Keep these build inputs outside the repository. Normal source tests use test assets.
 
-Private paired-room builds use the Core AAR with its embedded arm64 helper on Android. On Windows stage `pokrov-room.exe`, `OpenFlux-LICENSE.txt` and `SCTP-LICENSE.txt` from the same Core build next to `slipstream-client.exe`. The paired installation gets its available methods from the managed catalog. The package contains no invitations or pairing keys.
+Private paired-room builds use the Core AAR with embedded arm64 helpers on Android. On Windows stage the matching files next to `slipstream-client.exe`. HY2 uses `pokrov-room.exe`, `OpenFlux-LICENSE.txt` and `SCTP-LICENSE.txt`. VLESS over olcRTC uses `pokrov-rtc.exe`, `olcRTC-LICENSE.txt` and `olcRTC-NOTICE.txt`. The paired installation gets its available methods from the managed catalog. The package contains no invitations or pairing keys.
 
 ## Development checks
 

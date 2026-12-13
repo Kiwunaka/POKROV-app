@@ -173,11 +173,12 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     if (rooms.isEmpty && !pairedRoomProviders.contains(candidate?.transport) && !pairedRoomProviders.contains(kind)) return;
     _requirePremiumTransportAccess(access);
     if (candidate == null || !pairedRoomProviders.contains(candidate.transport) ||
-        !features.contains(RuntimeTransportFeature.roomHy2) ||
+        !features.contains(rtcRoomProviders.contains(candidate.transport)
+            ? RuntimeTransportFeature.roomVless : RuntimeTransportFeature.roomHy2) ||
         rooms.length != 1 || !validPairedRoom(rooms.single) ||
         rooms.single['pokrov_room']['provider'] != candidate.transport ||
         _readMap(config['route'])['final'] != rooms.single['tag'] ||
-        outbounds.where((row) => row['type'] == 'hysteria2').length != 1) {
+        outbounds.where((row) => row['type'] == candidate.protocol).length != 1) {
       throw const TransportManifestFailure('transport_catalog_profile_mismatch');
     }
   }
@@ -483,7 +484,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
         'dnstt' => ('vless', 'dnstt', 'noise'),
         'mts' => ('vless', 'mts', 'noise'),
         'avito' => ('vless', 'avito', 'openflux'),
-        'vk' => ('vless', 'vk', 'reality'),
+        'vk' || 'mtslink' || 'ktalk' => ('vless', kind, 'reality'),
         'slipstream' => ('vless', 'slipstream', 'tls'),
         'naive' => ('naive', 'h2', 'tls'),
         'awg31' => ('awg', 'udp', 'awg31'),
@@ -600,7 +601,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
           'hysteria2' || 'bitrix' || 'vk_teams' || 'yandex_board' => 'hysteria2',
           'warp_direct' => 'warp',
           'naive' => 'naive',
-          'reality' || 'grpc' || 'xhttp' || 'ru_bridge' || 'dnstt' || 'slipstream' || 'mts' || 'vk' || 'avito' => 'vless',
+          'reality' || 'grpc' || 'xhttp' || 'ru_bridge' || 'dnstt' || 'slipstream' || 'mts' || 'vk' || 'avito' || 'mtslink' || 'ktalk' => 'vless',
           _ => 'unknown',
         },
       ),

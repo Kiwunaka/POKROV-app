@@ -571,7 +571,12 @@ class AndroidCoreEgressProbeTest {
         val core = ReachableCore()
         assertEquals(AndroidCoreEgressProbeResult.HEALTHY, AndroidCoreEgressProbe.resultFromCore(core, hy2!!))
         assertEquals("The exact HY2 leaf must use probeSelectedOutbound", "pokrov-hy2-lab", core.lastTag)
-        for (type in listOf("direct", "block", "dns")) {
+        val rtc = AndroidCoreEgressProbe.resolveFinalTarget(
+            "pokrov-mtslink", mapOf("pokrov-mtslink" to "vless"), emptyMap(), pairedRoom = true,
+        )
+        assertEquals(AndroidCoreEgressProbeResult.HEALTHY, AndroidCoreEgressProbe.resultFromCore(core, rtc!!))
+        assertEquals("pokrov-mtslink", core.lastTag)
+        for (type in listOf("direct", "block", "dns", "vless")) {
             assertNull(AndroidCoreEgressProbe.resolveFinalTarget("unprotected", mapOf("unprotected" to type), emptyMap()))
         }
     }

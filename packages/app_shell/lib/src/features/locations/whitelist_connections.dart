@@ -10,6 +10,8 @@ part of pokrov_app_shell;
       'bitrix_hy2' => (name: 'Тип 6', icon: Icons.work_outline_rounded),
       'vk_teams_hy2' => (name: 'Тип 7', icon: Icons.groups_outlined),
       'yandex_board_hy2' => (name: 'Тип 8', icon: Icons.draw_outlined),
+      'mtslink_vless' => (name: 'Тип 9', icon: Icons.video_call_outlined),
+      'ktalk_vless' => (name: 'Тип 10', icon: Icons.forum_outlined),
       _ => (name: 'Обход БС', icon: Icons.route_outlined),
     };
 
@@ -49,13 +51,10 @@ class _WhitelistConnectionsSheetState
             (profiles[candidate.profileRef] ??= []).add(candidate);
           }
           final selectedExits = profiles.remove(profile);
-          final remainingMethods = profiles.entries.toList()
-            ..sort((left, right) => _whitelistMethod(left.key)
-                .name
-                .compareTo(_whitelistMethod(right.key).name));
           final methods = [
             if (selectedExits != null) MapEntry(profile, selectedExits),
-            ...remainingMethods,
+            for (final key in whitelistProfiles)
+              if (profiles[key] case final exits?) MapEntry(key, exits),
           ];
           return ui.ConnectionPickerSheet(
             title: 'Обход белых списков',

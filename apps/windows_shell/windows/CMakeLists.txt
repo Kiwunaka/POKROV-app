@@ -133,6 +133,13 @@ if(EXISTS "${POKROV_RUNTIME_DIR}/pokrov-room.exe")
     DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
 endif()
 
+if(EXISTS "${POKROV_RUNTIME_DIR}/pokrov-rtc.exe")
+  install(FILES "${POKROV_RUNTIME_DIR}/pokrov-rtc.exe"
+    "${POKROV_RUNTIME_DIR}/olcRTC-LICENSE.txt"
+    "${POKROV_RUNTIME_DIR}/olcRTC-NOTICE.txt"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+endif()
+
 # Approved local-DPI package assets are required. No fetching or execution;
 # never package upstream .bat files.
 foreach(POKROV_DPI_FILE winws2.exe cygwin1.dll WinDivert.dll WinDivert64.sys

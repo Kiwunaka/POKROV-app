@@ -81,7 +81,7 @@ const _smartConnectProfileRefreshTimeout = Duration(seconds: 6);
 const _attemptTransports = {
   'vless_reality', 'vless_grpc_tls', 'xhttp_reality', 'xhttp_tls',
   'vless_dnstt_noise', 'vless_slipstream_tls', 'vless_mts_noise', 'vless_avito_openflux', 'vless_vk_reality',
-  'bitrix_hy2', 'vk_teams_hy2', 'yandex_board_hy2', 'naive', 'hysteria2', 'awg31', 'warp',
+  'bitrix_hy2', 'vk_teams_hy2', 'yandex_board_hy2', 'mtslink_vless', 'ktalk_vless', 'naive', 'hysteria2', 'awg31', 'warp',
 };
 const _additionalCatalogFeatures = {
   RuntimeTransportFeature.slipstreamVless,

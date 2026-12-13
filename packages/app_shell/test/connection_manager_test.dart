@@ -4600,13 +4600,25 @@ void main() {
     const avito = ('de', 'avito_vless', 'avito', 'avito', 'openflux', 'avito_vless_v1');
     const teams = ('de', 'vk_teams_hy2', 'vk_teams', 'vk_teams', 'tls', 'pokrov_room_hy2_v1');
     const board = ('de', 'yandex_board_hy2', 'yandex_board', 'yandex_board', 'tls', 'pokrov_room_hy2_v1');
-    const catalog = [ordinary, bitrix, bitrixSecond, mts, avito, teams, board];
+    const link = ('de', 'mtslink_vless', 'mtslink', 'mtslink', 'reality', 'pokrov_room_vless_v1');
+    const talk = ('de', 'ktalk_vless', 'ktalk', 'ktalk', 'reality', 'pokrov_room_vless_v1');
+    const catalog = [ordinary, bitrix, bitrixSecond, mts, avito, teams, board, link, talk];
     const fixtureUuid = '11111111-1111-4111-8111-111111111111';
     String ref((String, String, String, String, String, String) entry) => '${entry.$1}:${entry.$2}';
     Map<String, Object?> material(String kind) {
       final avito = kind == 'avito';
       final mts = kind == 'mts';
       final bitrix = kind == 'bitrix';
+      if (kind == link.$3 || kind == talk.$3) {
+        return {'outbounds': [
+          {'type': 'vless', 'tag': 'pokrov-$kind', 'server': 'room.invalid', 'server_port': 443,
+            'uuid': fixtureUuid, 'flow': 'xtls-rprx-vision', 'packet_encoding': 'xudp',
+            'tls': {'enabled': true, 'server_name': 'fixture.invalid', 'utls': {'enabled': true, 'fingerprint': 'chrome'},
+              'reality': {'enabled': true, 'public_key': 'A' * 43, 'short_id': 'aa'}},
+            'pokrov_room': {'provider': kind, 'pairing': 'f' * 64, 'invitation': kind == link.$3
+                ? 'https://my.mts-link.ru/j/100/12345' : 'https://example.ktalk.ru/testroom'}},
+        ], 'route': {'final': 'pokrov-$kind'}};
+      }
       if (kind == teams.$3 || kind == board.$3) {
         return {'outbounds': [
           {'type': 'hysteria2', 'tag': 'pokrov-$kind', 'server': 'room.invalid', 'server_port': 443,
@@ -4663,10 +4675,12 @@ void main() {
                 'candidate_ref': ref(entry), 'profile_ref': entry.$2, 'node_code': entry.$1,
                 'country_code': entry.$1.toUpperCase(), 'protocol': entry.$2.endsWith('_hy2') ? 'hysteria2' : 'vless',
                 'transport': entry.$4, 'protection': entry.$5, 'priority': index,
-                'parameters': {'network': entry.$2.endsWith('_hy2') ? 'udp' : 'tcp', 'flow': ''},
+                'parameters': {'network': entry.$2.endsWith('_hy2') ? 'udp' : 'tcp',
+                  'flow': entry == link || entry == talk ? 'xtls-rprx-vision' : ''},
                 'requirements': {'minimum_client_release': '2.1.7', 'minimum_core_release': null,
                   'platforms': [platform.name],
                   'required_features': [entry.$6, if (!entry.$2.endsWith('_hy2')) 'singbox_vless_v1',
+                    if (entry == link || entry == talk) ...['singbox_reality_v1', 'singbox_utls_v1', 'singbox_tls_v1'],
                     if (entry == teams || entry == board) ...['singbox_hysteria2_v1', 'singbox_tls_v1']]},
               }]},
             'candidate_materials': [for (final entry in entries) {
@@ -4698,7 +4712,7 @@ void main() {
     await onlineManager.refresh();
     expect(await onlineManager.refreshTransportCatalog(force: true), isTrue);
     expect(downloads.where((profile) => profile != 'none'),
-        unorderedEquals([bitrix.$2, mts.$2, avito.$2, teams.$2, board.$2]));
+        unorderedEquals([bitrix.$2, mts.$2, avito.$2, teams.$2, board.$2, link.$2, talk.$2]));
 
     ConnectionManager offlineManager(_Runtime runtime) {
       final manager = _manager(runtime, bootstrapper(offline: true),
@@ -4763,7 +4777,8 @@ void main() {
     await online.resolveManagedProfile(hostPlatform: platform, routeMode: mode,
         preferredCountryCode: 'DE', runtimeFeatures: features, selectCandidate: false);
     for (final (choice, expected) in [('auto:${bitrix.$2}', bitrix), (ref(bitrixSecond), bitrixSecond),
-      ('auto:${mts.$2}', mts), (ref(avito), avito), (ref(teams), teams), ('auto:${board.$2}', board)]) {
+      ('auto:${mts.$2}', mts), (ref(avito), avito), (ref(teams), teams), ('auto:${board.$2}', board),
+      (ref(link), link), ('auto:${talk.$2}', talk)]) {
       final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true;
       final manager = offlineManager(runtime);
       manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
@@ -4776,8 +4791,8 @@ void main() {
       await manager.connect();
       expect(manager.status.phase, ConnectionPhase.connected, reason: choice);
       expect(runtime.stagedPayloads.single.materialCandidate?.candidateRef, ref(expected));
-      if (expected == teams && platform == HostPlatform.android) {
-        expect(runtime.probedPayloads, isEmpty, reason: 'Do not disconnect a disposable Teams call before VPN startup');
+      if (platform == HostPlatform.android && [teams, link, talk].contains(expected)) {
+        expect(runtime.probedPayloads, isEmpty, reason: 'Do not disconnect a disposable paired call before VPN startup');
         expect(runtime.stagedPayloads.single.coreEgressProbeRequired, isTrue);
       }
       expect(manager.offlineState, ManagedProfileOfflineState.apiUnavailable);

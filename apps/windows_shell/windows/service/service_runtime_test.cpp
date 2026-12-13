@@ -1327,6 +1327,10 @@ void TestBitrixPeriodicEgressTargets() {
   using namespace pokrov::service;
   const std::string profile = R"({"outbounds":[{"type":"hysteria2","tag":"pokrov-bitrix"}],"route":{"final":"pokrov-bitrix"}})";
   EgressProbeReserve reserve = EgressProbeReserve::kStatic;
+  const std::string room = R"({"outbounds":[{"type":"vless","pokrov_room":{"provider":"ktalk"}}]})";
+  Expect(WindowsConnectionHelperIoTimeoutMs(room) == 15000 &&
+             WindowsConnectionHelperStartupBudgetMs(room) == 60000,
+         "A paired VLESS call needs time to join before the first protected check");
   Expect(WindowsConnectionHelperIoTimeoutMs(profile) == 15000,
          "Bitrix periodic proof must allow the relay budget");
   Expect(!ReadWindowsSmartAccessProbeTarget(profile, false, &reserve) &&

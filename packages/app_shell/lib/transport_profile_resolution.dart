@@ -103,10 +103,12 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
             (transport == 'mts' && protection == 'noise') ||
             (transport == 'avito' && protection == 'openflux') ||
             (transport == 'vk' && protection == 'reality') ||
+            (rtcRoomProviders.contains(transport) && protection == 'reality' &&
+                profile == '${transport}_vless') ||
             (transport == 'slipstream' && protection == 'tls'),
         'awg' => transport == 'udp' && protection == 'awg31',
         'hysteria2' => protection == 'tls' && (transport == 'udp' ||
-            ((transport == 'bitrix' || pairedRoomProviders.contains(transport)) &&
+            ((transport == 'bitrix' || const {'vk_teams', 'yandex_board'}.contains(transport)) &&
                 profile == '${transport}_hy2' && parameters['network'] == 'udp' &&
                 parameters['flow'] == '' && deliveryId == null)),
         'naive' => transport == 'h2' && protection == 'tls',
@@ -124,7 +126,7 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
           parameters['flow'] != '' || warpMode != null || deliveryId != null)) {
         throw const FormatException();
       }
-      if (transport == 'vk' && (parameters['network'] != 'tcp' ||
+      if ((transport == 'vk' || rtcRoomProviders.contains(transport)) && (parameters['network'] != 'tcp' ||
           parameters['flow'] != 'xtls-rprx-vision' || warpMode != null || deliveryId != null)) {
         throw const FormatException();
       }
@@ -186,6 +188,7 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
           'mts' => RuntimeTransportFeature.mtsVless,
           'avito' => RuntimeTransportFeature.avitoVless,
           'vk' => RuntimeTransportFeature.vkVless,
+          'mtslink' || 'ktalk' => RuntimeTransportFeature.roomVless,
           'slipstream' => RuntimeTransportFeature.slipstreamVless,
           _ => RuntimeTransportFeature.reality,
         }},
@@ -194,7 +197,7 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
         candidateFeatures.addAll({RuntimeTransportFeature.tls,
           RuntimeTransportFeature.utls, RuntimeTransportFeature.reality});
       }
-      if (transport == 'vk') {
+      if (transport == 'vk' || rtcRoomProviders.contains(transport)) {
         candidateFeatures.addAll({RuntimeTransportFeature.tls,
           RuntimeTransportFeature.utls, RuntimeTransportFeature.reality});
       }

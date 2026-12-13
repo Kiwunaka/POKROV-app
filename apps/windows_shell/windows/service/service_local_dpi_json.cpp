@@ -178,6 +178,10 @@ ComPtr<IJsonObject> Tagged(const std::vector<ComPtr<IJsonObject>>& rows, const s
   return result;
 }
 
+bool IsRtcRoom(IJsonObject* outbound) {
+  return String(outbound, L"type") == "vless" && Object(outbound, L"pokrov_room");
+}
+
 bool IsBitrixRelay(IJsonObject* outbound) {
   return String(outbound, L"type") == "hysteria2" &&
       String(outbound, L"tag") == "pokrov-bitrix";
@@ -328,7 +332,8 @@ std::uint32_t WindowsConnectionHelperIoTimeoutMs(const std::string& encoded) {
   if (!profile) return 3000;
   for (const auto& outbound : Rows(Array(profile.Get(), L"outbounds").Get())) {
     const auto type = String(outbound.Get(), L"type");
-    if (type == "psiphon" || type == "slipstream" || IsBitrixRelay(outbound.Get())) return 15000;
+    if (type == "psiphon" || type == "slipstream" || IsBitrixRelay(outbound.Get()) ||
+        IsRtcRoom(outbound.Get())) return 15000;
   }
   return 3000;
 }
@@ -339,7 +344,7 @@ std::uint64_t WindowsConnectionHelperStartupBudgetMs(const std::string& encoded)
   const auto profile = ParseObject(encoded);
   if (!profile) return 0;
   for (const auto& outbound : Rows(Array(profile.Get(), L"outbounds").Get())) {
-    if (String(outbound.Get(), L"type") == "psiphon") return 60000;
+    if (String(outbound.Get(), L"type") == "psiphon" || IsRtcRoom(outbound.Get())) return 60000;
   }
   for (const auto& endpoint : Rows(Array(profile.Get(), L"endpoints").Get())) {
     if (String(endpoint.Get(), L"type") == "warp" &&

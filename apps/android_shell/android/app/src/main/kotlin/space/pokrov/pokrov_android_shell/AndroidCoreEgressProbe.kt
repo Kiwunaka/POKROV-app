@@ -274,7 +274,7 @@ internal object AndroidCoreEgressProbe {
             for (index in 0 until outbounds.length()) {
                 val outbound = outbounds.optJSONObject(index) ?: continue
                 val outboundTag = outbound.optString("tag").trim()
-                if (outboundTag == tag && outbound.optString("type") == "hysteria2") {
+                if (outboundTag == tag && outbound.optString("type") in setOf("hysteria2", "vless")) {
                     pairedRoom = outbound.optJSONObject("pokrov_room") != null
                 }
                 if (outboundTag.isNotEmpty()) {
@@ -303,6 +303,7 @@ internal object AndroidCoreEgressProbe {
                 finalTag = tag,
                 outboundTypes = outboundTypes,
                 endpointTypes = endpointTypes,
+                pairedRoom = pairedRoom,
             )?.copy(
                 protocol = unambiguousProtocol(tag, outboundTypes, endpointTypes, selectorMembers),
                 usesDnsCarrier = dnsCarrier,
@@ -505,15 +506,16 @@ internal object AndroidCoreEgressProbe {
         finalTag: String,
         outboundTypes: Map<String, String>,
         endpointTypes: Map<String, String>,
+        pairedRoom: Boolean = false,
     ): AndroidCoreEgressProbeTarget? {
         if (!isSafeTag(finalTag)) {
             return null
         }
         val outboundType = outboundTypes[finalTag]
         if (outboundType != null) {
-            // Core's selected-outbound probe also accepts the ordinary managed
-            // HY2 leaf; it does not require a synthetic selector around it.
-            return if (isSelectableGroupType(outboundType) || outboundType == "hysteria2") {
+            // The paired VLESS path and HY2 both terminate at a protected leaf.
+            return if (isSelectableGroupType(outboundType) || outboundType == "hysteria2" ||
+                (pairedRoom && outboundType == "vless")) {
                 AndroidCoreEgressProbeTarget(
                     tag = finalTag,
                     kind = AndroidCoreEgressProbeTargetKind.GROUP,
