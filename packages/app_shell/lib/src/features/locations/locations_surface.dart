@@ -6,6 +6,7 @@ class _LocationsSection extends StatefulWidget {
     required this.allCountriesButton,
     required this.activeNode,
     required this.pending,
+    required this.onReviewFailure,
     required this.appContext,
     required this.interfaceMode,
     required this.onBack,
@@ -43,6 +44,7 @@ class _LocationsSection extends StatefulWidget {
   final FocusNode allCountriesButton;
   final String activeNode;
   final bool pending;
+  final VoidCallback? onReviewFailure;
 
   /// Manual connection choice is honoured by the runtime only with this
   /// stored flag on; picking a connection turns it on first.
@@ -354,7 +356,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
         onAuto: widget.nodePreferenceBusy ? null : widget.onAutomaticLocationSelected,
         onSelect: widget.nodePreferenceBusy ? null : widget.onPreferredCountrySelected);
     }
-    return ui.LocationsScreen(
+    final picker = ui.LocationsScreen(
       data: data,
       busy: widget.nodePreferenceBusy,
       onAuto: widget.nodePreferenceBusy ? null : widget.onAutomaticLocationSelected,
@@ -370,5 +372,29 @@ class _LocationsSectionState extends State<_LocationsSection> {
           ? widget.onMtsBridge : null,
       mtsBridgeRunning: widget.mtsBridgeRunning,
     );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(child: picker),
+      if (widget.onReviewFailure != null && !widget.nodePreferenceBusy)
+        SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: Semantics(
+            liveRegion: true,
+            child: FilledButton.icon(
+              key: const ValueKey('locations-review-failure'),
+              onPressed: widget.onReviewFailure,
+              style: FilledButton.styleFrom(
+                backgroundColor: ui.pokrovColor(context, ui.PokrovColors.warnBg),
+                foregroundColor: ui.pokrovColor(context, ui.PokrovColors.warnTitle),
+                minimumSize: const Size(0, 52),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              ),
+              icon: const Icon(Icons.error_outline_rounded),
+              label: const Text('Не удалось переключиться. Что делать?', textAlign: TextAlign.center),
+            ),
+          ),
+        ),
+    ]);
   }
 }

@@ -4637,6 +4637,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                 ? protectionIntents.openLocations : null,
             activeNode: connectionPresentation.isVerified ? _activeNodeCode : '',
             pending: _connectionManager.hasPendingSettings,
+            onReviewFailure: _connectionManager._settingsFailed && !_connectionManager.hasPendingSettings
+                ? () => _selectTab(SeedTab.protection) : null,
             appContext: widget.appContext,
             interfaceMode: draft.profile.interfaceMode,
             onBack: _closePage,

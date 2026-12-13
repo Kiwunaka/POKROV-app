@@ -409,7 +409,8 @@ class _CatalogServiceEvidence extends StatelessWidget {
               Text(row['feature'] == 'web_request' && row['origin'] == 'current-origin'
                 ? 'Для этой функции предусмотрен автовыбор шлюза. Подключение зависит от правил, доступа и разрешения на соединение.'
                 : 'Автовыбор шлюза для этой функции или условий пока не реализован.'),
-              ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('Технические сведения'), children: [
+              ExpansionTile(key: PageStorageKey('service-proof-${row['capability_id']}'),
+                  tilePadding: EdgeInsets.zero, title: const Text('Технические сведения'), children: [
                 SelectableText('Провайдер: ${row['provider_id']} · версия ${row['provider_revision']}\n'
                   'Возможность: ${row['capability_id']}\n'
                   'Подтверждение: ${row['proof_ref']}\nSHA-256: ${row['proof_sha256']}\n'

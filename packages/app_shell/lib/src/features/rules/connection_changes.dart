@@ -598,6 +598,14 @@ extension _SettingsPresentation on _PokrovSeedShellState {
           if (failed && draft == null && !applying) ...[
             const SizedBox(height: 6),
             Text(manager._settingsFailureHint, style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
+            if (manager.retainsProtection && manager.presentation.primaryActionIsDisconnect &&
+                !manager.presentation.isVerified)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('Пока VPN не подключён, POKROV ограничивает доступ в интернет. '
+                    'Кнопка «Отключить» снимет это ограничение.',
+                    style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
+              ),
           ] else if (manager.presentation.isVerified && !applying && !needsApps) ...[
             const SizedBox(height: 6),
             Text('Связь может ненадолго прерваться.', style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
@@ -647,6 +655,7 @@ extension _SettingsPresentation on _PokrovSeedShellState {
                   onPressed: busy ? null : _openProtectionCenter, child: const Text('Проверить соединение')),
             if (manager._handoffIssue case final issue?)
               ExpansionTile(
+                key: const PageStorageKey('connection-change-support-code'),
                 title: Text('Код для поддержки', style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
                 tilePadding: EdgeInsets.zero,
                 childrenPadding: const EdgeInsets.only(bottom: 10),

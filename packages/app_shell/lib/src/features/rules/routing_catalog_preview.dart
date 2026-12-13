@@ -226,14 +226,14 @@ class _RoutingCatalogPreviewCardState extends State<_RoutingCatalogPreviewCard>
                 'через шлюз ${preview.policy.rules.where((rule) => rule.action == CatalogRouteAction.approvedGateway).length} · '
                 'блокировка ${preview.policy.rules.where((rule) => rule.action == CatalogRouteAction.block).length}'),
             ExpansionTile(
-              key: const ValueKey('rules-catalog-services'),
+              key: const PageStorageKey('rules-catalog-services'),
               tilePadding: EdgeInsets.zero,
               title: Text('Сервисы каталога (${preview.rows.length})'),
               children: [
                 SizedBox(
                   height: math.min(360.0, MediaQuery.sizeOf(context).height * 0.5),
                   child: ListView.separated(
-                    key: const ValueKey('rules-catalog-service-list'),
+                    key: const PageStorageKey('rules-catalog-service-list'),
                     itemCount: preview.rows.length,
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (context, index) {

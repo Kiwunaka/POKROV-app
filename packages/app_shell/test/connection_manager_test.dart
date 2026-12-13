@@ -2690,6 +2690,10 @@ void main() {
           'hostHealth': 'healthy', 'dnsState': 'healthy', 'uplinkState': 'healthy',
           'dnsReady': true, 'coreEgressValidated': true, 'defaultNetworkInterface': 'network_available'});
       }
+      if (call.method == 'runtimeEngine.replaceManagedProfile') {
+        return {...phase, 'phase': 'configStaged', 'protectionRetained': true,
+          'lastFailureKind': 'core_egress_dns_failed', 'coreEgressValidated': false, 'dnsReady': false};
+      }
       return {...phase};
     });
     tester.view.physicalSize = const Size(1280, 720);
@@ -2721,6 +2725,30 @@ void main() {
     expect(service.countryReads, 2);
     expect(find.byKey(const ValueKey('locations-country-DE')), findsOneWidget);
     expect(find.text('Нет связи'), findsNothing);
+
+    // The full picker hides the scrolled home list. Its offset must not become
+    // the expansion state of the support code when a switch fails.
+    tester.view.physicalSize = const Size(720, 560);
+    await tester.pumpAndSettle();
+    final homeList = find.descendant(of: find.byKey(const PageStorageKey('desktop-connection')),
+        matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('all-countries')), 250, scrollable: homeList);
+    for (final key in ['all-countries', 'locations-country-DE', 'locations-review-failure']) {
+      final item = find.byKey(ValueKey(key));
+      expect(item, findsOneWidget);
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+    await tester.scrollUntilVisible(find.byKey(const ValueKey('home-apply-changes')), -200, scrollable: homeList);
+    expect(find.text('Вернуть прежние настройки'), findsOneWidget);
+    final code = find.text('Код для поддержки');
+    await tester.ensureVisible(code);
+    await tester.pumpAndSettle();
+    await tester.tap(code);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Windows keeps country search and focus while the window changes size', (tester) async {
