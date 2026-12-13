@@ -3,11 +3,12 @@ part of pokrov_app_shell;
 /// Only the small stats view repaints for a sample. The session itself belongs
 /// to the connection manager, so navigating away cannot reset its counters.
 class _TrafficPanel extends StatefulWidget {
-  const _TrafficPanel({required this.session, required this.connected, required this.read,
+  const _TrafficPanel({required this.session, required this.connected, required this.stopping, required this.read,
     required this.speedTest, required this.desktop});
 
   final TunnelSession session;
   final bool connected;
+  final bool stopping;
   final Future<RuntimeLiveStats> Function() read;
   final Widget speedTest;
   final bool desktop;
@@ -119,7 +120,7 @@ class _TrafficPanelState extends State<_TrafficPanel> with WidgetsBindingObserve
     return ui.SessionStatistics(
       compact: !widget.desktop,
       started: session.started, bytes: session.bytes, rates: List.of(session.rates),
-      connected: widget.connected, missing: _missing,
+      connected: widget.connected, stopping: widget.stopping, missing: _missing,
       speedTest: widget.speedTest,
     );
   }

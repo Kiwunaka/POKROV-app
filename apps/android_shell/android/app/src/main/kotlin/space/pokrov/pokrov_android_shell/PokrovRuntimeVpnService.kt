@@ -981,10 +981,10 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         activeCoreStartCompleted = false
         activeConfigContent = null
         activeVariantConfigContent = null
-        AndroidRuntimeState.markRunning("Защита сохранена. Повторите подключение или отключите POKROV.")
+        val message = "Интернет через VPN не подтверждён. Подключись снова или отключи POKROV."
+        AndroidRuntimeState.markRunning(message)
         AndroidRuntimeState.updateCoreEgressValidation(false)
-        AndroidRuntimeState.markDegraded(kind,
-            "Защита сохранена. Повторите подключение или отключите POKROV.")
+        AndroidRuntimeState.markDegraded(kind, message)
         updateRuntimeNotification()
     }
 
@@ -1396,7 +1396,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             ),
         )
         val visibleContent = if (selectedPackageRemoved) content.copy(
-            text = "Выбранное приложение удалено. Проверьте список приложений.",
+            text = "Приложение удалено. Проверь список в разделе «Маршрут и приложения».",
         ) else content
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(

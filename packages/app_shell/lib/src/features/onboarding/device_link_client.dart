@@ -71,6 +71,10 @@ class DeviceLinkReview {
         count = _clientInt(data['device_count']),
         limit = data['device_limit'] == null ? null : _clientInt(data['device_limit']),
         existingDevice = data['existing_device'] == true,
+        onlyCurrentDevice = switch (data['devices']) {
+          [{'is_current': true}] => true,
+          _ => false,
+        },
         lifetime = data['lifetime'] == true,
         checkout = _clientUri(data['checkout_url']);
 
@@ -84,6 +88,7 @@ class DeviceLinkReview {
   final int count;
   final int? limit;
   final bool existingDevice;
+  final bool onlyCurrentDevice;
   final bool lifetime;
   final Uri? checkout;
 

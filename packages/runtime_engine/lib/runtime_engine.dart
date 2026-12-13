@@ -4105,7 +4105,7 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
       canInitialize: false,
       canConnect: false,
       message: artifacts.coreArtifact != null
-          ? 'Модуль подключения найден. Запустите POKROV на устройстве, чтобы подключиться.'
+          ? 'Для подключения открой POKROV на устройстве.'
           : 'Не найден модуль подключения. Обнови POKROV и попробуй ещё раз.',
     );
   }

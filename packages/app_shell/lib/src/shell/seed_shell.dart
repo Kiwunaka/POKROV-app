@@ -4144,7 +4144,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         ? await _showVpnPermissionExplainer(context, recovery: recovery)
         : await _tvConfirm(context,
             title: recovery ? 'Нужно разрешение на VPN' : 'Разреши подключение',
-            message: 'Телевизор покажет запрос на подключение к VPN. Выбери «ОК», чтобы включить POKROV.',
+            message: 'В запросе на подключение выбери «ОК», чтобы включить VPN. Разрешать уведомления необязательно.',
             action: 'Запросить разрешение', dismiss: 'Не сейчас');
     if (!mounted) {
       return false;
@@ -4234,8 +4234,11 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final activeVariant =
         normalizeClientLocationVariantId(_activeVariantId) ?? 'direct';
     if (_runtimeSnapshot?.phase == RuntimePhase.running) {
+      if (_connectionExperience.phase == ConnectionExperiencePhase.disconnecting && activeCode.isNotEmpty) {
+        return _locationLabelForNodeCode(activeCode, variantId: activeVariant);
+      }
       if (!_connectionPresentation.isVerified) {
-        return 'Локация проверяется';
+        return 'Проверяем страну';
       }
       final exitMode = _connectionManager.previousSettingsActive
           ? _connectionManager._activeHelperPath?.mode : _connectionManager.materialCandidate?.warpMode;
@@ -4246,7 +4249,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         return 'WARP · страна выхода неизвестна';
       }
       if (activeCode.isEmpty) {
-        return 'Локация проверяется';
+        return 'Уточняем страну';
       }
       final activeLabel = _locationLabelForNodeCode(
         activeCode,
@@ -4295,7 +4298,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         if (city.code.trim().toLowerCase() != code) {
           continue;
         }
-        final cityLabel = _locationCityDisplayName(city, country);
+        final cityName = _locationCityDisplayName(city, country);
+        final status = _locationsCatalog?.serverStatuses.where((server) => server.code == city.code).firstOrNull;
+        final countryName = _locationCountryDisplayName(country.code, country.country);
+        final cityLabel = status != null && status.number > 0
+            ? ['$countryName ${status.number}', if (cityName != countryName) cityName].join(' · ')
+            : cityName;
         if (variantId == 'direct') {
           return cityLabel;
         }
@@ -4319,10 +4327,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           countryCode,
           node.country,
         );
-        return countryLabel.isNotEmpty ? countryLabel : 'Выбранная локация';
+        return countryLabel.isNotEmpty ? countryLabel : 'Выбранный сервер';
       }
     }
-    return 'Выбранная локация';
+    return 'Выбранный сервер';
   }
 
   @override
@@ -4339,11 +4347,18 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         }
       });
     }
+    final transportCatalog = _connectionManager.transportCatalog;
+    final preferredCandidate = transportCatalog?.candidates.where((candidate) =>
+        candidate.candidateRef == _clientExperience.preferredCandidateRef).firstOrNull;
+    final chosenCountry = preferredCandidate?.nodeCountryCode(transportCatalog!.candidates)
+        ?? _clientExperience.preferredCountryCode;
     final protectionState = ProtectionViewState(
       connection: connectionPresentation,
       routeMode: _selectedRouteMode,
       routeChangesPending: _runtimeSnapshot?.phase == RuntimePhase.running && _managedProfileDirty,
-      locationLabel: _homeLocationLabel,
+      locationLabel: !connectionPresentation.isVerified && chosenCountry.isNotEmpty
+          ? _locationCountryDisplayName(chosenCountry, chosenCountry)
+          : _homeLocationLabel,
       connectHintVisible: !_connectHintDismissed,
       slowConnectionVisible: _connectionManager._connectionCoordinator.slowStageVisible,
       vpnPermissionRecoveryVisible:
@@ -4357,18 +4372,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       openLocations: () => _selectTab(SeedTab.locations),
       openRules: _openRulesPage,
     );
-    final transportCatalog = _connectionManager.transportCatalog;
-    final preferredCandidate = transportCatalog?.candidates.where((candidate) =>
-        candidate.candidateRef == _clientExperience.preferredCandidateRef).firstOrNull;
-    final chosenCountry = preferredCandidate?.nodeCountryCode(transportCatalog!.candidates)
-        ?? _clientExperience.preferredCountryCode;
+    String? countryFor(String node) => _locationsCatalog?.countries.where((country) =>
+        country.cities.any((city) => city.code == node)).firstOrNull?.code;
     final selectedCountry = connectionPresentation.isVerified
-        ? _locationsCatalog?.countries.where((country) => country.cities.any((city) =>
-            city.code == _activeNodeCode)).firstOrNull?.code ??
-            (_connectionManager.previousSettingsActive
-                ? _connectionManager._workingSettings!.profile.preferredCountryCode
-                : _connectionManager.materialCandidate?.countryCode ?? '')
-        : chosenCountry;
+        ? countryFor(_activeNodeCode) ?? (_connectionManager.previousSettingsActive
+            ? _connectionManager._workingSettings!.profile.preferredCountryCode
+            : _connectionManager.materialCandidate?.countryCode ?? '')
+        : chosenCountry.isNotEmpty ? chosenCountry : countryFor(_clientExperience.preferredNodeCode) ?? '';
     if (_television case final platform?) {
       return _TvViewport(
         child: FutureBuilder<void>(
@@ -4408,6 +4418,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             statistics: pokrovPrivateClient || _dnsOnly ? null : _TrafficPanel(
               session: _connectionManager.trafficSession,
               connected: connectionPresentation.isVerified,
+              stopping: connectionPresentation.experience.phase == ConnectionExperiencePhase.disconnecting,
               read: _connectionManager.readLiveStats,
               speedTest: RepaintBoundary(child: _ConnectionSpeedCard(controller: _connectionSpeed, dashboard: true)),
               desktop: _desktop,

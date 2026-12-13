@@ -409,7 +409,7 @@ internal object AndroidRuntimeState {
             } else {
                 AndroidRuntimePhase.ARTIFACT_MISSING
             }
-            lastMessage = "Настройки POKROV изменены. Перед подключением обновите профиль."
+            lastMessage = "Настройки изменились. Открой POKROV и подключись снова."
         }
     }
 

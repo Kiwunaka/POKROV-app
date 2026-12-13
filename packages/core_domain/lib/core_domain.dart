@@ -231,15 +231,15 @@ extension AccessLanePresentation on AccessLane {
       case AccessLane.trialPremium:
         return '5 дней полного доступа без карты на первом устройстве.';
       case AccessLane.bonusPremium:
-        return 'Привяжите Telegram, чтобы получить +5 дней к доступу.';
+        return 'Доступ продлён за счёт бонусных дней.';
       case AccessLane.paidUnlimited:
-        return 'Платный доступ открывает полный пул доступных узлов без месячного лимита трафика.';
+        return 'Месячного лимита трафика нет. Выбирай любой доступный сервер.';
       case AccessLane.freeMonthly:
-        return 'После полного доступа остается базовый режим: бесплатный узел и возобновляемый лимит.';
+        return 'В базовом режиме доступен бесплатный сервер. Лимит трафика обновляется каждый месяц.';
       case AccessLane.freeSoftMode:
         return 'Если месячный лимит закончился, приложение покажет продление и поддержку.';
       case AccessLane.expiredOrBlocked:
-        return 'Продлите или активируйте доступ, чтобы снова подключиться.';
+        return 'Продли или активируй доступ, чтобы снова подключиться.';
     }
   }
 }

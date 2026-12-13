@@ -25,5 +25,5 @@ class SupportSnapshot {
       'Помощь: $supportBot, отзывы: $feedbackBot, почта: $supportEmail. Новости выходят в $publicChannel.';
 
   String get communityBonusSummary =>
-      'Подпишитесь на $publicChannel и заберите разовый бонус +$channelBonusDays дней.';
+      'Подпишись на $publicChannel и получи ещё $channelBonusDays дней доступа. Бонус можно получить один раз.';
 }

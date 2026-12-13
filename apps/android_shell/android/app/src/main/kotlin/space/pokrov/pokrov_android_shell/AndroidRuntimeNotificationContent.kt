@@ -30,6 +30,6 @@ internal fun androidRuntimeNotificationContent(
         AndroidRuntimeNotificationState.CONNECTING -> "Защита подключается"
         AndroidRuntimeNotificationState.CONNECTED -> "Защита включена"
         AndroidRuntimeNotificationState.RECONNECTING -> "Защита восстанавливается"
-        AndroidRuntimeNotificationState.FAILED -> "Защита требует внимания"
+        AndroidRuntimeNotificationState.FAILED -> "Проверь подключение в POKROV"
     },
 )

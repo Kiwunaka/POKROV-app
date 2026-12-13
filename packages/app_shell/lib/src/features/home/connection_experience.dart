@@ -457,7 +457,7 @@ class ConnectionPresentation {
         ConnectionStage.tunnel => 'Запускаем защищённое соединение',
         ConnectionStage.network => 'Проверяем доступность сети',
         ConnectionStage.dns => 'Проверяем адреса сайтов через VPN',
-        ConnectionStage.egress => 'Проверяем подключение через выбранную локацию',
+        ConnectionStage.egress => 'Проверяем подключение через выбранный сервер',
         ConnectionStage.idle ||
         ConnectionStage.complete =>
           'Настраиваем защищённое соединение',

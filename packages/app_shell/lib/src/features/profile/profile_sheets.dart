@@ -657,7 +657,9 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                         const SizedBox(height: 10),
                       ],
                       if (list.full) Text(
-                        'Все места заняты. Чтобы освободить место, выбери старое устройство.',
+                        items.length == 1 && items.first.current
+                            ? 'Место занято этим устройством. Чтобы заменить его, войди в тот же аккаунт в браузере на другом устройстве и открой «Устройства».'
+                            : 'Все места заняты. Чтобы освободить место, выбери старое устройство.',
                         style: TextStyle(color: tokens.ink, fontWeight: FontWeight.w500),
                       ),
                       for (final device in items)

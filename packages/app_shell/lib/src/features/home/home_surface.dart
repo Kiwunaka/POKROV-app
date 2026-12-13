@@ -119,9 +119,7 @@ class _QuickConnectSection extends StatelessWidget {
         phase: stoppedFailure ? ui.ConnectionPhase.error : _homeUiPhase(presentation),
         accessBadge: loginRecoveryRequired ? 'Восстановить вход'
             : _accessShortValue(appContext, bonusSummary, freeProfileAccess, subscriptionInfo),
-        connectedCountry: !presentation.isVerified && countryCode.isNotEmpty
-            ? _locationCountryDisplayName(countryCode, countryCode)
-            : protectionState.locationLabel.split(' · ').first,
+        connectedCountry: protectionState.locationLabel.split(' · ').first,
         statusLabel: presentation.isVerified
             ? dnsOnly ? 'SmartDNS работает' : usingWhitelistTransport
                 ? 'Подключено через обход'

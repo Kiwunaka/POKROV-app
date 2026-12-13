@@ -655,7 +655,7 @@ class RuntimeHostBridge(
             ?: run {
                 AndroidRuntimeState.markFailure(
                     kind = "missing_route_mode",
-                    message = "Сначала обновите настройки POKROV и попробуйте подключиться еще раз.",
+                    message = "Выбери маршрут в POKROV и подключись снова.",
                 )
                 return AndroidRuntimeState.snapshot()
             }
@@ -763,7 +763,7 @@ class RuntimeHostBridge(
         fun rejectForeground(): Map<String, Any?> {
             clientRequestId?.let { AndroidConnectRequestOwner.cancel(it) }
             invalidatePendingConnect()
-            AndroidRuntimeState.markFailure("connect_cancelled", "Автоподключение отменено. Проверьте сеть и разрешения.")
+            AndroidRuntimeState.markFailure("connect_cancelled", "Автоподключение отменено. Проверь сеть и разрешения POKROV.")
             return AndroidRuntimeState.snapshot()
         }
         if (foreground != null && !foregroundContextCurrent(foreground)) return rejectForeground()
@@ -806,7 +806,7 @@ class RuntimeHostBridge(
         if (stagedConfigPath.isNullOrBlank()) {
             AndroidRuntimeState.markFailure(
                 kind = "missing_staged_config",
-                message = "Сначала завершите подготовку устройства, затем попробуйте подключиться еще раз.",
+                message = "Нужно настроить VPN. Открой POKROV и нажми «Подключить».",
             )
             return AndroidRuntimeState.snapshot()
         }
@@ -816,7 +816,7 @@ class RuntimeHostBridge(
         if (routeMode.isBlank()) {
             AndroidRuntimeState.markFailure(
                 kind = "missing_route_mode",
-                message = "Сначала обновите настройки POKROV и попробуйте подключиться еще раз.",
+                message = "Выбери маршрут в POKROV и подключись снова.",
             )
             return AndroidRuntimeState.snapshot()
         }

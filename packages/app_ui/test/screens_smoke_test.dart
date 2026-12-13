@@ -163,6 +163,31 @@ void main() {
     expect(destination, PokrovTab.help);
   });
 
+  testWidgets('large-text traffic samples keep both controls in place', (tester) async {
+    final start = DateTime.now();
+    const speed = ValueKey('speed');
+    const next = ValueKey('below');
+    Future<void> sample(int rate) => _pump(tester, SingleChildScrollView(child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(children: [
+        SessionStatistics(started: start, compact: true, connected: true, missing: false,
+          bytes: rate, rates: [(time: start, up: rate, down: rate)],
+          speedTest: FilledButton(key: speed, onPressed: _noop, child: const Text('Измерить скорость'))),
+        TextButton(key: next, onPressed: _noop, child: const Text('Маршрут и приложения')),
+      ]),
+    )), textScale: 2);
+    await sample(0);
+    final shortcut = tester.getTopLeft(find.byKey(next)).dy;
+    await sample(119321981);
+    expect(tester.getTopLeft(find.byKey(next)).dy, shortcut);
+    await tester.tap(find.byKey(const ValueKey('toggle-session-stats')));
+    await tester.pumpAndSettle();
+    final button = tester.getTopLeft(find.byKey(speed)).dy;
+    await sample(0);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byKey(speed)).dy, button);
+  });
+
   testWidgets('status sheet on and off', (tester) async {
     for (final phase in [ConnectionPhase.on, ConnectionPhase.off]) {
       await _pump(tester, StatusSheet(data: PokrovSampleData.status(phase: phase), onPrimary: _noop, onDetails: _noop));

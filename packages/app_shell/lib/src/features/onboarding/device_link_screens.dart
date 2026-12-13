@@ -552,6 +552,7 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
     final devices = data?.purpose == 'devices';
     final ready = status == 'ready';
     final full = status == 'limit';
+    final onlyPhone = full && data?.onlyCurrentDevice == true;
     final profile = status == 'wrong_account' || status == 'sign_in';
     final tv = data?.television == true;
     final target = tv ? 'ТВ' : 'ПК';
@@ -569,7 +570,7 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
       _ => _error == null ? 'Проверяем запрос…' : 'Проверь соединение',
     };
     final primary = full
-        ? 'Освободить место'
+        ? onlyPhone ? 'Посмотреть устройства' : 'Освободить место'
         : devices
             ? 'Открыть устройства'
             : !login
@@ -618,7 +619,9 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
             if (ready || full) ...[
               const SizedBox(height: 8),
               Text(
-                  full
+                  onlyPhone
+                      ? 'Место занято этим телефоном. Для входа на $target освободи место через кабинет или выбери другой аккаунт.'
+                      : full
                       ? 'Выбери старое устройство. После отвязки вернись сюда и подтверди вход отдельно.'
                       : prompt,
                   style: const TextStyle(

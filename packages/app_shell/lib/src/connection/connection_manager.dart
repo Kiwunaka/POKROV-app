@@ -1040,6 +1040,7 @@ class ConnectionManager extends ChangeNotifier {
 
   Future<void> _disconnectProtectedHandoff({String? requestId}) async {
     _smartAccessRouteProfile = null;
+    var stillRunning = false;
     _connectionCoordinator.beginAction(ConnectionTransitionIntent.disconnect);
     final generation = _connectionCoordinator.operationGeneration;
     _update(() => _activePhase = ConnectionPhase.disconnecting);
@@ -1065,15 +1066,25 @@ class ConnectionManager extends ChangeNotifier {
       stopped = await _settleRuntimeDisconnectTransition(stopped, ownerGeneration: generation);
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
       _runtimeSnapshot = stopped;
-      if (!_runtimeStopConfirmed(stopped)) throw StateError('protected_stop_unconfirmed');
+      if (!_runtimeStopConfirmed(stopped)) {
+        stillRunning = stopped.isCleanlyHealthy;
+        throw StateError('protected_stop_unconfirmed');
+      }
       _protectedHandoffActive = false;
       _activeCandidateRef = null;
       _activePhase = null;
-      _runtimeHeadline = null;
+      _runtimeHeadline = _connectionFailureMessage = null;
     } on Object {
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
-      _activePhase = ConnectionPhase.actionRequired;
-      _runtimeHeadline = _connectionFailureMessage = 'Отключение не подтверждено. Попробуй ещё раз.';
+      // The control still shows the verified live tunnel if Stop was refused.
+      // Explain the refusal there too, without turning a working VPN into a
+      // failed connection or resetting its counters.
+      final message = stillRunning
+          ? 'VPN остался включён. Нажми «Отключить» ещё раз.'
+          : 'Отключение не подтверждено. Проверь состояние VPN.';
+      _activePhase = stillRunning ? null : ConnectionPhase.actionRequired;
+      _runtimeHeadline = _connectionFailureMessage = message;
+      _notify(message, tone: PokrovSnackTone.danger);
     } finally {
       if (!_disposed && _connectionCoordinator.ownsOperation(generation)) {
         _connectionCoordinator.finishAction();
@@ -2289,9 +2300,9 @@ class ConnectionManager extends ChangeNotifier {
                 ? 'Выход через VPN не подтверждён'
                 : 'Подключение восстановлено',
         detail: current.isCoreEgressValidationPending
-            ? 'Соединение запущено. POKROV проверяет выход через выбранную локацию.'
+            ? 'Проверяем интернет через выбранный сервер.'
             : current.hasCoreEgressValidationFailure
-                ? 'POKROV не подтвердил выход через выбранную локацию.'
+                ? 'Не удалось проверить интернет через выбранный сервер.'
                 : current.isCleanlyHealthy
                     ? 'Настройки обновлены. Проверка соединения прошла.'
                     : 'Настройки обновлены. Соединение запущено, но одна из проверок требует внимания.',
@@ -5380,9 +5391,9 @@ class ConnectionManager extends ChangeNotifier {
             detail: warpFallbackUsed
                 ? '$_connectionHelperLabel не прошёл проверку. POKROV сохранил рабочий обычный VPN.'
                 : current.isCoreEgressValidationPending
-                    ? 'Соединение запущено. POKROV проверяет выход через выбранную локацию.'
+                    ? 'Проверяем интернет через выбранный сервер.'
                     : current.hasCoreEgressValidationFailure
-                        ? 'POKROV не подтвердил выход через выбранную локацию.'
+                        ? 'Не удалось проверить интернет через выбранный сервер.'
                         : usedCachedProfile
                             ? 'Сервер не ответил вовремя. Использованы последние проверенные настройки.'
                             : current.isCleanlyHealthy
@@ -5519,7 +5530,7 @@ class ConnectionManager extends ChangeNotifier {
         'profile_preparation_timeout' => 'Не удалось вовремя подготовить настройки VPN. Попробуй подключиться ещё раз.',
         'local_profile_storage' => 'POKROV не смог прочитать или сохранить настройки VPN на устройстве. Перезапусти приложение и попробуй снова.',
         'transport_catalog_incompatible' => 'Эта версия POKROV не поддерживает полученный список маршрутов. Проверь обновления приложения.',
-        'transport_catalog_selection_mismatch' => 'Сервис не подтвердил выбранный маршрут. Попробуй «Авто» или выбери другую локацию.',
+        'transport_catalog_selection_mismatch' => 'Сервис не подтвердил выбранный маршрут. Попробуй «Авто» или выбери другую страну.',
         _ when manifestFailure != null => 'Не удалось проверить полученные настройки VPN. Попробуй подключиться ещё раз.',
         _ when failureOperation == 'managed_profile_refresh' && closedFailure == null =>
           'Не удалось подготовить настройки VPN. Попробуй ещё раз. Если ошибка повторится, отправь отчёт из «Диагностики».',
@@ -6083,7 +6094,7 @@ class ConnectionManager extends ChangeNotifier {
         _runtimeHeadline = current.phase == RuntimePhase.running
             ? 'POKROV подключен. $_connectionHelperLabel временно на паузе.'
             : current.message.trim().isEmpty
-                ? 'Обычный VPN тоже не подключился. Попробуй другую локацию.'
+                ? 'Обычный VPN тоже не подключился. Выбери другую страну.'
                 : current.message;
       });
       if (current.phase == RuntimePhase.running) {
@@ -6696,7 +6707,7 @@ class ConnectionManager extends ChangeNotifier {
       _runtimeHeadline = shouldRetryAutomatically
           ? confirmedLabFailure
               ? 'Основное подключение не ответило. Пробуем резервное…'
-              : 'Локация не ответила. Пробуем другую…'
+              : 'Не удалось подключиться. Пробуем другой сервер…'
           : failed.message.trim().isEmpty
               ? 'Подключение остановлено. Попробуй ещё раз.'
               : failed.message;
@@ -7292,7 +7303,7 @@ class ConnectionManager extends ChangeNotifier {
         }
         confirmed = result.preferredNodeCode.trim().toLowerCase();
         if (confirmed.isEmpty) {
-          throw const BootstrapFailure('Не удалось подтвердить локацию.');
+          throw const BootstrapFailure('Не удалось подтвердить выбор сервера.');
         }
       }
       if (_disposed) {
@@ -7329,12 +7340,12 @@ class ConnectionManager extends ChangeNotifier {
       if (!reconnect) return;
       if (wasConnected) {
         await _reconnectAfterManagedProfileChange(
-          progressMessage: 'Переключаем локацию…',
-          successMessage: 'Локация применена.',
+          progressMessage: 'Меняем сервер…',
+          successMessage: 'Сервер изменён.',
         );
       } else {
         _notify(
-          'Локация сохранена. Подключи POKROV.',
+          'Сервер выбран. Нажми «Подключить», чтобы включить VPN.',
           tone: PokrovSnackTone.success,
         );
       }
@@ -7372,7 +7383,7 @@ class ConnectionManager extends ChangeNotifier {
         _runtimeHeadline = previousHeadline;
       });
       _notify(
-        'Не удалось сохранить локацию. Проверь подключение и попробуй ещё раз.',
+        'Не удалось сохранить выбор сервера. Проверь подключение и попробуй ещё раз.',
         tone: PokrovSnackTone.danger,
       );
     } finally {

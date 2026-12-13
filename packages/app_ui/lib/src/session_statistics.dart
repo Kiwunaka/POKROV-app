@@ -21,7 +21,7 @@ typedef _Point = ({DateTime time, int? down, int? up});
 class SessionStatistics extends StatefulWidget {
   const SessionStatistics({super.key, required this.started, required this.bytes,
     required this.rates, required this.speedTest, required this.compact,
-    required this.connected, required this.missing});
+    required this.connected, required this.missing, this.stopping = false});
 
   final DateTime? started;
   final int? bytes;
@@ -30,6 +30,7 @@ class SessionStatistics extends StatefulWidget {
   final bool compact;
   final bool connected;
   final bool missing;
+  final bool stopping;
 
   @override
   State<SessionStatistics> createState() => _SessionStatisticsState();
@@ -56,10 +57,9 @@ class _SessionStatisticsState extends State<SessionStatistics> {
   }
 
   String _elapsed(DateTime start) {
-    final elapsed = DateTime.now().difference(start);
-    if (elapsed.inSeconds < 60) return '${math.max(0, elapsed.inSeconds)} с';
-    if (elapsed.inHours == 0) return '${elapsed.inMinutes} мин';
-    return '${elapsed.inHours} ч ${elapsed.inMinutes.remainder(60)} мин';
+    final seconds = math.max(0, DateTime.now().difference(start).inSeconds);
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${two(seconds ~/ 3600)}:${two(seconds ~/ 60 % 60)}:${two(seconds % 60)}';
   }
 
   @override
@@ -75,40 +75,69 @@ class _SessionStatisticsState extends State<SessionStatistics> {
     final purple = Theme.of(context).brightness == Brightness.dark ? const Color(0xffbfafff) : const Color(0xff6641c5);
     final total = widget.bytes == null ? '—' : formatTrafficBytes(widget.bytes!);
     final elapsed = widget.started == null ? '' : ' · ${_elapsed(widget.started!)}';
-    final state = !widget.connected
+    final state = widget.stopping ? 'Завершаем сеанс…' : !widget.connected
         ? widget.started == null ? 'Скорость и трафик появятся после подключения.' : 'Сеанс сохранён. Ждём подключения.'
         : widget.missing ? 'Нет данных о скорости. Проверим автоматически.'
         : down == null || up == null ? 'Получаем данные…'
         : up == 0 && down == 0 ? 'Нет передачи' : null;
     final number = TextStyle(fontWeight: FontWeight.w700, fontSize: compact ? 15 : 21,
       height: 1.15, color: ink, fontFeatures: const [FontFeature.tabularFigures()]);
-    Widget rate(String name, int? current, Color color, IconData icon) => Semantics(
-      label: '$name ${_rate(current)} Мбит/с',
-      excludeSemantics: true,
-      child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
-        Icon(icon, size: 18, color: color),
-        if (!compact || open) Text(name, style: TextStyle(color: color, fontSize: 14)),
-        Text(_rate(current), style: number),
-        if (!compact || open) Text('Мбит/с', style: TextStyle(color: soft, fontSize: 13)),
-      ]),
-    );
+    // Reserve each direction's space before the first sample. Crossing a
+    // decimal boundary must not push the speed test or a shortcut down.
+    final values = LayoutBuilder(builder: (context, constraints) {
+      final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+      final width = constraints.maxWidth / scale;
+      final stacked = open && width < 490;
+      final unit = Text('Мбит/с', style: TextStyle(color: soft, fontSize: 13));
+      Widget rate(String name, int? current, Color color, IconData icon) {
+        final arrow = Icon(icon, size: 18, color: color);
+        final title = Row(mainAxisSize: MainAxisSize.min, children: [
+          arrow, const SizedBox(width: 4),
+          Flexible(child: Text(name, style: TextStyle(color: color, fontSize: 14))),
+        ]);
+        final reading = Text(_rate(current), style: number);
+        final amount = Row(mainAxisSize: MainAxisSize.min, children: [
+          if (!open) ...[arrow, const SizedBox(width: 4)],
+          Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: reading)),
+          if (open) ...[const SizedBox(width: 4), unit],
+        ]);
+        return Semantics(
+          label: current == null ? '$name. Нет данных' : '$name ${_rate(current)} Мбит/с',
+          excludeSemantics: true,
+          child: !open ? amount : stacked
+              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [title, amount])
+              : Row(children: [title, const SizedBox(width: 6), Expanded(child: amount)]),
+        );
+      }
+      final download = rate('Скачивание', down, green, Icons.south_rounded);
+      final upload = rate('Отдача', up, purple, Icons.north_rounded);
+      if (open && width < 266) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          download, const SizedBox(height: 8), upload,
+        ]);
+      }
+      final ownLine = !open && width < 238;
+      final pair = Row(children: [
+        Expanded(child: download), const SizedBox(width: 8), Expanded(child: upload),
+        if (!open && !ownLine) unit,
+      ]);
+      return ownLine ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [pair, unit]) : pair;
+    });
     final header = Wrap(
       alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
       runSpacing: 8, spacing: 12, children: [
         Text('Сейчас через VPN', textScaler: pokrovTitleScaler(context),
           style: pokrovTextStyle(context, PokrovText.heading).copyWith(fontSize: compact ? 15 : 18)),
-        Text.rich(TextSpan(children: [
-          const TextSpan(text: 'За сеанс '),
-          TextSpan(text: total, style: number.copyWith(fontSize: 16)),
-          TextSpan(text: elapsed),
-        ]), style: TextStyle(fontSize: 14, color: soft, fontFeatures: const [FontFeature.tabularFigures()])),
+        ConstrainedBox(
+          constraints: BoxConstraints(minWidth: MediaQuery.textScalerOf(context).scale(14) * 18),
+          child: Text.rich(TextSpan(children: [
+            const TextSpan(text: 'За сеанс '),
+            TextSpan(text: total, style: number.copyWith(fontSize: 16)),
+            TextSpan(text: elapsed),
+          ]), style: TextStyle(fontSize: 14, color: soft, fontFeatures: const [FontFeature.tabularFigures()])),
+        ),
       ]);
-    final values = Wrap(spacing: compact ? 10 : 24, runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center, children: [
-        rate('Скачивание', down, green, Icons.south_rounded),
-        rate('Отдача', up, purple, Icons.north_rounded),
-        if (!open) Text('Мбит/с', style: TextStyle(color: soft, fontSize: 12)),
-      ]);
+
     final card = Padding(
       padding: EdgeInsets.only(top: compact ? 10 : 20),
       child: Material(
@@ -124,13 +153,16 @@ class _SessionStatisticsState extends State<SessionStatistics> {
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Wrap(alignment: WrapAlignment.spaceBetween, spacing: 12, runSpacing: 4, children: [
                       Text('Скорость сейчас', style: TextStyle(fontSize: 14, color: ink, fontWeight: FontWeight.w700)),
-                      Text('За сеанс $total', style: TextStyle(fontSize: 14, color: soft,
-                        fontFeatures: const [FontFeature.tabularFigures()])),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(minWidth: MediaQuery.textScalerOf(context).scale(14) * 10),
+                        child: Text('За сеанс $total', style: TextStyle(fontSize: 14, color: soft,
+                          fontFeatures: const [FontFeature.tabularFigures()])),
+                      ),
                     ]),
                     const SizedBox(height: 5),
                     if (!open) values
                     else if (widget.started != null) Text('Время сеанса · ${_elapsed(widget.started!)}',
-                      style: TextStyle(fontSize: 14, color: soft)),
+                      style: TextStyle(fontSize: 14, color: soft, fontFeatures: const [FontFeature.tabularFigures()])),
                     if (!open && (widget.missing || !widget.connected)) Text(state!, style: pokrovTextStyle(context, PokrovText.caption)),
                   ])),
                   Icon(open ? Icons.expand_less : Icons.expand_more, color: green),
@@ -151,8 +183,8 @@ class _SessionStatisticsState extends State<SessionStatistics> {
                   RepaintBoundary(child: SizedBox(height: compact ? 84 : 96, child: CustomPaint(
                     painter: _RateChart(widget.rates, green, purple, pokrovColor(context, PokrovColors.track))))),
                   Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Text('Минуту назад', style: pokrovTextStyle(context, PokrovText.caption)),
-                    Text('Сейчас', style: pokrovTextStyle(context, PokrovText.caption)),
+                    Text('Минуту назад', style: pokrovTextStyle(context, PokrovText.caption).copyWith(color: soft, fontWeight: FontWeight.w500)),
+                    Text('Сейчас', style: pokrovTextStyle(context, PokrovText.caption).copyWith(color: soft, fontWeight: FontWeight.w500)),
                   ]),
                 ],
                 const Divider(height: 26), widget.speedTest,

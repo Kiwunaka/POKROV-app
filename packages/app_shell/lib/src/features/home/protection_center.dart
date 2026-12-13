@@ -373,7 +373,7 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
         key: const ValueKey('protection-repair-confirmation'),
         title: const Text('Проверить и восстановить?'),
         content: const Text(
-          'POKROV переподключит защиту. Интернет может пропасть на несколько секунд. Локация и правила сохранятся.',
+          'POKROV переподключит защиту. Интернет может пропасть на несколько секунд. Выбор страны и правила сохранятся.',
         ),
         actions: [
           TextButton(
@@ -590,7 +590,7 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
               ),
               const SizedBox(height: 8),
               Text(
-                'POKROV один раз переподключится и повторит проверку. Локация и правила сохранятся.',
+                'POKROV один раз переподключится и повторит проверку. Выбор страны и правила сохранятся.',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: p.muted,
                       height: 1.35,
@@ -936,7 +936,7 @@ class _ProtectionDetailsMeta extends StatelessWidget {
         runSpacing: 8,
         children: [
           _ProtectionMetric(
-            label: 'Локация',
+            label: 'Сервер',
             value: location.isEmpty ? 'Не определена' : location,
           ),
           _ProtectionMetric(label: 'Последняя проверка', value: checkedLabel),
@@ -993,7 +993,7 @@ List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
           RuntimeDiagnosticState.healthy => const _ProtectionCheck(
               title: 'Адреса сайтов',
               value: 'Готов',
-              detail: 'POKROV может находить адреса сайтов и локаций.',
+              detail: 'POKROV может находить адреса сайтов и серверов.',
               icon: Icons.dns_rounded,
               tone: _ProtectionCheckTone.success,
             ),
@@ -1025,7 +1025,7 @@ List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
           ? const _ProtectionCheck(
               title: 'Выход через VPN',
               value: 'Подтверждён',
-              detail: 'Тестовый адрес открылся через выбранную локацию.',
+              detail: 'Тестовый адрес открылся через выбранный сервер.',
               icon: Icons.public_rounded,
               tone: _ProtectionCheckTone.success,
             )
@@ -1033,7 +1033,7 @@ List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
               ? const _ProtectionCheck(
                   title: 'Выход через VPN',
                   value: 'Не подтверждён',
-                  detail: 'Тестовый адрес не открылся через выбранную локацию.',
+                  detail: 'Тестовый адрес не открылся через выбранный сервер.',
                   icon: Icons.public_off_outlined,
                   tone: _ProtectionCheckTone.danger,
                 )
@@ -1101,7 +1101,7 @@ String _consumerTunnelDetail(RuntimeSnapshot? snapshot) {
       'Не удалось подтвердить DNS-подключение устройства. Попробуй подключиться снова.',
     'tls_handshake_failed' ||
     'tunnel_handshake_failed' =>
-      'Защищённый канал до выбранной локации не отвечает. Попробуй другую локацию или подключись снова.',
+      'Не удалось подключиться к серверу. Выбери другую страну или подключись снова.',
     'core_egress_probe_failed' =>
       'Не удалось подтвердить защищённое подключение. Попробуй подключиться снова.',
     'default_network_unavailable' ||
