@@ -26,9 +26,12 @@ class PokrovBanner extends StatelessWidget {
         stops: const [0, .22, .58, 1],
         transform: const GradientRotation(.03),
       )),
-      child: CustomPaint(painter: const _SilkPainter(), child: Material(
-        type: MaterialType.transparency, child: child,
-      )),
+      child: Stack(fit: StackFit.passthrough, children: [
+        const Positioned.fill(child: RepaintBoundary(
+          child: CustomPaint(painter: _SilkPainter(), isComplex: true),
+        )),
+        Material(type: MaterialType.transparency, child: child),
+      ]),
     ),
   );
 }

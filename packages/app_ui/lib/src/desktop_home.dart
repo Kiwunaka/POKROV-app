@@ -66,18 +66,56 @@ class _DesktopHome extends StatelessWidget {
           alignment: Alignment.centerRight,
           child: SizedBox(width: side, height: double.infinity, child: Material(
             color: pokrovColor(context, PokrovColors.surface),
-            child: home.locationsOpen
-                ? FocusScope(autofocus: true, child: home.locations!)
-                : ListView(
+            child: _SidePane(
+              picker: home.locationsOpen ? home.locations : null,
+              shortcuts: home.locationsOpen ? null : ListView(
                     key: const PageStorageKey('desktop-actions'),
                     primary: false,
                     padding: EdgeInsets.symmetric(horizontal: side < 352 ? 14 : 22, vertical: 18),
                     children: [shortcuts],
                   ),
+            ),
           )),
         ),
       ]);
     });
+  }
+}
+
+/// Keep the opener and the country search mounted across panel switches.
+/// Only the visible pane receives new data, input and animation ticks.
+class _SidePane extends StatefulWidget {
+  const _SidePane({this.picker, this.shortcuts});
+  final Widget? picker;
+  final Widget? shortcuts;
+
+  @override
+  State<_SidePane> createState() => _SidePaneState();
+}
+
+class _SidePaneState extends State<_SidePane> {
+  Widget? _picker;
+  Widget? _shortcuts;
+
+  Widget _pane(Widget? child, bool active) => Offstage(
+    offstage: !active,
+    child: ExcludeFocus(excluding: !active, child: TickerMode(
+      enabled: active, child: RepaintBoundary(child: child),
+    )),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final open = widget.picker != null;
+    if (open) {
+      _picker = FocusScope(autofocus: true, child: widget.picker!);
+    } else {
+      _shortcuts = widget.shortcuts;
+    }
+    return Stack(fit: StackFit.expand, children: [
+      _pane(_shortcuts, !open),
+      _pane(_picker, open),
+    ]);
   }
 }
 

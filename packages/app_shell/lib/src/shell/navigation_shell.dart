@@ -132,11 +132,8 @@ class _MobileShell extends StatelessWidget {
   );
 }
 
-/// Calm cross-tab transition: fades 0.92 -> 1 over [_MotionTokens.short]
-/// while the content drifts 8px in from the side of travel (vertically for
-/// the desktop sidebar), confirming the spatial model of the navigation.
-/// The wrapped [_LazyIndexedStack] keeps every opened tab alive and reduced
-/// motion switches instantly.
+/// Move the tab's existing paint layer without compositing a translucent
+/// copy of the entire window. Reduced motion switches instantly.
 class _TabTransition extends StatefulWidget {
   const _TabTransition({
     required this.index,
@@ -192,15 +189,9 @@ class _TabTransitionState extends State<_TabTransition>
         final progress = _MotionScope.of(context).disableAnimations
             ? 1.0
             : _MotionTokens.emphasized.transform(_controller.value);
-        // Hard-capped at 8px: any more and the fade-dominant transition
-        // starts reading as a carousel.
-        final drift = (1 - progress) * 8 * _direction;
-        return Opacity(
-          opacity: 0.92 + 0.08 * progress,
-          child: Transform.translate(
-            offset: Offset(drift, 0),
-            child: child,
-          ),
+        return Transform.translate(
+          offset: Offset((1 - progress) * 8 * _direction, 0),
+          child: child,
         );
       },
     );
@@ -245,11 +236,7 @@ class _LazyIndexedStackState extends State<_LazyIndexedStack> {
   Widget build(BuildContext context) {
     // Keep inactive widget configurations stable. Activation uses the latest
     // builder so account and runtime changes are visible before the tab paints.
-    for (final entry in widget.builders.indexed) {
-      if (entry.$1 == widget.index) {
-        _children[entry.$1] = entry.$2(context);
-      }
-    }
+    _children[widget.index] = widget.builders[widget.index](context);
     return Stack(
       fit: StackFit.expand,
       children: [

@@ -230,7 +230,8 @@ void main() {
       onAuto: _noop, onSelect: (_) {}, onBack: () => back++, onSelectConnection: () => manual++,
       onMtsBridge: () => bridge++));
     expect(find.text('Германия'), findsOneWidget);
-    expect(find.text('38 мс'), findsOneWidget, reason: 'a measured delay is shown as measured');
+    expect(find.text('Выбрано · 38 мс'), findsOneWidget,
+        reason: 'a selected country keeps its measured delay and does not claim a live connection');
     await tester.tap(find.byIcon(Icons.arrow_back_rounded));
     final protocol = find.byKey(const ValueKey('locations-select-connection'));
     final country = find.byKey(const ValueKey('locations-country-DE'));

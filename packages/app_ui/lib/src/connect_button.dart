@@ -107,7 +107,7 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
         alignment: Alignment.center,
         children: [
           Positioned.fill(
-            child: CustomPaint(
+            child: RepaintBoundary(child: CustomPaint(
               painter: _RingPainter(
                 phase: phase,
                 spin: _spin,
@@ -116,7 +116,7 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
                 accent: widget.onBanner ? Colors.white70 : pokrovColor(context, PokrovColors.accent),
                 track: widget.onBanner ? Colors.white24 : pokrovColor(context, PokrovColors.track),
               ),
-            ),
+            )),
           ),
           Semantics(
             button: true,
@@ -135,8 +135,8 @@ class _PokrovConnectButtonState extends State<PokrovConnectButton> with TickerPr
                 boxShadow: [
                   BoxShadow(
                     color: on ? pokrovColor(context, PokrovColors.accent).withValues(alpha: 0.35) : Color(0x1F103D2E),
-                    blurRadius: 44,
-                    offset: Offset(0, 18),
+                    blurRadius: widget.onBanner ? 20 : 44,
+                    offset: Offset(0, widget.onBanner ? 8 : 18),
                   ),
                 ],
               ),

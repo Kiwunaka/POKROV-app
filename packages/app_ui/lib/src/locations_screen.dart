@@ -256,7 +256,7 @@ class _CountryRow extends StatelessWidget {
     final connected = c != null && c.servers.any((server) => server.connected);
     final caption = [
       if (c == null) 'POKROV выберет страну',
-      if (connected) 'Сейчас подключено',
+      if (connected) 'Сейчас подключено' else if (selected && c != null) 'Выбрано',
       if (c != null && !c.available) 'Недоступна' else if (ping != null) '$ping мс',
     ].join(' · ');
     return Semantics(
