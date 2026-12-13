@@ -14,6 +14,7 @@ int main() {
   std::vector<Command> operations;
   std::vector<Command> completed;
   std::atomic<bool> wrong_thread{false};
+  int stages = 0;
   std::mutex completed_lock;
   const auto completed_count = [&] {
     std::lock_guard<std::mutex> guard(completed_lock);
@@ -28,6 +29,13 @@ int main() {
           while (!control->cancel_requested && ::GetTickCount64() < deadline) ::Sleep(1);
         }
         ServiceRuntimeSnapshot result;
+        if (command == Command::kStageProfile && ++stages == 1) {
+          result.trusted = result.compatible = true;
+          result.status = Status::kNotReady;
+          result.phase = "initialized";
+          result.failure = "runtime_busy";
+          return result;
+        }
         result.command_accepted = !control->cancel_requested;
         return result;
       });
@@ -52,10 +60,19 @@ int main() {
     ::WaitForSingleObject(ready, 50);
     runner.Drain();
   }
+  bool staged = false;
+  if (!runner.Submit(Command::kStageProfile, "fixture", std::make_shared<ServiceCallControl>(),
+                     [&](auto snapshot) { staged = snapshot.command_accepted; })) return 1;
+  while (!staged && ::GetTickCount64() < deadline) {
+    ::WaitForSingleObject(ready, 50);
+    runner.Drain();
+  }
   runner.Shutdown();
   ::CloseHandle(ready);
   const std::vector<Command> expected{Command::kConnect, Command::kDisconnect};
-  if (wrong_thread || completed != expected || operations != expected) {
+  const std::vector<Command> attempts{Command::kConnect, Command::kDisconnect,
+                                      Command::kStageProfile, Command::kStageProfile};
+  if (wrong_thread || !staged || completed != expected || operations != attempts) {
     std::cerr << "worker blocked the owner, reordered runtime work or completed on the wrong thread\n";
     return 1;
   }

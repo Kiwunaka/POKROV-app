@@ -259,6 +259,25 @@ int main() {
          "Stop discarded an active, staged or retained profile intent");
   expect(BindSnapshotToProfileIntent(staged, digest).failure == "profile_identity_mismatch",
          "another staged profile bypassed the expected identity");
+  auto refused_stage = versioned;
+  refused_stage.trusted = refused_stage.compatible = true;
+  refused_stage.status = Status::kNotReady;
+  refused_stage.failure = "runtime_busy";
+  std::string stage_intent;
+  expect(ConfirmStagedProfile(refused_stage, digest, stage_intent) == "runtime_busy" &&
+             BindSnapshotToProfileIntent(versioned, stage_intent).failure == "none",
+         "a refused first stage left a phantom profile on the next status read");
+  auto accepted_stage = staged;
+  accepted_stage.trusted = accepted_stage.compatible = accepted_stage.command_accepted = true;
+  accepted_stage.status = Status::kOk;
+  expect(ConfirmStagedProfile(accepted_stage, digest, stage_intent) == "profile_identity_mismatch" &&
+             stage_intent.empty(), "a mismatched acknowledgement was committed");
+  accepted_stage.staged_profile_digest = digest;
+  expect(ConfirmStagedProfile(accepted_stage, digest, stage_intent).empty() && stage_intent == digest,
+         "the service acknowledgement did not commit the staged profile");
+  refused_stage.failure = "profile_write_failed";
+  expect(ConfirmStagedProfile(refused_stage, std::string(64, '0'), stage_intent) == "profile_write_failed" &&
+             stage_intent == digest, "a refused update replaced an acknowledged profile");
   auto explicit_stop = staged;
   explicit_stop.command_accepted = true;
   explicit_stop.trusted = true;

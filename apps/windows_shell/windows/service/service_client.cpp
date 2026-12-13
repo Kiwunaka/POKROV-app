@@ -857,6 +857,22 @@ bool ParseServiceRuntimeSnapshot(const std::string& body,
   return true;
 }
 
+std::string ConfirmStagedProfile(const ServiceRuntimeSnapshot& stage,
+                                 const std::string& proposed, std::string& expected) {
+  // A refused stage describes the previous profile. Comparing it with the
+  // proposal would mask the refusal and poison subsequent status reads.
+  if (!stage.trusted || !stage.compatible) return "managed_profile_stage_failed";
+  if (!stage.command_accepted) {
+    return stage.failure != "none" && IsKnownFailure(stage.failure)
+        ? stage.failure : "managed_profile_stage_failed";
+  }
+  if (stage.phase != "config_staged" || proposed.empty() || stage.staged_profile_digest != proposed) {
+    return "profile_identity_mismatch";
+  }
+  expected = proposed;
+  return {};
+}
+
 ServiceRuntimeSnapshot BindSnapshotToProfileIntent(
     ServiceRuntimeSnapshot snapshot, const std::string& expected_profile_digest) {
   const bool matches_running_without_reuse = snapshot.running && snapshot.staged_profile_digest.empty() &&

@@ -12,6 +12,7 @@ void main() {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final calls = <String>[];
+    String? refusal;
     final response = <String, Object>{
       'phase': 'configStaged', 'canConnect': true, 'supportsLiveConnect': true,
       'stagedConfigPath': 'service://managed-profile',
@@ -21,6 +22,7 @@ void main() {
     };
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
+      if (refusal != null) throw PlatformException(code: refusal, message: 'private service detail');
       return response;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -38,6 +40,12 @@ void main() {
     response['canConnect'] = true;
     response['lastFailureKind'] = 'profile_identity_mismatch';
     await expectLater(engine.stageManagedProfile(profile), throwsA(isA<PlatformException>()));
+    refusal = 'profile_write_failed';
+    await expectLater(engine.stageManagedProfile(profile), throwsA(isA<PlatformException>()
+        .having((error) => error.code, 'code', refusal).having((error) => error.message, 'message', isNull)));
+    refusal = 'private_detail';
+    await expectLater(engine.stageManagedProfile(profile), throwsA(isA<PlatformException>()
+        .having((error) => error.code, 'code', 'managed_profile_stage_failed')));
     expect(calls, everyElement('runtimeEngine.stageManagedProfile'));
   });
 

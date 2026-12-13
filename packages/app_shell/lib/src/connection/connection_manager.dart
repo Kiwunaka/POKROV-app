@@ -6803,6 +6803,17 @@ class ConnectionManager extends ChangeNotifier {
 
   String _runtimeUnexpectedErrorMessage(Object error) {
     return switch (error) {
+      PlatformException(code: 'runtime_busy') when _appContext.hostPlatform == HostPlatform.windows =>
+        'Служба POKROV занята. Подожди несколько секунд и подключись снова.',
+      PlatformException(code: 'profile_write_failed') =>
+        'Не удалось сохранить настройки VPN. Проверь свободное место на системном диске и попробуй снова.',
+      PlatformException(code: 'profile_security_failed') =>
+        'Windows не удалось ограничить доступ к настройкам VPN. В разделе «Помощь» нажми «Открыть диагностику» и отправь отчёт.',
+      PlatformException(code: 'transition_guard_failed') =>
+        'POKROV не смог защитить соединение при запуске VPN. В разделе «Помощь» нажми «Открыть диагностику» и отправь отчёт.',
+      PlatformException(code: 'profile_identity_failed' || 'profile_identity_mismatch' ||
+          'profile_request_invalid' || 'profile_payload_invalid' || 'managed_profile_stage_failed') =>
+        'Не удалось подготовить настройки VPN. В разделе «Помощь» нажми «Проверить соединение».',
       RuntimeBoundConnectFailure(failureKind: 'core_egress_probe_failed') =>
         'Не удалось подтвердить выход через VPN.',
       RuntimeBoundConnectFailure(failureKind: 'core_egress_probe_unavailable') =>

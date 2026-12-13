@@ -88,6 +88,8 @@ struct ServiceRuntimeSnapshot {
 // Parse atomically: rejected service data cannot leave partially healthy state.
 bool ParseServiceRuntimeSnapshot(const std::string& body,
                                  ServiceRuntimeSnapshot* output);
+std::string ConfirmStagedProfile(const ServiceRuntimeSnapshot& stage,
+                                 const std::string& proposed, std::string& expected);
 ServiceRuntimeSnapshot BindSnapshotToProfileIntent(
     ServiceRuntimeSnapshot snapshot, const std::string& expected_profile_digest);
 // Only for follow-up reads. The rejected command still has to fail against

@@ -4596,9 +4596,13 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
       return _snapshotFromHostMap(response, stagedPayload: stagedPayload);
     } on MissingPluginException {
       return null;
-    } on PlatformException {
+    } on PlatformException catch (error) {
       // An older snapshot cannot acknowledge a failed profile mutation.
       if (method == 'runtimeEngine.stageManagedProfile') {
+        if (hostPlatform == HostPlatform.windows &&
+            RuntimeBoundConnectFailure._nativeFailureKinds.contains(error.code)) {
+          throw PlatformException(code: error.code);
+        }
         return null;
       }
       if (method != 'runtimeEngine.snapshot') {

@@ -625,6 +625,19 @@ bool FlutterWindow::OnCreate() {
                                                 std::string expected) {
           if (QueueRuntime(command, std::move(body),
               [this, reply, command, expected = std::move(expected)](auto snapshot) mutable {
+                if (command == Command::kStageProfile || command == Command::kStageBoundProfile) {
+                  const auto failure = pokrov::service::ConfirmStagedProfile(
+                      snapshot, expected, expected_profile_digest_);
+                  if (!failure.empty()) {
+                    reply->Error(failure, "Windows service did not accept the profile.");
+                    return;
+                  }
+                } else if (command == Command::kInvalidateProfile && snapshot.command_accepted) {
+                  expected_profile_digest_.clear();
+                } else if (command == Command::kStatus) {
+                  // Completions run in service order, including a stage queued before this read.
+                  expected = expected_profile_digest_;
+                }
                 if (command == Command::kDisconnect &&
                     pokrov::service::ClearExplicitStopProfileIntent(
                         snapshot, expected, expected_profile_digest_)) {
@@ -1111,14 +1124,12 @@ bool FlutterWindow::OnCreate() {
             else reply->Error("runtime_busy", "Protected handoff was not dispatched.");
             return;
           }
-          if (snapshot_call(*requires_bound_connect ? Command::kStageBoundProfile
-                                                    : Command::kStageProfile, body, expected)) {
-            expected_profile_digest_ = expected;
-          }
+          snapshot_call(*requires_bound_connect ? Command::kStageBoundProfile
+                                                : Command::kStageProfile, body, expected);
           return;
         }
         if (call.method_name() == "runtimeEngine.invalidateManagedProfile") {
-          if (snapshot_call(Command::kInvalidateProfile, "", "")) expected_profile_digest_.clear();
+          snapshot_call(Command::kInvalidateProfile, "", "");
           return;
         }
         if (call.method_name() == "runtimeEngine.connectWithCoreIdentity") {

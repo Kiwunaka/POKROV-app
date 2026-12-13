@@ -1,5 +1,7 @@
 #include "runtime_task_runner.h"
 
+#include <chrono>
+
 RuntimeTaskRunner::RuntimeTaskRunner(std::function<void()> notify, Invoke invoke)
     : notify_(std::move(notify)), invoke_(std::move(invoke)),
       worker_([this] { Work(); }) {}
@@ -29,6 +31,23 @@ void RuntimeTaskRunner::Work() {
     Snapshot snapshot;
     try {
       snapshot = invoke_(task.command, task.body, task.control.get());
+      using pokrov::service::Command;
+      // Only a definite refusal before activation is safe to repeat. Yield to
+      // newer work (especially Stop) instead of queuing behind another Start.
+      if ((task.command == Command::kStageProfile || task.command == Command::kStageBoundProfile) &&
+          snapshot.trusted && snapshot.compatible && !snapshot.command_accepted &&
+          snapshot.status == pokrov::service::Status::kNotReady && !snapshot.running &&
+          (snapshot.phase == "initialized" || snapshot.phase == "config_staged") &&
+          (snapshot.failure == "runtime_busy" || snapshot.failure == "profile_write_failed" ||
+           snapshot.failure == "transition_guard_failed")) {
+        std::unique_lock<std::mutex> guard(lock_);
+        const bool superseded = ready_.wait_for(guard, std::chrono::milliseconds(200),
+            [this] { return stopping_ || !tasks_.empty(); });
+        guard.unlock();
+        if (!superseded && !task.control->cancel_requested && !task.control->abandon_wait) {
+          snapshot = invoke_(task.command, task.body, task.control.get());
+        }
+      }
     } catch (...) {
       snapshot.failure = "runtime_failure";
     }
