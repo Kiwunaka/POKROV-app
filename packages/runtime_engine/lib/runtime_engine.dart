@@ -1812,9 +1812,8 @@ class RuntimeBootClockSnapshot {
       HostPlatform.linux => r'^linux:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$',
       HostPlatform.ios => r'^ios:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$',
       HostPlatform.macos => r'^macos:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$',
-      _ => null,
     };
-    if (pattern == null || !RegExp(pattern).hasMatch(input['boot_ref'] as String)) {
+    if (!RegExp(pattern).hasMatch(input['boot_ref'] as String)) {
       throw StateError('runtime_clock_invalid');
     }
     return RuntimeBootClockSnapshot._(input['boot_ref'] as String, input['elapsed_ms'] as int);
@@ -4378,7 +4377,7 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
           'requestId': requestId,
           'expectedCoreModuleSha256': expectedCoreModuleSha256,
           'expectedProfileDigest': expectedProfileDigest,
-          if (expectedNetworkContextRef != null) 'expectedNetworkContextRef': expectedNetworkContextRef,
+          'expectedNetworkContextRef': expectedNetworkContextRef,
           'bootRef': budgetStartedAt.bootRef,
           'startedElapsedMs': budgetStartedAt.elapsedMilliseconds,
           'deadlineElapsedMs': deadlineMs,

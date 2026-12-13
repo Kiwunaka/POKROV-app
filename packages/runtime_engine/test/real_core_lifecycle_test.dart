@@ -1,14 +1,30 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
 import 'package:pokrov_runtime_engine/runtime_engine.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final coreRoot = Platform.environment['POKROV_REAL_CORE_ROOT'];
   test('real Windows POKROV Core starts and stops without system routes',
       () async {
+    // The parallel desktop fixtures stage their own managed-profile.json.
+    // The real library must only see this test's loopback configuration.
+    final previous = Directory.current;
+    final support = await Directory.systemTemp.createTemp('pokrov-lifecycle-');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    messenger.setMockMethodCallHandler(paths, (call) async =>
+        call.method == 'getApplicationSupportDirectory' ? support.path : null);
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(paths, null);
+      // The desktop library changes the process working directory on setup.
+      Directory.current = previous;
+      await support.delete(recursive: true);
+    });
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
       request.response.write('pokrov-lifecycle-ok');
@@ -88,6 +104,7 @@ void main() {
       ));
       expect(staged.phase, RuntimePhase.configStaged,
           reason: 'cycle=$cycle ${staged.lastFailureKind}: ${staged.message}');
+      expect(staged.stagedConfigPath, startsWith(support.path));
       final config =
           jsonDecode(await File(staged.stagedConfigPath!).readAsString())
               as Map;

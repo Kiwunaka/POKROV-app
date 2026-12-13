@@ -389,7 +389,7 @@ final class LinuxDaemonRuntimeEngine implements PokrovRuntimeEngine, RuntimeConn
       final current = await snapshot();
       _requireIdentityStageOwner(current, expectedCoreModuleSha256!, operationIsCurrent!);
       expectedProfileDigest = await bindIdentity(config, current);
-      if (operationIsCurrent?.call() != true) throw StateError('core_identity_stage_superseded');
+      if (!operationIsCurrent()) throw StateError('core_identity_stage_superseded');
       if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(expectedProfileDigest)) {
         throw StateError('core_identity_stage_binding_invalid');
       }

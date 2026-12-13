@@ -276,12 +276,11 @@ void main() {
     expect((await detailedProbe()).probeError, nativeProbeError);
     expect(utf8.encode(jsonEncode({'primary_error': primary})).length, lessThan(350));
     final paired = nativeProbeError;
-    nativeProbeError = {...paired as Map, 'primary_error': {...primary, 'primary_error': primary}};
+    nativeProbeError = {...paired, 'primary_error': {...primary, 'primary_error': primary}};
     expect((await detailedProbe()).probeError, isNull);
     nativeProbeError = {...paired, 'primary_error': {...primary, 'raw_error': 'private-host'}};
     expect((await detailedProbe()).probeError, isNull);
-    nativeProbeError = paired;
-    nativeProbeError = {...nativeProbeError as Map, 'raw_error': 'sensitive-host'};
+    nativeProbeError = {...paired, 'raw_error': 'sensitive-host'};
     expect((await detailedProbe()).probeError, isNull);
   });
 
