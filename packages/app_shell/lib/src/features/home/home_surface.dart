@@ -26,7 +26,6 @@ class _QuickConnectSection extends StatelessWidget {
     required this.protectionState,
     required this.protectionIntents,
     required this.connectionPath,
-    required this.revealHold,
     required this.bonusSummary,
     required this.subscriptionInfo,
     required this.telegramBonusBusy,
@@ -63,10 +62,6 @@ class _QuickConnectSection extends StatelessWidget {
   final ProtectionViewState protectionState;
   final ProtectionIntents protectionIntents;
   final _ConnectionPath? connectionPath;
-
-  /// Welcome Handover: true while the first-launch gate covers the shell,
-  /// so the staged reveal waits for the handover instead of burning at boot.
-  final bool revealHold;
   final AppFirstBonusSummary? bonusSummary;
   final ClientSubscriptionInfo? subscriptionInfo;
   final bool telegramBonusBusy;

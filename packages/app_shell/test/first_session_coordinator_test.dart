@@ -131,14 +131,16 @@ class _QrActions extends _PairingActions implements DeviceLinkClient, AppFirstCl
 }
 
 class _MemoryFirstLaunchStore implements PokrovFirstLaunchStore {
-  _MemoryFirstLaunchStore({this.completed = false, this.fail = false});
+  _MemoryFirstLaunchStore({this.completed = false, this.fail = false, this.pending});
 
   bool completed;
   final bool fail;
+  final Future<bool>? pending;
   int writes = 0;
 
   @override
   Future<bool> isCompleted() async {
+    if (pending case final result?) return result;
     if (fail) {
       throw StateError('read failed');
     }
@@ -214,6 +216,23 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   }, skip: !pokrovPrivateClient);
+
+  testWidgets('returning Android user never sees a trial while local state loads', (tester) async {
+    final loaded = Completer<bool>();
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      bootstrapper: _PairingActions(), firstLaunchStore: _MemoryFirstLaunchStore(pending: loaded.future),
+      clientExperienceStore: _MemoryExperience(),
+    ));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const ValueKey('first-launch-choice-screen')), findsNothing);
+    expect(find.byKey(const ValueKey('connect-action')), findsNothing);
+    loaded.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('connect-action')), findsOneWidget);
+    expect(find.text('У меня есть код'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('initial runtime timeout stays in the shell and resume can recover', (tester) async {
     final stalled = Completer<Map<String, Object?>>();
@@ -398,6 +417,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('2756'), findsOneWidget);
     expect(find.text('У меня есть код'), findsOneWidget);
+    expect(find.byKey(const ValueKey('connect-action')), findsNothing);
     await tester.pump(const Duration(seconds: 4));
     expect(service.claims, 0);
     expect(store.completed, isFalse);

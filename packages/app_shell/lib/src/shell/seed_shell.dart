@@ -878,7 +878,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     _refreshRuntimeSnapshot();
     unawaited(_refreshMtsBridgeStatus());
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      widget.observability?.markUiReady();
       final initialAcquisitionUri = widget.initialAcquisitionUri;
       if (initialAcquisitionUri != null) {
         unawaited(_consumeAcquisitionUri(initialAcquisitionUri));
@@ -3167,11 +3166,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       return;
     }
     final completed = await _firstSessionCoordinator.loadPersistedCompletion();
-    if (!mounted || !completed) {
-      return;
-    }
-    setState(() {});
-    widget.shellController?.refresh();
+    if (mounted && completed) widget.shellController?.refresh();
   }
 
   void _completeFirstLaunchAsNewUser() {
@@ -4339,6 +4334,21 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   @override
   Widget build(BuildContext context) {
+    if (pokrovPrivateClient) return _buildSession(context);
+    // The local first-run marker decides which controls can be shown. A slow
+    // read must never offer a trial or create a login request on a signed-in device.
+    return FutureBuilder<void>(
+      future: _firstSessionLoadFuture,
+      builder: (context, loaded) => loaded.connectionState == ConnectionState.done
+          ? _buildSession(context)
+          : ColoredBox(
+              color: ui.pokrovColor(context, ui.PokrovColors.canvas),
+              child: const Center(child: ui.PokrovMark(size: 96)),
+            ),
+    );
+  }
+
+  Widget _buildSession(BuildContext context) {
     final hasProvisionedAccess = !_managedProfileDirty ||
         (_runtimeSnapshot?.phase == RuntimePhase.running) ||
         ((_runtimeSnapshot?.stagedConfigPath ?? '').isNotEmpty);
@@ -4346,9 +4356,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final observability = widget.observability;
     if (observability != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          observability.observeConnection(_connectionExperience);
-        }
+        if (!mounted) return;
+        observability.markUiReady();
+        observability.observeConnection(_connectionExperience);
       });
     }
     final transportCatalog = _connectionManager.transportCatalog;
@@ -4385,14 +4395,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         : chosenCountry.isNotEmpty ? chosenCountry : countryFor(_clientExperience.preferredNodeCode) ?? '';
     if (_television case final platform?) {
       return _TvViewport(
-        child: FutureBuilder<void>(
-          future: _firstSessionLoadFuture,
-          builder: (context, loaded) {
-            if (loaded.connectionState != ConnectionState.done) {
-              return const ColoredBox(color: Color(0xff032e26), child: Center(child: CircularProgressIndicator()));
-            }
-            if (!_firstSessionCoordinator.isReady || _accountSessionCoordinator.loginRecoveryRequired) {
-              return _DeviceLinkScreen(
+        child: !_firstSessionCoordinator.isReady || _accountSessionCoordinator.loginRecoveryRequired
+            ? _DeviceLinkScreen(
                 key: const ValueKey('tv-login'),
                 links: _deviceLinks!,
                 platform: platform.id,
@@ -4401,11 +4405,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                     ? const Text('Войди ещё раз, чтобы восстановить доступ на телевизоре.',
                         style: TextStyle(color: Colors.white, fontSize: 22))
                     : null,
-              );
-            }
-            return _TvShell(shell: this, country: selectedCountry, platform: platform);
-          },
-        ),
+              )
+            : _TvShell(shell: this, country: selectedCountry, platform: platform),
       );
     }
     final whitelist = whitelistProfile(_clientExperience.preferredCandidateRef);
@@ -4447,7 +4448,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             protectionState: protectionState,
             protectionIntents: protectionIntents,
              connectionPath: _currentConnectionPath,
-            revealHold: _firstLaunchStep != _FirstLaunchStep.ready,
             bonusSummary: _bonusSummary,
             subscriptionInfo: _subscriptionInfo,
             telegramBonusBusy: _telegramBonusBusy,
@@ -4788,13 +4788,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                   child: SafeArea(
                     child: Stack(
                       children: [
-                        Positioned.fill(child: ExcludeFocus(
-                          excluding: _firstLaunchStep != _FirstLaunchStep.ready,
-                          child: shellWithSupportMode,
-                        )),
-                        // Welcome Handover: the gate leaves with a fade and a
-                        // gentle 1.02 scale while the home reveal rises under
-                        // it — onboarding hands over instead of hard-cutting.
+                        // Keep the dashboard out of hit testing and the
+                        // accessibility tree until the user can actually use it.
+                        if (_firstSessionCoordinator.isReady)
+                          Positioned.fill(key: const ValueKey('active-shell'), child: shellWithSupportMode),
                         Positioned.fill(
                           child: AnimatedSwitcher(
                             duration:
@@ -4816,22 +4813,16 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                             ),
                             child: _firstSessionCoordinator.isChoice && _deviceLinks != null &&
                                     widget.appContext.hostPlatform == HostPlatform.windows
-                                ? FutureBuilder<void>(
-                                    future: _firstSessionLoadFuture,
-                                    builder: (context, loaded) => loaded.connectionState != ConnectionState.done ||
-                                            !_firstSessionCoordinator.isChoice
-                                        ? const ColoredBox(color: Color(0xff072f26))
-                                        : _DeviceLinkScreen(
-                                            key: const ValueKey('first-launch-choice-screen'),
-                                            links: _deviceLinks!,
-                                            platform: widget.appContext.hostPlatform.name,
-                                            purpose: 'login',
-                                            onTrial: _completeFirstLaunchAsNewUser,
-                                            onCode: _openFirstLaunchRestore,
-                                            onReceive: _receiveDeviceLink,
-                                            notice: _firstSessionCoordinator.acquisitionState == FirstSessionAcquisitionState.idle
-                                                ? null : _FirstLaunchAcquisitionNotice(state: _firstSessionCoordinator.acquisitionState),
-                                          ),
+                                ? _DeviceLinkScreen(
+                                    key: const ValueKey('first-launch-choice-screen'),
+                                    links: _deviceLinks!,
+                                    platform: widget.appContext.hostPlatform.name,
+                                    purpose: 'login',
+                                    onTrial: _completeFirstLaunchAsNewUser,
+                                    onCode: _openFirstLaunchRestore,
+                                    onReceive: _receiveDeviceLink,
+                                    notice: _firstSessionCoordinator.acquisitionState == FirstSessionAcquisitionState.idle
+                                        ? null : _FirstLaunchAcquisitionNotice(state: _firstSessionCoordinator.acquisitionState),
                                   )
                                 : _firstLaunchStep != _FirstLaunchStep.ready
                                 ? _FirstLaunchGate(
