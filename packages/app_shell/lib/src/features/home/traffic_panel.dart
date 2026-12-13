@@ -4,12 +4,12 @@ part of pokrov_app_shell;
 /// to the connection manager, so navigating away cannot reset its counters.
 class _TrafficPanel extends StatefulWidget {
   const _TrafficPanel({required this.session, required this.connected, required this.read,
-    required this.speed, required this.desktop});
+    required this.speedTest, required this.desktop});
 
   final TunnelSession session;
   final bool connected;
   final Future<RuntimeLiveStats> Function() read;
-  final _ConnectionSpeedController speed;
+  final Widget speedTest;
   final bool desktop;
 
   @override
@@ -120,7 +120,7 @@ class _TrafficPanelState extends State<_TrafficPanel> with WidgetsBindingObserve
       compact: !widget.desktop,
       started: session.started, bytes: session.bytes, rates: List.of(session.rates),
       connected: widget.connected, missing: _missing,
-      speedTest: _ConnectionSpeedCard(controller: widget.speed, dashboard: true),
+      speedTest: widget.speedTest,
     );
   }
 }

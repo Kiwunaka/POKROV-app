@@ -13,26 +13,26 @@ class PokrovBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(26),
-    child: AnimatedContainer(
-      duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : PokrovMotion.quick,
-      decoration: BoxDecoration(gradient: RadialGradient(
-        center: const Alignment(1.02, .94),
-        radius: 2.4,
-        colors: warning
-            ? const [Color(0xffedb59b), Color(0xff9f4d38), Color(0xff6a3027), Color(0xff381d21)]
-            : connected
-                ? const [Color(0xffbbffe0),Color(0xff19bb7f),Color(0xff006044),Color(0xff003524)]
-                : const [Color(0xffadf1d8),Color(0xff259f7e),Color(0xff005145),Color(0xff062f28)],
-        stops: const [0, .22, .58, 1],
-        transform: const GradientRotation(.03),
+    child: Stack(fit: StackFit.passthrough, children: [
+      Positioned.fill(child: RepaintBoundary(
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : PokrovMotion.quick,
+          decoration: BoxDecoration(gradient: RadialGradient(
+            center: const Alignment(1.02, .94),
+            radius: 2.4,
+            colors: warning
+                ? const [Color(0xffedb59b), Color(0xff9f4d38), Color(0xff6a3027), Color(0xff381d21)]
+                : connected
+                    ? const [Color(0xffbbffe0),Color(0xff19bb7f),Color(0xff006044),Color(0xff003524)]
+                    : const [Color(0xffadf1d8),Color(0xff259f7e),Color(0xff005145),Color(0xff062f28)],
+            stops: const [0, .22, .58, 1],
+            transform: const GradientRotation(.03),
+          )),
+          child: const CustomPaint(painter: _SilkPainter(), isComplex: true),
+        ),
       )),
-      child: Stack(fit: StackFit.passthrough, children: [
-        const Positioned.fill(child: RepaintBoundary(
-          child: CustomPaint(painter: _SilkPainter(), isComplex: true),
-        )),
-        Material(type: MaterialType.transparency, child: child),
-      ]),
-    ),
+      Material(type: MaterialType.transparency, child: child),
+    ]),
   );
 }
 

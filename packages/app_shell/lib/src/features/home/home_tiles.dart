@@ -86,8 +86,8 @@ extension _HomeTiles on _PokrovSeedShellState {
             Uri.parse(widget.appContext.cabinetUrl).resolve('/telegram/').toString())),
         'diagnostics' => tile(id, 'Код для поддержки', _openDiagnostics),
         'history' => tile(id, 'Ярлыки после подключения', () => _openProtectionCenter(technical: true)),
-        'wifi' => tile(id, 'Пауза дома', () => _openRulesPage(expert: true)),
-        _ => tile(id, 'Защищённый DNS', () => _openRulesPage(expert: true)),
+        'wifi' => tile(id, 'Пауза дома', () => _openRulesPage(target: _RuleTarget.wifi)),
+        _ => tile(id, 'Защищённый DNS', () => _openRulesPage(target: _RuleTarget.dns)),
       },
     ];
   }

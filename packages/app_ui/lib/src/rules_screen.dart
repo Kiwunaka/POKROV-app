@@ -20,6 +20,7 @@ class RulesScreen extends StatelessWidget {
     this.onWarning,
     this.onServices,
     this.expertContent,
+    this.focusedSetting = false,
     this.onBack,
   });
 
@@ -33,6 +34,7 @@ class RulesScreen extends StatelessWidget {
   final VoidCallback? onWarning;
   final VoidCallback? onServices;
   final Widget? expertContent;
+  final bool focusedSetting;
   final VoidCallback? onBack;
 
   @override
@@ -153,7 +155,10 @@ class RulesScreen extends StatelessWidget {
                 key: const PageStorageKey('routing-controls'),
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                 children: [
-                  ...modes,
+                  if (focusedSetting && !split)
+                    ScreenHeader(title: 'Настройки', onBack: onBack)
+                  else
+                    ...modes,
                   if (inline && changes != null) changes,
                   if (!split && expertContent != null) expertContent!,
                 ],

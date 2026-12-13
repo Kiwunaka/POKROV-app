@@ -4257,7 +4257,7 @@ class ConnectionManager extends ChangeNotifier {
             'catalog_clock_rollback' =>
               'Не удалось подтвердить время устройства. Проверь дату и время, затем повтори подключение.',
             'catalog_process_scope_invalid' =>
-              'Не удалось применить выбор EXE. Повторно выбери приложения.',
+              'Не удалось применить правила для приложений. Выбери приложения ещё раз.',
             'catalog_process_dns_transport_unsupported' =>
               'Для выбора приложений в Windows включи DNS через VPN.',
             'catalog_dns_lane_invalid' =>

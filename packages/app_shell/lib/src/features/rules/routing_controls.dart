@@ -18,22 +18,22 @@ class _LocalDpiCard extends StatelessWidget {
       tone: preferences.localDpiEnabled ? _SectionTone.accent : _SectionTone.neutral,
       title: 'Обход блокировок',
       lines: [
-        hostPlatform == HostPlatform.windows ? 'Windows: Zapret2.' : 'Android 10 и новее: ByeDPI.',
+        if (hostPlatform == HostPlatform.android) 'Доступно с Android 10.',
         if (!runtimeReady)
-          'Zapret2 недоступен: служба POKROV не подтвердила готовность компонента.'
+          'Обход пока недоступен. Открой «Проверить соединение» в разделе «Помощь».'
         else if (!supportedMode)
           'Доступно в режимах «Всё через POKROV», «Россия напрямую» и «Только выбранные сервисы».'
         else
-          'Применяется при подключении POKROV. При прямом соединении сервис видит твой IP.',
+          'При прямом подключении сервис видит твой обычный IP-адрес.',
       ],
       child: !supportedMode || (!runtimeReady && !preferences.localDpiEnabled) ? null : _RoutingToggleRow(
         key: const ValueKey('rules-local-dpi'),
-        title: 'Включить обход блокировок',
+        title: 'Сначала пробовать напрямую',
         subtitle: routeMode == RouteMode.fullTunnel
-            ? 'YouTube и Discord используют твой обычный IP. Если соединение не удастся, POKROV подключит их через VPN.'
+            ? 'Если YouTube или Discord не откроются напрямую, POKROV подключит их через VPN.'
             : routeMode == RouteMode.allExceptRu
-            ? 'Для поддерживаемых сервисов сначала напрямую через оператора, при сбое через VPN.'
-            : 'Для выбранных сервисов с поддержкой обхода сначала напрямую через оператора, при сбое через VPN.',
+            ? 'Если поддерживаемый сервис не откроется, POKROV подключит его через VPN.'
+            : 'Только для выбранных сервисов с поддержкой обхода. При сбое они пойдут через VPN.',
         value: preferences.localDpiEnabled,
         onChanged: (value) => onChanged(preferences.copyWith(localDpiEnabled: value)),
       ),
@@ -56,10 +56,10 @@ class _WindowsConnectionCard extends StatelessWidget {
       key: const ValueKey('rules-windows-connection'),
       title: 'Подключение Windows',
       lines: const [
-        'Приложение работает без повышенных прав. TUN и Core принадлежат защищённой службе POKROV.',
-        'Выбор EXE действует на все процессы с этим именем; путь и издатель не проверяются.',
-        'В режимах выбора приложений системный DNS общий и идёт через VPN. Собственный DoH приложения следует маршруту его данных.',
-        'Во время восстановления сеть всего устройства, включая приложения с прямым маршрутом, может быть временно недоступна.',
+        'В Windows подключением управляет служба POKROV. Для запуска приложения права администратора не нужны.',
+        'Правило действует на все программы с тем же именем файла. Папка и издатель могут отличаться.',
+        'При выборе приложений общий DNS Windows идёт через VPN. Встроенный DNS приложения следует его маршруту.',
+        'Пока VPN восстанавливается, интернет может ненадолго пропасть во всех приложениях.',
       ],
       child: Column(
         children: [
@@ -106,7 +106,7 @@ class _PurposeRoutingCard extends StatelessWidget {
       key: const ValueKey('rules-purpose-routes'),
       title: 'Готовые маршруты',
       lines: const [
-        'Выбери задачи. POKROV добавит проверяемые доменные правила поверх основного режима.',
+        'Выбери задачи. POKROV добавит правила для связанных с ними сайтов.',
       ],
       child: Column(
         children: [
@@ -254,6 +254,7 @@ class _CustomRoutingCard extends StatelessWidget {
 
 class _DnsAndLanCard extends StatelessWidget {
   const _DnsAndLanCard({
+    required this.target,
     required this.hostPlatform,
     required this.fallbackMode,
     this.loadSmartDnsProviders,
@@ -270,6 +271,7 @@ class _DnsAndLanCard extends StatelessWidget {
   final PokrovRoutingPreferences preferences;
   final ValueChanged<PokrovRoutingPreferences> onChanged;
   final ValueChanged<List<String>> onLanSubnetsChanged;
+  final _RuleTarget? target;
 
   @override
   Widget build(BuildContext context) {
@@ -278,6 +280,9 @@ class _DnsAndLanCard extends StatelessWidget {
         hostPlatform == HostPlatform.windows && windowsOwnedDnsConfigured;
     final windowsAppScope = hostPlatform == HostPlatform.windows &&
         const {RouteMode.selectedApps, RouteMode.excludedApps}.contains(fallbackMode);
+    if (target == _RuleTarget.lan) {
+      return _SectionCard(title: 'Устройства в сети', lines: const [], child: _lanControls(context));
+    }
     return _SectionCard(
       key: const ValueKey('rules-dns-lan'),
       title: 'Блокировка и DNS',
@@ -285,7 +290,7 @@ class _DnsAndLanCard extends StatelessWidget {
         if (windowsAppScope && !ownedWindowsDns)
           'Системный DNS всех приложений идёт через VPN, включая приложения с прямым маршрутом. Собственный DoH приложения следует маршруту его данных.',
         if (!ownedWindowsDns) customDnsError != null
-            ? 'Сохранённый адрес DNS не поддерживается. Используется DNS профиля POKROV; исправь адрес в настройке DNS.'
+            ? 'Сохранённый адрес DNS не подходит. Сейчас работает DNS от POKROV. Укажи другой адрес.'
             : windowsAppScope
                 ? preferences.effectiveDnsTransport == PokrovDnsTransport.direct
                     ? 'В режиме выбора приложений DNS напрямую недоступен. Для подключения выключи эту настройку.'
@@ -340,7 +345,7 @@ class _DnsAndLanCard extends StatelessWidget {
                   : preferences.dnsTransport == PokrovDnsTransport.direct
                   ? 'Только зашифрованный DoH идёт без VPN. IP-адрес не меняется.'
                   : fallbackMode == RouteMode.selectiveServices
-                  ? 'DNS-запросы идут по правилам маршрута; часть — напрямую.'
+                  ? 'Часть запросов DNS идёт напрямую по правилам маршрута.'
                   : 'DoH идёт через VPN.',
               value: preferences.dnsTransport == PokrovDnsTransport.direct,
               onChanged: (value) => onChanged(
@@ -352,7 +357,17 @@ class _DnsAndLanCard extends StatelessWidget {
               ),
             ),
           ],
-          const _SettingsRowDivider(),
+          if (target == null) ...[
+            const _SettingsRowDivider(),
+            _lanControls(context),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _lanControls(BuildContext context) => Column(
+        children: [
           _RoutingToggleRow(
             key: const ValueKey('rules-lan-toggle'),
             title: 'Локальная сеть',
@@ -384,9 +399,7 @@ class _DnsAndLanCard extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodySmall),
             ),
         ],
-      ),
-    );
-  }
+      );
 }
 
 class _TrustedWifiCard extends StatefulWidget {
@@ -556,7 +569,7 @@ class _TrustedWifiCardState extends State<_TrustedWifiCard> {
       key: const ValueKey('rules-trusted-wifi'),
       title: 'Доверенный Wi-Fi',
       lines: const [
-        'POKROV не подключается в выбранных сетях и ставит активный туннель на паузу после возврата в приложение.',
+        'Включи паузу, чтобы POKROV не подключался в выбранных сетях. Если VPN уже включён, он приостановится, когда ты вернёшься в приложение.',
       ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -568,11 +581,8 @@ class _TrustedWifiCardState extends State<_TrustedWifiCard> {
                 ? 'Сначала добавь хотя бы одну сеть.'
                 : 'Точное совпадение по имени Wi-Fi.',
             value: preferences.pauseOnTrustedWifi,
-            onChanged: preferences.trustedWifiNames.isEmpty
-                ? (_) {}
-                : (value) => widget.onChanged(
-                      preferences.copyWith(pauseOnTrustedWifi: value),
-                    ),
+            enabled: preferences.trustedWifiNames.isNotEmpty,
+            onChanged: (value) => widget.onChanged(preferences.copyWith(pauseOnTrustedWifi: value)),
           ),
           if (widget.hostPlatform == HostPlatform.android) ...[
             const _SettingsRowDivider(),
@@ -598,8 +608,6 @@ class _TrustedWifiCardState extends State<_TrustedWifiCard> {
                     Expanded(
                       child: Text(
                         name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                     ),
@@ -690,11 +698,11 @@ class _AlwaysOnGuideCard extends StatelessWidget {
     return _SectionCard(
       key: const ValueKey('rules-always-on-guide'),
       title:
-          isAndroid ? 'Always-on и блокировка без VPN' : 'Защита при запуске',
+          isAndroid ? 'Постоянный VPN' : 'Защита при запуске',
       lines: [
         isAndroid
-            ? 'Эти системные функции Android не подменяются переключателем внутри приложения.'
-            : 'На Windows подключение и автозапуск контролируются приложением и системным треем.',
+            ? 'В настройках Android можно включить постоянное подключение и запретить доступ в интернет без VPN.'
+            : 'При входе в Windows приложение может открываться само. Подключить VPN нужно вручную.',
       ],
       child: Column(
         children: [
@@ -707,18 +715,18 @@ class _AlwaysOnGuideCard extends StatelessWidget {
             onTap: () => _showInfoSheet(
               context,
               title: isAndroid
-                  ? 'Always-on VPN в Android'
+                  ? 'Постоянный VPN в Android'
                   : 'Подключение при запуске Windows',
               lines: isAndroid
                   ? const [
                       'Открой настройки Android → Сеть и интернет → VPN → POKROV.',
-                      'Сначала включи «Постоянная VPN». Проверь обычное подключение.',
-                      'Только после проверки включай «Блокировать соединения без VPN»: при ошибке туннеля интернет будет недоступен.',
-                      'В режиме «Только выбранные» остальные приложения тоже останутся без сети.',
+                      'Включи постоянный VPN. Проверь, открываются ли сайты.',
+                      'Только после проверки включай «Блокировать соединения без VPN». Если VPN отключится, интернет пропадёт.',
+                      'В режиме «Только выбранные через VPN» остальные приложения тоже останутся без сети.',
                     ]
                   : const [
-                      'POKROV показывает текущее состояние в трее и не скрывает ошибку подключения.',
-                      'Автоподключение включай только после успешной ручной проверки профиля.',
+                      'Открой «Настройки» → «Работа приложения» и включи «Запускать вместе с Windows».',
+                      'После входа в Windows нажми «Подключить». Состояние VPN видно на главной и у значка POKROV рядом с часами.',
                     ],
             ),
           ),

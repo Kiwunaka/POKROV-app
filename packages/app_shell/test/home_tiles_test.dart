@@ -80,8 +80,18 @@ void main() {
     expect(find.text('Тема'), findsNothing);
     await tester.tap(find.text('Доверенный Wi-Fi'));
     await settle(tester);
-    expect(find.byKey(const ValueKey('rules-advanced-open')), findsOneWidget,
-      reason: 'an expert entry opens «Для опытных» already expanded');
+    expect(find.byKey(const ValueKey('rules-trusted-wifi-detect')).hitTestable(), findsOneWidget,
+      reason: 'A search result takes you to the actual control without scrolling through other settings.');
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded));
+    await settle(tester);
+    final search = find.byKey(const ValueKey('settings-search'));
+    expect(tester.widget<TextField>(search).controller!.text, 'wifi');
+    await tester.enterText(search, 'принтер');
+    await settle(tester);
+    await tester.tap(find.text('Локальная сеть'));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('rules-lan-subnets')).hitTestable(), findsOneWidget);
+    expect(find.byKey(const ValueKey('rules-dns-picker')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

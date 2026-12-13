@@ -206,36 +206,39 @@ class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMix
         child: Column(children: [
           for (final (i, c) in countries.indexed) ...[
             if (i > 0) Divider(height: 1, color: pokrovColor(context, PokrovColors.line)),
-            Builder(builder: (context) {
+            StatefulBuilder(key: ValueKey('country-group-${c.code}'), builder: (context, updateRow) {
               final row = _CountryRow(country: c, selected: c.code == selected,
                 onTap: !c.available || widget.onSelect == null ? null : () => widget.onSelect!(c.code));
-              if (c.servers.isEmpty) return row;
               final open = _expanded.contains(c.code);
-              final count = c.servers.length;
-              final word = count % 100 >= 11 && count % 100 <= 14 ? 'серверов'
-                  : switch (count % 10) { 1 => 'сервер', 2 || 3 || 4 => 'сервера', _ => 'серверов' };
-              final toggle = Semantics(expanded: open, label: c.name, child: TextButton(
-                key: ValueKey('expand-servers-${c.code}'),
-                onPressed: () => setState(() {
-                  if (open) { _expanded.remove(c.code); } else { _expanded.add(c.code); }
-                }),
-                style: TextButton.styleFrom(minimumSize: const Size(48,48),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  textStyle: const TextStyle(fontFamily: pokrovFontFamily, fontSize: 13, fontWeight: FontWeight.w600)),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Flexible(child: Text('$count $word')),
-                  Icon(open ? Icons.expand_less : Icons.expand_more, size: 18),
-                ]),
-              ));
-              if (many || MediaQuery.sizeOf(context).width < 370) {
-                return Column(children: [row, Align(alignment: Alignment.centerRight, child: toggle)]);
+              Widget heading = row;
+              if (c.servers.isNotEmpty) {
+                final count = c.servers.length;
+                final word = count % 100 >= 11 && count % 100 <= 14 ? 'серверов'
+                    : switch (count % 10) { 1 => 'сервер', 2 || 3 || 4 => 'сервера', _ => 'серверов' };
+                final toggle = Semantics(expanded: open, label: c.name, child: TextButton(
+                  key: ValueKey('expand-servers-${c.code}'),
+                  onPressed: () => updateRow(() {
+                    if (open) { _expanded.remove(c.code); } else { _expanded.add(c.code); }
+                  }),
+                  style: TextButton.styleFrom(minimumSize: const Size(48,48),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    textStyle: const TextStyle(fontFamily: pokrovFontFamily, fontSize: 13, fontWeight: FontWeight.w600)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(child: Text('$count $word')),
+                    Icon(open ? Icons.expand_less : Icons.expand_more, size: 18),
+                  ]),
+                ));
+                heading = many || MediaQuery.sizeOf(context).width < 370
+                    ? Column(children: [row, Align(alignment: Alignment.centerRight, child: toggle)])
+                    : Row(children: [Expanded(child: row), toggle]);
               }
-              return Row(children: [Expanded(child: row), toggle]);
+              return Column(children: [
+                heading,
+                if (widget.protocol != null && c.code == selected)
+                  Padding(padding: const EdgeInsets.only(left: 14, bottom: 10), child: widget.protocol),
+                if (open) for (final server in c.servers) _ServerStatusRow(server: server),
+              ]);
             }),
-            if (widget.protocol != null && c.code == selected)
-              Padding(padding: const EdgeInsets.only(left: 14, bottom: 10), child: widget.protocol),
-            if (_expanded.contains(c.code))
-              for (final server in c.servers) _ServerStatusRow(server: server),
           ],
         ]),
       ),

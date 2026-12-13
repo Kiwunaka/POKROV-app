@@ -36,11 +36,13 @@ extension _AndroidRoutePicker on _PokrovSeedShellState {
   }
 }
 
+enum _RuleTarget { dns, lan, routes, wifi, startup, stack }
+
 class _RulesSection extends StatefulWidget {
   const _RulesSection({
     required this.appContext,
     required this.onBack,
-    this.expertRequest = 0,
+    this.target,
     required this.selectedRouteMode,
     required this.draftMode,
     required this.pendingChanges,
@@ -71,8 +73,7 @@ class _RulesSection extends StatefulWidget {
 
   final VoidCallback onBack;
 
-  /// Bumped when Settings asks for an expert entry; opens «Для опытных».
-  final int expertRequest;
+  final _RuleTarget? target;
   final SeedAppContext appContext;
   final RouteMode selectedRouteMode;
   final RouteMode draftMode;
@@ -156,6 +157,8 @@ class _RulesSectionState extends State<_RulesSection> {
         RouteMode.selectiveServices,
     ];
     return ui.RulesScreen(
+      key: PageStorageKey(widget.target?.name ?? 'route'),
+      focusedSetting: widget.target != null,
       data: ui.RulesViewData(
         modes: [for (final mode in choices) ui.RouteModeOption(
           id: mode.name, title: switch(mode) {
@@ -182,7 +185,7 @@ class _RulesSectionState extends State<_RulesSection> {
       onServices: widget.catalogServicesBusy ? null : widget.onEditCatalogServices,
       onBack: widget.onBack,
       expertContent: _RulesAdvancedSection(
-        expertRequest: widget.expertRequest,
+        target: widget.target,
         hostPlatform: widget.appContext.hostPlatform, loadSmartDnsProviders: widget.loadSmartDnsProviders,
         smartDnsEligible: widget.smartDnsEligible,
         preferences: widget.routingPreferences, fallbackMode: _draftMode,
@@ -197,7 +200,7 @@ class _RulesSectionState extends State<_RulesSection> {
 
 class _RulesAdvancedSection extends StatefulWidget {
   const _RulesAdvancedSection({
-    this.expertRequest = 0,
+    this.target,
     required this.hostPlatform,
     this.loadSmartDnsProviders,
     this.smartDnsEligible = false,
@@ -212,7 +215,7 @@ class _RulesAdvancedSection extends StatefulWidget {
     required this.onRoutingLessonCompleted,
   });
 
-  final int expertRequest;
+  final _RuleTarget? target;
   final HostPlatform hostPlatform;
   final Future<VerifiedSmartAccessProviderPolicy> Function()? loadSmartDnsProviders;
   final bool smartDnsEligible;
@@ -231,14 +234,8 @@ class _RulesAdvancedSection extends StatefulWidget {
 }
 
 class _RulesAdvancedSectionState extends State<_RulesAdvancedSection> {
-  late bool _expanded = widget.expertRequest > 0;
+  bool _expanded = false;
   PokrovRoutingPreferences get _draftPreferences => widget.preferences;
-
-  @override
-  void didUpdateWidget(covariant _RulesAdvancedSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.expertRequest != oldWidget.expertRequest) _expanded = true;
-  }
 
   void _stage(PokrovRoutingPreferences next) => widget.onChanged(next.copyWith(
     selectedCatalogServiceIds: widget.preferences.selectedCatalogServiceIds,
@@ -246,63 +243,70 @@ class _RulesAdvancedSectionState extends State<_RulesAdvancedSection> {
 
   @override
   Widget build(BuildContext context) {
+    final target = widget.target;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.hostPlatform == HostPlatform.android || widget.hostPlatform == HostPlatform.windows)
-          _LocalDpiCard(preferences: _draftPreferences, onChanged: _stage,
-            hostPlatform: widget.hostPlatform, routeMode: widget.fallbackMode,
-            windowsLocalDpiReady: widget.windowsLocalDpiReady),
-        ui.PokrovCard(child: ui.PokrovRow(
-          key: const ValueKey('rules-advanced-toggle'),
-          title: 'Для опытных', value: _expanded ? 'Скрыть' : 'DNS, сеть',
-          onTap: () => setState(() => _expanded = !_expanded), divider: false,
-        )),
+        if (target == null) ...[
+          if (widget.hostPlatform == HostPlatform.android || widget.hostPlatform == HostPlatform.windows)
+            _LocalDpiCard(preferences: _draftPreferences, onChanged: _stage,
+              hostPlatform: widget.hostPlatform, routeMode: widget.fallbackMode,
+              windowsLocalDpiReady: widget.windowsLocalDpiReady),
+          ui.PokrovCard(child: ui.PokrovRow(
+            key: const ValueKey('rules-advanced-toggle'),
+            title: 'Для опытных', value: _expanded ? 'Скрыть' : 'DNS, сеть',
+            onTap: () => setState(() => _expanded = !_expanded), divider: false,
+          )),
+        ],
         AnimatedSwitcher(
           duration: _MotionScope.of(context).duration(_MotionTokens.short),
           transitionBuilder: _fadeSlideTransition,
-          child: !_expanded
+          child: !_expanded && target == null
               ? const SizedBox.shrink(key: ValueKey('rules-advanced-closed'))
               : Column(
                   key: const ValueKey('rules-advanced-open'),
                   children: [
-                    if (widget.hostPlatform == HostPlatform.windows)
+                    if (widget.hostPlatform == HostPlatform.windows && (target == null || target == _RuleTarget.stack))
                       _WindowsConnectionCard(
                         preferences: _draftPreferences,
                         onChanged: _stage,
                       ),
-                    _DnsAndLanCard(
-                      hostPlatform: widget.hostPlatform,
-                      fallbackMode: widget.fallbackMode,
-                      loadSmartDnsProviders: widget.loadSmartDnsProviders,
-                      smartDnsEligible: widget.smartDnsEligible,
-                      preferences: _draftPreferences,
-                      onChanged: _stage,
-                      onLanSubnetsChanged: (subnets) => _stage(_draftPreferences.copyWith(
-                        lanSubnets: subnets,
-                        allowLan: _draftPreferences.allowLan && subnets.isNotEmpty,
-                      )),
-                    ),
-                    _PurposeRoutingCard(
-                      preferences: _draftPreferences,
-                      fallbackMode: widget.fallbackMode,
-                      onChanged: _stage,
-                    ),
-                    _CustomRoutingCard(
-                      preferences: _draftPreferences,
-                      fallbackMode: widget.fallbackMode,
-                      hostPlatform: widget.hostPlatform,
-                      onChanged: _stage,
-                      onRoutingLessonCompleted: widget.onRoutingLessonCompleted,
-                    ),
-                    _TrustedWifiCard(
+                    if (target == null || target == _RuleTarget.dns || target == _RuleTarget.lan)
+                      _DnsAndLanCard(
+                        target: target,
+                        hostPlatform: widget.hostPlatform,
+                        fallbackMode: widget.fallbackMode,
+                        loadSmartDnsProviders: widget.loadSmartDnsProviders,
+                        smartDnsEligible: widget.smartDnsEligible,
+                        preferences: _draftPreferences,
+                        onChanged: _stage,
+                        onLanSubnetsChanged: (subnets) => _stage(_draftPreferences.copyWith(
+                          lanSubnets: subnets,
+                          allowLan: _draftPreferences.allowLan && subnets.isNotEmpty,
+                        )),
+                      ),
+                    if (target == null || target == _RuleTarget.routes) ...[
+                      _PurposeRoutingCard(
+                        preferences: _draftPreferences,
+                        fallbackMode: widget.fallbackMode,
+                        onChanged: _stage,
+                      ),
+                      _CustomRoutingCard(
+                        preferences: _draftPreferences,
+                        fallbackMode: widget.fallbackMode,
+                        hostPlatform: widget.hostPlatform,
+                        onChanged: _stage,
+                        onRoutingLessonCompleted: widget.onRoutingLessonCompleted,
+                      ),
+                    ],
+                    if (target == null || target == _RuleTarget.wifi) _TrustedWifiCard(
                       hostPlatform: widget.hostPlatform,
                       preferences: _draftPreferences,
                       onChanged: _stage,
                       onReadCurrentWifi: widget.onReadCurrentWifi,
                       onRequestWifiPermission: widget.onRequestWifiPermission,
                     ),
-                    _AlwaysOnGuideCard(
+                    if (target == null || target == _RuleTarget.startup) _AlwaysOnGuideCard(
                       hostPlatform: widget.hostPlatform,
                       onOpenVpnSettings: widget.onOpenVpnSettings,
                     ),

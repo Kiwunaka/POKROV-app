@@ -120,7 +120,7 @@ class _ProfileSection extends StatelessWidget {
   final ValueChanged<bool>? onSeasonalThemeChanged;
   final _ProfilePart part;
   final Widget? pendingChanges;
-  final void Function({bool expert}) onOpenRules;
+  final void Function({_RuleTarget? target}) onOpenRules;
   final VoidCallback onOpenLocations;
   final VoidCallback onOpenHomeTiles;
   final ValueChanged<bool>? onWarpConsentChanged;
@@ -341,7 +341,6 @@ class _ProfileSection extends StatelessWidget {
         : appContext.hostPlatform == HostPlatform.android
             ? () => _showSystemSurfacePreferencesSheet(context, onOpenNotificationSettings: onOpenNotificationSettings)
             : null;
-    void rulesExpert() => onOpenRules(expert: true);
     return [
       ui.SettingsEntry(group: connection, title: 'Что идёт через POKROV', hint: 'Режим, приложения и сервисы',
         value: _routeModeShortLabel(selectedRouteMode), keywords: 'маршрут правила россия напрямую приложения сервисы',
@@ -385,17 +384,21 @@ class _ProfileSection extends StatelessWidget {
         hint: 'Ручной выбор способа подключения', value: whitelistSelection,
         keywords: 'бс автообход', icon: Icons.route_outlined, onTap: onOpenWhitelist),
       ui.SettingsEntry(group: expert, title: 'DNS', hint: 'Защищённый DNS, SmartDNS, DNS напрямую',
-        keywords: 'doh adguard cloudflare google comss smartdns', icon: Icons.dns_outlined, onTap: rulesExpert),
+        keywords: 'doh adguard cloudflare google comss smartdns', icon: Icons.dns_outlined,
+        onTap: () => onOpenRules(target: _RuleTarget.dns)),
       ui.SettingsEntry(group: expert, title: 'Локальная сеть', hint: 'Принтер, NAS и телевизор напрямую',
-        keywords: 'lan подсети принтер', icon: Icons.lan_outlined, onTap: rulesExpert),
+        keywords: 'lan подсети принтер', icon: Icons.lan_outlined, onTap: () => onOpenRules(target: _RuleTarget.lan)),
       ui.SettingsEntry(group: expert, title: 'Готовые маршруты и свои правила', hint: 'Сайт через VPN или напрямую',
-        keywords: 'правило домен ip адрес видео ии соцсети игры', icon: Icons.rule_rounded, onTap: rulesExpert),
+        keywords: 'правило домен ip адрес видео ии соцсети игры', icon: Icons.rule_rounded,
+        onTap: () => onOpenRules(target: _RuleTarget.routes)),
       ui.SettingsEntry(group: expert, title: 'Доверенный Wi-Fi', hint: 'Пауза дома, защита в чужих сетях',
-        keywords: 'wifi сеть', icon: Icons.wifi_rounded, onTap: rulesExpert),
-      ui.SettingsEntry(group: expert, title: 'Защита при запуске', hint: windows ? 'Подключение при запуске Windows' : 'Always-on и блокировка без VPN',
-        keywords: 'always-on постоянная автозапуск', icon: Icons.shield_outlined, onTap: rulesExpert),
+        keywords: 'wifi сеть', icon: Icons.wifi_rounded, onTap: () => onOpenRules(target: _RuleTarget.wifi)),
+      ui.SettingsEntry(group: expert, title: 'Защита при запуске', hint: windows ? 'Подключение при запуске Windows' : 'Постоянный VPN и блокировка без VPN',
+        keywords: 'always-on постоянная автозапуск', icon: Icons.shield_outlined,
+        onTap: () => onOpenRules(target: _RuleTarget.startup)),
       if (windows) ui.SettingsEntry(group: expert, title: 'Сетевой стек', hint: 'Совместимость, по совету поддержки',
-        keywords: 'tun gvisor system mixed', icon: Icons.settings_ethernet_rounded, onTap: rulesExpert),
+        keywords: 'tun gvisor system mixed', icon: Icons.settings_ethernet_rounded,
+        onTap: () => onOpenRules(target: _RuleTarget.stack)),
     ];
   }
 }

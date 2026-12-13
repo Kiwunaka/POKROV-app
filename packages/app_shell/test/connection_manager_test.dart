@@ -2661,6 +2661,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(search, findsNothing);
     expect(all, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('nav-settings')), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    final settings = find.byKey(const ValueKey('settings-search'));
+    await tester.enterText(settings, 'wifi');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-Доверенный Wi-Fi')), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('rules-trusted-wifi-detect')).hitTestable(), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(settings, findsOneWidget, reason: 'Escape also works after the focused field leaves the page.');
+    expect(tester.widget<TextField>(settings).controller!.text, 'wifi');
     expect(mutations, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -2879,7 +2891,7 @@ void main() {
       preferences: PokrovRoutingPreferences.fromJson({
         'dnsPreset': 'custom', 'dnsTransport': 'direct', 'customDnsUrl': saved,
       }));
-    const warning = 'Сохранённый адрес DNS не поддерживается. Используется DNS профиля POKROV; исправь адрес в настройке DNS.';
+    const warning = 'Сохранённый адрес DNS не подходит. Сейчас работает DNS от POKROV. Укажи другой адрес.';
     expect(find.text(warning), findsOneWidget);
     expect(find.byKey(const ValueKey('rules-dns-direct-toggle')), findsNothing);
     final picker = find.byKey(const ValueKey('rules-dns-picker'));
@@ -2972,8 +2984,8 @@ void main() {
     await tester.pumpAndSettle();
     final toggle = find.byKey(const ValueKey('rules-local-dpi'));
     expect(find.byKey(const ValueKey('rules-advanced-open')), findsNothing);
-    expect(find.text('Android 10 и новее: ByeDPI.'), findsOneWidget);
-    expect(find.text('Для поддерживаемых сервисов сначала напрямую через оператора, при сбое через VPN.'), findsOneWidget);
+    expect(find.text('Доступно с Android 10.'), findsOneWidget);
+    expect(find.textContaining('При прямом подключении сервис видит твой обычный IP-адрес'), findsOneWidget);
     expect((tester.widget(toggle) as dynamic).value, isFalse);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
@@ -3214,16 +3226,16 @@ void main() {
       await _openRules(tester);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('rules-advanced-open')), findsNothing);
-      expect(find.text('Windows: Zapret2.'), findsOneWidget);
+      expect(find.text('Обход блокировок'), findsWidgets);
       expect(find.byKey(const ValueKey('rules-local-dpi')), ready ? findsOneWidget : findsNothing);
-      expect(find.text('Zapret2 недоступен: служба POKROV не подтвердила готовность компонента.'),
+      expect(find.textContaining('Обход пока недоступен.'),
         ready ? findsNothing : findsOneWidget);
       if (ready) {
         await tester.tap(find.text('Всё через POKROV'));
         await tester.pumpAndSettle();
         await _saveSettings(tester);
         await tester.pumpAndSettle();
-        expect(find.textContaining('YouTube и Discord используют твой обычный IP.'), findsOneWidget);
+        expect(find.textContaining('Если YouTube или Discord не откроются напрямую'), findsOneWidget);
         expect(find.byKey(const ValueKey('rules-local-dpi')), findsOneWidget);
       }
       await tester.pumpWidget(const SizedBox.shrink());
@@ -7383,6 +7395,12 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(manager.status.phase, ConnectionPhase.recovering);
+    // The failed observation and a fast fake probe can share one Windows
+    // clock tick. Recovery requires strictly newer native evidence.
+    final preparingAt = DateTime.now();
+    while (!DateTime.now().isAfter(preparingAt)) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
     runtime.warpEgressFailure = false;
     runtime.proofObservedAt = DateTime.now().toUtc();
     preparation.complete();

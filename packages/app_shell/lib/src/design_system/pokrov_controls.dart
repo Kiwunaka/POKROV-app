@@ -889,95 +889,64 @@ class PokrovSettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final row = LayoutBuilder(
-      builder: (context, constraints) {
-        final tokens = PokrovPalette.of(context);
-        final compact = constraints.maxWidth < 360;
-        final actionable = valueIsAction && onTap != null;
-        final leading = Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: tokens.accent.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, size: 18, color: tokens.accent),
-        );
-        final titleText = Text(
-          title,
-          maxLines: compact ? 2 : 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: tokens.ink,
-                fontWeight: FontWeight.w700,
+    final tokens = PokrovPalette.of(context);
+    final actionable = valueIsAction && onTap != null;
+    final hideIcon = MediaQuery.sizeOf(context).width < 480 && MediaQuery.textScalerOf(context).scale(14) > 22;
+    final row = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          children: [
+            if (!hideIcon) ...[
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: tokens.accent.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, size: 18, color: tokens.accent),
               ),
-        );
-        final valueText = Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: compact ? TextAlign.left : TextAlign.right,
-          style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: actionable ? tokens.accent : tokens.muted,
-                fontWeight: actionable ? FontWeight.w600 : FontWeight.w400,
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                spacing: 12,
+                overflowSpacing: 3,
+                overflowAlignment: OverflowBarAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: tokens.ink,
+                          fontWeight: FontWeight.w700,
+                        ),
+                  ),
+                  if (value.isNotEmpty)
+                    Text(
+                      value,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            color: actionable ? tokens.accent : tokens.muted,
+                            fontWeight: actionable ? FontWeight.w600 : FontWeight.w400,
+                          ),
+                    ),
+                ],
               ),
-        );
-        final chevron = onTap == null
-            ? null
-            : Icon(
-                external
-                    ? Icons.open_in_new_rounded
-                    : Icons.chevron_right_rounded,
+            ),
+            if (onTap != null) ...[
+              const SizedBox(width: 8),
+              Icon(
+                external ? Icons.open_in_new_rounded : Icons.chevron_right_rounded,
                 size: external ? 18 : 22,
                 color: tokens.ink.withValues(alpha: 0.38),
-              );
-
-        if (compact) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 7),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                leading,
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      titleText,
-                      const SizedBox(height: 3),
-                      valueText,
-                    ],
-                  ),
-                ),
-                if (chevron != null) ...[
-                  const SizedBox(width: 8),
-                  chevron,
-                ],
-              ],
-            ),
-          );
-        }
-
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(
-            children: [
-              leading,
-              const SizedBox(width: 12),
-              Expanded(child: titleText),
-              const SizedBox(width: 12),
-              Flexible(child: valueText),
-              if (chevron != null) ...[
-                const SizedBox(width: 8),
-                chevron,
-              ],
+              ),
             ],
-          ),
-        );
-      },
+          ],
+        ),
+      ),
     );
-
     if (!enabled) {
       return IgnorePointer(
         child: Opacity(

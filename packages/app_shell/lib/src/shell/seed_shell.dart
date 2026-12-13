@@ -410,6 +410,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       if (!mounted) return;
       setState(() {
         if (_selectedIndex < SeedTab.locations.index) _pageReturnIndex = _selectedIndex;
+        _ruleTarget = null;
         _selectedIndex = SeedTab.rules.index;
         _runtimeHeadline = _selectiveServicesAvailable
             ? 'Выбери хотя бы один поддерживаемый сервис в Настройках → «Что идёт через POKROV».'
@@ -610,7 +611,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   FocusNode? _pageOrigin;
   bool get _desktop => _useDesktopLayout(widget.appContext.hostPlatform);
   TelevisionPlatform? get _television => widget.appContext.television;
-  int _rulesExpertRequest = 0;
+  _RuleTarget? _ruleTarget;
   List<String>? _homeTiles;
   late final ManagedProfileBootstrapper _bootstrapper;
   late final DeviceLinkClient? _deviceLinks;
@@ -1242,6 +1243,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     unawaited(_connectionManager.setInterfaceMode(PokrovInterfaceMode.advanced));
     setState(() {
       if (_selectedIndex < SeedTab.locations.index) _pageReturnIndex = _selectedIndex;
+      _ruleTarget = null;
       _selectedIndex = SeedTab.rules.index;
       _runtimeHeadline =
           'Выбери хотя бы одно приложение в Настройках → «Что идёт через POKROV».';
@@ -1272,8 +1274,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     });
   }
 
-  void _openRulesPage({bool expert = false}) {
-    if (expert) _rulesExpertRequest++;
+  void _openRulesPage({_RuleTarget? target}) {
+    _ruleTarget = target;
     _selectTab(SeedTab.rules);
   }
 
@@ -2167,10 +2169,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     }
     if (!mounted || status == 'cancelled') return;
     final message = switch (status) {
-      'chooser_opened' => 'Выбери способ передачи APK.',
+      'chooser_opened' => 'Выбери, как отправить установщик.',
       'saved' => 'Установщик сохранён. Передай этот файл другу.',
       'unavailable' =>
-        'Нет данных релиза для проверки EXE. Открой POKROV при доступном интернете.',
+        'Не удалось проверить установщик. Проверь интернет и открой POKROV снова.',
       'invalid' => 'Файл не совпадает с официальным установщиком POKROV.',
       'unsupported' => 'Передача файла приложения в этой сборке недоступна.',
       _ => 'Не удалось подготовить файл приложения.',
@@ -4343,7 +4345,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       disconnectConnection: _connectionManager.disconnect,
       openConnectionDetails: _openProtectionCenter,
       openLocations: () => _selectTab(SeedTab.locations),
-      openRules: () => _selectTab(SeedTab.rules),
+      openRules: _openRulesPage,
     );
     final transportCatalog = _connectionManager.transportCatalog;
     final preferredCandidate = transportCatalog?.candidates.where((candidate) =>
@@ -4397,7 +4399,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
               session: _connectionManager.trafficSession,
               connected: connectionPresentation.isVerified,
               read: _connectionManager.readLiveStats,
-              speed: _connectionSpeed,
+              speedTest: RepaintBoundary(child: _ConnectionSpeedCard(controller: _connectionSpeed, dashboard: true)),
               desktop: _desktop,
             ),
             locations: _desktop ? sectionBuilders[SeedTab.locations.index](context) : null,
@@ -4483,7 +4485,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onThemeModeChanged: widget.onThemeModeChanged,
             seasonalTheme: widget.seasonalTheme,
             onSeasonalThemeChanged: widget.onSeasonalThemeChanged,
-            onOpenRules: ({bool expert = false}) => _openRulesPage(expert: expert),
+            onOpenRules: _openRulesPage,
             onOpenLocations: () => _selectTab(SeedTab.locations),
             onOpenHomeTiles: () => _openHomeTilesSheet(context),
             onWarpConsentChanged: _warpPolicyBusy ? null : (value) => unawaited(_setWarpRuntimeConsent(value)),
@@ -4566,7 +4568,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onThemeModeChanged: widget.onThemeModeChanged,
             seasonalTheme: widget.seasonalTheme,
             onSeasonalThemeChanged: widget.onSeasonalThemeChanged,
-            onOpenRules: ({bool expert = false}) => _openRulesPage(expert: expert),
+            onOpenRules: _openRulesPage,
             onOpenLocations: () => _selectTab(SeedTab.locations),
             onOpenHomeTiles: () => _openHomeTilesSheet(context),
             onWarpConsentChanged: _warpPolicyBusy ? null : (value) => unawaited(_setWarpRuntimeConsent(value)),
@@ -4634,7 +4636,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       (context) => _RulesSection(
             appContext: widget.appContext,
             onBack: _closePage,
-            expertRequest: _rulesExpertRequest,
+            target: _ruleTarget,
             selectedRouteMode: _selectedRouteMode,
             draftMode: draft.mode,
             pendingChanges: _settingsPanel(rules: true),
@@ -4740,7 +4742,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
               },
             ),
           },
-          child: Focus(
+          // A hidden search field relinquishes focus to its nearest scope.
+          // Keep that scope inside the shell so Escape still reaches the page.
+          child: FocusScope(
             key: const ValueKey('desktop-shell-focus-root'),
             autofocus: true,
             onKeyEvent: isDesktopShell && _selectedIndex >= SeedTab.locations.index ? (_, event) {
