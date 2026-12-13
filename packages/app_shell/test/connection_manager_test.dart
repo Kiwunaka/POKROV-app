@@ -718,6 +718,19 @@ class _StartupAccountBootstrapper extends _StatsBootstrapper implements AppFirst
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _RecoveringAccount extends _StartupAccountBootstrapper {
+  int countryReads = 0;
+  final initialCountries = Completer<ClientLocationsCatalog>();
+
+  @override
+  Future<ClientLocationsCatalog> fetchLocationsCatalog({required HostPlatform hostPlatform, String query = ''}) async {
+    if (++countryReads == 1) return initialCountries.future;
+    return ClientLocationsCatalog.fromJson({'countries': [
+      {'country': 'Germany', 'code': 'DE', 'cities': [{'code': 'de', 'city': 'Berlin'}]},
+    ]});
+  }
+}
+
 class _SmartDnsAccountBootstrapper extends _StartupAccountBootstrapper
     implements AppFirstSmartAccessService {
   Future<VerifiedSmartAccessProviderPolicy> Function()? providerLoader;
@@ -2535,6 +2548,58 @@ void main() {
     expect(experience.saved.firstRouteScopeMode, RouteMode.fullTunnel);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('Windows retries a failed subscription and late country error once on verified connection', (tester) async {
+    final service = _RecoveringAccount()
+      ..subscriptionFailure = const BootstrapFailure('Нет связи', statusCode: 503);
+    final controller = PokrovShellController();
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final phase = <String, Object?>{'phase': 'initialized', 'supportsLiveConnect': true,
+        'canInitialize': false, 'canConnect': true, 'coreVersion': '1.2.15'};
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'runtimeEngine.mtsBridgeStatus') return 'stopped';
+      if (call.method == 'runtimeEngine.stageManagedProfile') {
+        phase.addAll({'phase': 'configStaged', 'stagedConfigPath': 'service://managed-profile',
+          'stagedProfileDigest': 'a' * 64, 'profileIdentityOrigin': 'windows_service_stage_request_sha256'});
+      }
+      if (call.method == 'runtimeEngine.connect') {
+        phase.addAll({'phase': 'running', 'effectiveProfileDigest': phase['stagedProfileDigest'],
+          'hostHealth': 'healthy', 'dnsState': 'healthy', 'uplinkState': 'healthy',
+          'dnsReady': true, 'coreEgressValidated': true, 'defaultNetworkInterface': 'network_available'});
+      }
+      return {...phase};
+    });
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      messenger.setMockMethodCallHandler(channel, null);
+      controller.dispose();
+      tester.view.reset();
+    });
+    await tester.pumpWidget(MaterialApp(home: PokrovSeedShell(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.windows),
+      bootstrapper: service, firstLaunchStore: _FirstLaunchStore(), shellController: controller,
+      windowsTunnelAuthorizer: () async => PokrovWindowsTunnelAuthorization.allowed,
+      clientExperienceStore: _CatalogPickerExperience(routeMode: RouteMode.allExceptRu),
+      themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
+    )));
+    await tester.pumpAndSettle();
+    expect(service.subscriptionReads, 1);
+    expect(service.countryReads, 1);
+    service.subscriptionFailure = null;
+    await tester.runAsync(controller.toggleConnection);
+    await tester.pump();
+    expect(controller.isConnected, isTrue);
+    service.initialCountries.completeError(const BootstrapFailure('Нет связи', statusCode: 503));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 2));
+    expect(service.subscriptionReads, 2);
+    expect(service.countryReads, 2);
+    expect(find.byKey(const ValueKey('locations-country-DE')), findsOneWidget);
+    expect(find.text('Нет связи'), findsNothing);
   });
 
   testWidgets('Windows keeps country search and focus while the window changes size', (tester) async {
@@ -6245,7 +6310,7 @@ void main() {
     await tester.pump(const Duration(seconds: 19));
     await tester.pumpAndSettle();
     expect(tester.widget<IconButton>(refresh).onPressed, isNotNull);
-    expect(find.textContaining('Не удалось обновить список локаций'), findsOneWidget);
+    expect(find.textContaining('Не удалось обновить список стран'), findsOneWidget);
     expect(find.text('Исландия'), findsOneWidget, reason: 'the previous list remains usable after timeout');
     bootstrapper
       ..locationsGate = null

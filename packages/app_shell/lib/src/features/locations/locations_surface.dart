@@ -302,7 +302,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
         selectedCode: automatic ? null : _selectedCountryCode.isNotEmpty
             ? _selectedCountryCode : selectedNodeCountry?.toUpperCase(),
         countries: countries,
-        notice: widget.locationsCatalogBusy ? 'Загружаем страны…'
+        notice: widget.locationsCatalogBusy && countries.isEmpty ? 'Загружаем страны…'
             : (widget.locationsCatalogError ?? '').isNotEmpty
                 ? widget.locationsCatalogError
                 : countries.isEmpty ? 'Пока доступен автоматический выбор.'

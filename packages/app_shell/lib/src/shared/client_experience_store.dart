@@ -182,9 +182,9 @@ class PokrovClientExperienceState {
     List<String>? recentNodeCodes,
     List<PokrovProtectionEvent>? protectionEvents,
     List<PokrovPostConnectShortcut>? postConnectShortcuts,
-    ClientLocationsCatalog? cachedLocations,
+    Object? cachedLocations = _unchangedCache,
     String? locationsCachedAt,
-    Object? cachedNotifications = _unchangedNotifications,
+    Object? cachedNotifications = _unchangedCache,
     String? notificationsCachedAt,
     String? notificationCacheOwner,
     String? preferredNodeCode,
@@ -205,9 +205,11 @@ class PokrovClientExperienceState {
       recentNodeCodes: recentNodeCodes ?? this.recentNodeCodes,
       protectionEvents: protectionEvents ?? this.protectionEvents,
       postConnectShortcuts: postConnectShortcuts ?? this.postConnectShortcuts,
-      cachedLocations: cachedLocations ?? this.cachedLocations,
+      cachedLocations: identical(cachedLocations, _unchangedCache)
+          ? this.cachedLocations
+          : cachedLocations as ClientLocationsCatalog?,
       locationsCachedAt: locationsCachedAt ?? this.locationsCachedAt,
-      cachedNotifications: identical(cachedNotifications, _unchangedNotifications)
+      cachedNotifications: identical(cachedNotifications, _unchangedCache)
           ? this.cachedNotifications
           : cachedNotifications as ClientNotificationInbox?,
       notificationsCachedAt:
@@ -341,7 +343,7 @@ class PokrovClientExperienceState {
       };
 }
 
-const _unchangedNotifications = Object();
+const _unchangedCache = Object();
 
 String _experienceCountryCode(Object? value) {
   final code = _experienceText(value).toUpperCase();

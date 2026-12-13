@@ -307,9 +307,19 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   bool _mtsBridgeRunning = false;
   bool _mtsBridgeBusy = false;
   String? _mtsBridgeLink;
+  bool _verifiedConnection = false;
+  bool _subscriptionReadFailed = false;
   void _onConnectionChanged() {
     if (!mounted) return;
     _connectionSpeed.syncRoute();
+    final wasVerified = _verifiedConnection;
+    _verifiedConnection = _connectionPresentation.isVerified;
+    if (!wasVerified && _verifiedConnection && !_accountSessionChanging &&
+        _firstSessionCoordinator.isReady && !_accountSessionCoordinator.loginRecoveryRequired) {
+      // Startup reads may have run before the service restored internet access.
+      if (_locationsCatalogError != null) unawaited(_refreshLocationsCatalog());
+      if (_subscriptionReadFailed) unawaited(_refreshAccountSummary(afterRecovery: true));
+    }
     if (_pushRegistration != null && _pushRegistration?.nodeCode != _pushNodeCode) {
       unawaited(_syncPushRegistration());
     }
@@ -642,7 +652,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   ClientLocationsCatalog? get _locationsCatalog => _connectionManager.locationsCatalog;
   set _locationsCatalog(ClientLocationsCatalog? value) => _connectionManager.updateLocationsCatalog(value);
   bool get _nodePreferenceBusy => _connectionManager.nodePreferenceBusy;
-  bool _locationsCatalogBusy = false;
+  int? _locationsRequestRevision;
+  bool get _locationsCatalogBusy => _locationsRequestRevision == _accountUiRevision;
   String? _locationsCatalogError;
   PokrovSystemSurfacePreferences _systemSurfacePreferences =
       const PokrovSystemSurfacePreferences();
@@ -995,11 +1006,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     }
   }
 
-  Future<void> _refreshAccountSummary({bool showFailure = false}) async {
+  Future<void> _refreshAccountSummary({bool showFailure = false, bool afterRecovery = false}) async {
     await _clientExperienceRestore;
     if (!mounted) return;
     final accountRevision = _accountUiRevision;
     final subscriptionSettled = showFailure ? Completer<void>() : null;
+    final startedOffline = !_verifiedConnection;
     var subscriptionRequested = false;
     Future<void> refreshSummary() => _accountSessionCoordinator.refreshSummary(
         refreshSubscription: () async {
@@ -1022,9 +1034,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       );
     Future<void> finishSummary() async {
       await refreshSummary();
-      // A manual refresh that joined an older read still needs its own fresh result.
-      if (showFailure &&
-          !subscriptionRequested &&
+      // A retry can join the original read while bonus and inbox are still loading.
+      final retryAfterConnection = _subscriptionReadFailed && _verifiedConnection &&
+          (startedOffline || (afterRecovery && !subscriptionRequested));
+      if (((showFailure && !subscriptionRequested) || retryAfterConnection) &&
           mounted &&
           accountRevision == _accountUiRevision &&
           !_accountSessionChanging &&
@@ -1290,21 +1303,23 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   Future<void> _refreshLocationsCatalog({bool measureDevice = false, bool forceTransportCatalog = false}) async {
     final service = _clientDataService;
-    if (service == null || _locationsCatalogBusy) {
+    if (!mounted || service == null || _locationsCatalogBusy || _accountSessionChanging) {
       return;
     }
-    if (mounted) {
-      setState(() {
-        _locationsCatalogBusy = true;
-        _locationsCatalogError = null;
-      });
-    }
+    final accountRevision = _accountUiRevision;
+    final startedOffline = !_verifiedConnection;
+    bool current() => mounted && accountRevision == _accountUiRevision;
+    setState(() {
+      _locationsRequestRevision = accountRevision;
+      _locationsCatalogError = null;
+    });
     try {
       final transportsRefreshed = !forceTransportCatalog ||
           await _connectionManager.refreshTransportCatalog(force: true);
       final serverCatalog = await service.fetchLocationsCatalog(
         hostPlatform: widget.appContext.hostPlatform,
       ).timeout(widget.runtimeActionTimeout);
+      if (!current()) return;
       // City probe targets are direct Node addresses. A selected or running
       // bridge must keep those targets unopened, including an explicit refresh.
       final bridgeSelected =
@@ -1327,9 +1342,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         serverCatalog,
         measurements,
       );
-      if (!mounted) {
-        return;
-      }
+      if (!current()) return;
       setState(() {
         _locationsCatalog = catalog;
         _locationsCatalogError = transportsRefreshed ? null
@@ -1342,28 +1355,21 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       });
       _queueClientExperienceWrite();
       _reconcilePreferredVariantAfterCatalogRefresh(catalog);
-    } on BootstrapFailure catch (error) {
-      if (!mounted) {
-        return;
-      }
+    } on Object catch (error) {
+      if (!current()) return;
       setState(() {
-        _locationsCatalogError = error.message;
-        _locationsUsingCache = _locationsCatalog != null;
-      });
-    } on Object {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        _locationsCatalogError =
-            'Не удалось обновить список локаций. Проверь соединение и попробуй ещё раз.';
+        _locationsCatalogError = error is BootstrapFailure ? error.message
+            : _locationsCatalog == null ? 'Не удалось загрузить страны. Проверь соединение и обнови список.'
+            : 'Не удалось обновить список стран. Показываем сохранённые данные.';
         _locationsUsingCache = _locationsCatalog != null;
       });
     } finally {
-      if (mounted) {
-        setState(() {
-          _locationsCatalogBusy = false;
-        });
+      if (current()) {
+        setState(() => _locationsRequestRevision = null);
+        if (startedOffline && _verifiedConnection && _locationsCatalogError != null &&
+            !_accountSessionCoordinator.loginRecoveryRequired) {
+          unawaited(_refreshLocationsCatalog());
+        }
       }
     }
   }
@@ -1388,6 +1394,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       }
       setState(() {
         _subscriptionInfo = info;
+        _subscriptionReadFailed = false;
         _notificationsSessionReady = true;
         if (info.telegramLinked) {
           _telegramLinkVerificationPending = false;
@@ -1407,6 +1414,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       return true;
     } on Object catch (error) {
       if (accountRevision != _accountUiRevision) return false;
+      _subscriptionReadFailed = true;
       final authCode = switch (error) {
         BootstrapFailure failure
             when failure.operationalErrorCode == 'API-004' =>
@@ -2390,6 +2398,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   void _clearAccountExperience() {
     _connectionManager._clearSettings();
     _accountUiRevision += 1;
+    _subscriptionReadFailed = false;
+    _locationsCatalogError = null;
+    _locationsCatalog = null;
+    _locationsUsingCache = false;
     _notificationsRefreshTimer?.cancel();
     _notificationsRefreshTimer = null;
     _notificationsRequest = null;
@@ -2404,6 +2416,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     _notificationsUnread = 0;
     _notificationsUsingCache = false;
     _clientExperience = _clientExperience.copyWith(
+      cachedLocations: null,
+      locationsCachedAt: '',
       cachedNotifications: null,
       notificationsCachedAt: '',
       notificationCacheOwner: '',

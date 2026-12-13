@@ -18,6 +18,7 @@ class _TrafficPanel extends StatefulWidget {
 
 class _TrafficPanelState extends State<_TrafficPanel> with WidgetsBindingObserver {
   Timer? _timer;
+  Timer? _retry;
   bool _active = true;
   bool _visible = true;
   bool _reading = false;
@@ -58,7 +59,11 @@ class _TrafficPanelState extends State<_TrafficPanel> with WidgetsBindingObserve
     _revision++;
     _timer?.cancel();
     _timer = null;
-    widget.session.pause(DateTime.now());
+    _retry?.cancel();
+    _retry = null;
+    // A tab switch only hides the graph. The next reading can still be
+    // continuous. TunnelSession handles long gaps and counter changes.
+    if (!widget.connected) widget.session.pause(DateTime.now());
   }
 
   void _sync() {
@@ -72,8 +77,10 @@ class _TrafficPanelState extends State<_TrafficPanel> with WidgetsBindingObserve
     unawaited(_sample());
   }
 
-  Future<void> _sample() async {
+  Future<void> _sample({bool retry = false}) async {
     if (_reading) return;
+    _retry?.cancel();
+    _retry = null;
     _reading = true;
     final request = _revision;
     var stats = const RuntimeLiveStats.unavailable();
@@ -85,6 +92,12 @@ class _TrafficPanelState extends State<_TrafficPanel> with WidgetsBindingObserve
       _reading = false;
     }
     if (!mounted || request != _revision || !widget.connected || widget.session.started == null) return;
+    // The Windows service may be maintaining the route at the sampling
+    // instant. Retry within this second, never interpolate a missed sample.
+    if (widget.desktop && !retry && !stats.available) {
+      _retry = Timer(const Duration(milliseconds: 180), () => unawaited(_sample(retry: true)));
+      return;
+    }
     setState(() {
       _missing = !stats.available || stats.downlinkTotalBytes == null || stats.uplinkTotalBytes == null ||
           stats.counterState == RuntimeTrafficCounterState.overflow;

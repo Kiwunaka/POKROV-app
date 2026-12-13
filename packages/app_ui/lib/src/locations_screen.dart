@@ -47,9 +47,11 @@ class LocationsScreen extends StatelessWidget {
               if (onRefresh != null) IconButton.filledTonal(
                 key: ValueKey('locations-refresh-measurements'),
                 onPressed: refreshing ? null : onRefresh,
-                tooltip: 'Обновить список',
+                tooltip: refreshing ? 'Обновляем список' : 'Обновить список',
                 style: IconButton.styleFrom(backgroundColor: pokrovColor(context, PokrovColors.surface), foregroundColor: pokrovColor(context, PokrovColors.accent)),
-                icon: Icon(Icons.refresh_rounded),
+                icon: refreshing
+                    ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2, semanticsLabel: 'Обновляем страны'))
+                    : const Icon(Icons.refresh_rounded),
               ),
             ],
           ),

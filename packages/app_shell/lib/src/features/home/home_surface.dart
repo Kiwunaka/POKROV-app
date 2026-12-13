@@ -122,7 +122,7 @@ class _QuickConnectSection extends StatelessWidget {
             : presentation.experience.phase == ConnectionExperiencePhase.connectedUnverified
                 ? 'Проверяем соединение…'
             : presentation.experience.phase == ConnectionExperiencePhase.reconnecting
-                ? 'Переподключаемся…'
+                ? 'Переподключаем VPN…'
             : presentation.experience.phase == ConnectionExperiencePhase.preparing && snapshot == null
                 ? 'Проверяем состояние VPN…'
             : presentation.experience.phase == ConnectionExperiencePhase.disconnecting
