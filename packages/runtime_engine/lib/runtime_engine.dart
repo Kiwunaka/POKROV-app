@@ -223,6 +223,7 @@ class RuntimeSnapshot {
     this.effectiveProfileSource,
     this.proofObservedAt,
     this.lastFailureKind,
+    this.guardFailureCode,
     this.egressProbeObservation,
     this.lastStopReason,
     this.safeProtocolDiagnosticCode,
@@ -284,6 +285,7 @@ class RuntimeSnapshot {
   /// transition into this proof. Polling alone never renews this timestamp.
   final DateTime? proofObservedAt;
   final String? lastFailureKind;
+  final String? guardFailureCode;
   final RuntimeEgressProbeObservation? egressProbeObservation;
   final String? lastStopReason;
   final String? safeProtocolDiagnosticCode;
@@ -364,6 +366,7 @@ class RuntimeSnapshot {
         (effectiveProfileSource?.revision, effectiveProfileSource?.origin, effectiveProfileSource?.protocol),
         proofObservedAt,
         lastFailureKind,
+        guardFailureCode,
         egressProbeObservation,
         lastStopReason,
         safeProtocolDiagnosticCode,
@@ -4708,6 +4711,7 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
         ],
       ),
     );
+    final guardCode = response['guardFailureCode'];
     final lastStopReason = _publicRuntimeStopReason(
       _firstNonEmptyString(
         response,
@@ -4943,6 +4947,9 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
       coreEgressValidationRequired: coreEgressValidationRequired,
       lastFailureKind: lastFailureKind,
       lastStopReason: lastStopReason,
+      guardFailureCode: hostPlatform == HostPlatform.windows && lastFailureKind == 'transition_guard_failed' &&
+          guardCode is String && RegExp(r'^[SF](?:[0-9]|1[0-2])-[0-9]{1,10}$').hasMatch(guardCode)
+          ? guardCode : null,
       egressProbeObservation: hostPlatform == HostPlatform.windows &&
           (lastFailureKind?.startsWith('core_egress_') ?? false)
           ? runtimeEgressProbeObservationFromWire(response['egressProbeObservation']) : null,

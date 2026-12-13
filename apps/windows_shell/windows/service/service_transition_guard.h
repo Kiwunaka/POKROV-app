@@ -29,6 +29,7 @@ class RuntimeTransitionGuard {
   virtual std::string ExplicitOff() = 0;
   // Includes incomplete/unknown persisted state: the UI must require action.
   virtual bool IsArmed() const = 0;
+  virtual std::string FailureCode() const { return {}; }
 };
 
 std::unique_ptr<RuntimeTransitionGuard> CreateWindowsTransitionGuard(

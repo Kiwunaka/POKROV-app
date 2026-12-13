@@ -431,8 +431,11 @@ class WindowsGuardBackend final : public TransitionGuardBackend {
         result = ERROR_SUCCESS;
       }
     }
-    if (result == ERROR_SUCCESS && complete)
+    if (result == ERROR_SUCCESS && complete) {
       result = VerifyGuardPriority(engine_, guard_weight, definitions.At(0), &complete);
+      if (result == ERROR_SUCCESS && !complete)
+        last_failure_ = {TransitionGuardStage::kPriorityConflict, 0};
+    }
     ::FwpmTransactionAbort0(engine_);
     if (result != ERROR_SUCCESS)
       return Fail(TransitionGuardStage::kReadQuery, result, "transition_guard_read_failed");
@@ -630,6 +633,7 @@ class Guard final : public RuntimeTransitionGuard {
   }
 
   std::string Start() override {
+    failure_code_.clear();
     if (const auto error = backend_->BlockTunnel(); !error.empty())
       return Report(TransitionGuardOperation::kStart, error);
     tunnel_allowed_ = false;
@@ -663,6 +667,7 @@ class Guard final : public RuntimeTransitionGuard {
   }
 
   std::string ExplicitOff() override {
+    failure_code_.clear();
     if (const auto error = backend_->BlockTunnel(); !error.empty()) return error;
     tunnel_allowed_ = false;
     state_ = TransitionGuardState::kIncomplete;
@@ -676,6 +681,8 @@ class Guard final : public RuntimeTransitionGuard {
     return state_ != TransitionGuardState::kOff && !tunnel_allowed_;
   }
 
+  std::string FailureCode() const override { return failure_code_; }
+
  private:
   std::string Refresh() {
     state_ = TransitionGuardState::kIncomplete;
@@ -686,8 +693,10 @@ class Guard final : public RuntimeTransitionGuard {
 
   std::string Report(TransitionGuardOperation operation,
                      const std::string& error) {
+    const auto failure = backend_->LastFailure();
+    failure_code_ = (operation == TransitionGuardOperation::kStart ? "S" : "F") +
+        std::to_string(static_cast<unsigned>(failure.stage)) + "-" + std::to_string(failure.wfp_error);
     if (events_ != nullptr) {
-      const auto failure = backend_->LastFailure();
       events_->RecordTransitionGuardFailure(operation, failure.stage,
                                             failure.wfp_error);
     }
@@ -695,6 +704,7 @@ class Guard final : public RuntimeTransitionGuard {
   }
 
   std::unique_ptr<TransitionGuardBackend> backend_;
+  std::string failure_code_;
   ServiceEventSink* events_ = nullptr;
   TransitionGuardState state_ = TransitionGuardState::kIncomplete;
   bool tunnel_allowed_ = false;

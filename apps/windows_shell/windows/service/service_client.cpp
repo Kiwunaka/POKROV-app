@@ -584,6 +584,18 @@ bool IsKnownFailure(const std::string& value) {
                       }) != failures.end();
 }
 
+bool IsGuardCode(const std::string& code) {
+  if (code.size() < 4 || code.size() > 14 || (code[0] != 'S' && code[0] != 'F')) return false;
+  const auto end = code.data() + code.size();
+  unsigned stage = 0;
+  const auto parsed = std::from_chars(code.data() + 1, end, stage);
+  if (parsed.ec != std::errc{} || parsed.ptr == end || *parsed.ptr != '-' ||
+      stage > static_cast<unsigned>(TransitionGuardStage::kPriorityConflict)) return false;
+  std::uint32_t error = 0;
+  const auto number = std::from_chars(parsed.ptr + 1, end, error);
+  return number.ec == std::errc{} && number.ptr == end;
+}
+
 bool ParseSnapshotBodyInternal(const std::string& body,
                                ServiceRuntimeSnapshot* output) {
   if (output == nullptr || body.size() > kMaxRuntimeSnapshotBodySize) {
@@ -620,6 +632,8 @@ bool ParseSnapshotBodyInternal(const std::string& body,
   std::string slipstream_client = "0";
   const bool has_retained_protection = body.find(";protection_retained=") != std::string::npos;
   std::string protection_retained = "0";
+  const bool has_guard_code = body.find(";guard_code=") != std::string::npos;
+  std::string guard_code;
   const bool has_windows_dpi = body.find(";windows_local_dpi_admission_version=") != std::string::npos;
   std::string windows_dpi = "0";
   const bool has_proof_state = body.find(";transport_proof_pending=") != std::string::npos;
@@ -647,6 +661,8 @@ bool ParseSnapshotBodyInternal(const std::string& body,
       !ReadField(body, &offset, "effective_profile_digest", &effective_digest,
                  false) ||
       !ReadField(body, &offset, "failure", &failure, !has_catalog_window) ||
+      (has_guard_code && (!has_catalog_window || failure != "transition_guard_failed" ||
+          !ReadField(body, &offset, "guard_code", &guard_code, false) || !IsGuardCode(guard_code))) ||
       (has_catalog_window && !ReadField(body, &offset,
           "routing_catalog_window_version", &catalog_window, !has_smart_access)) ||
       (has_smart_access && !ReadField(body, &offset,
@@ -718,6 +734,7 @@ bool ParseSnapshotBodyInternal(const std::string& body,
       effective_digest == "none" ? "" : effective_digest;
   output->phase = phase;
   output->failure = failure;
+  output->guard_code = guard_code;
   output->routing_catalog_window_version =
       output->core_ready && catalog_window == "1" ? 1 : 0;
   output->smart_access_lease_version =

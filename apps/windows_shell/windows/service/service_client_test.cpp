@@ -214,6 +214,14 @@ int main() {
              attached.protection_retained && !attached.running &&
              attached.failure == "core_egress_dns_failed",
          "reattaching after failed handoff lost the retained native guard");
+  auto refused = retained;
+  refused.replace(refused.find("core_egress_dns_failed"), std::string("core_egress_dns_failed").size(),
+                  "transition_guard_failed;guard_code=S12-0");
+  expect(ParseServiceRuntimeSnapshot(refused, &attached) && attached.guard_code == "S12-0" &&
+             attached.protection_retained && !attached.running,
+         "a guard refusal must retain its bounded Windows diagnostic");
+  refused.replace(refused.find("S12-0"), 5, "F6-4294967296");
+  expect(!ParseServiceRuntimeSnapshot(refused, &rejected), "accepted out-of-range WFP status");
   ServiceRuntimeSnapshot versioned;
   const auto versioned_body = std::string("phase=initialized;core_ready=1;can_initialize=1;can_connect=0;") +
       "running=0;core_egress_validated=0;dns_ready=0;staged_profile_digest=none;" +

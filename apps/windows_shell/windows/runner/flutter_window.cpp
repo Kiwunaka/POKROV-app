@@ -376,6 +376,9 @@ flutter::EncodableValue RuntimeSnapshotValue(
       snapshot.failure != "service_unavailable") {
     values[flutter::EncodableValue("lastFailureKind")] =
         flutter::EncodableValue(snapshot.failure);
+    if (snapshot.failure == "transition_guard_failed" && !snapshot.guard_code.empty()) {
+      values[flutter::EncodableValue("guardFailureCode")] = flutter::EncodableValue(snapshot.guard_code);
+    }
     if (snapshot.egress_failure_observation && snapshot.failure.rfind("core_egress_", 0) == 0) {
       values[flutter::EncodableValue("egressProbeObservation")] =
           EgressProbeObservationValue(*snapshot.egress_failure_observation);

@@ -17,7 +17,10 @@ RuntimeResult WithFailure(RuntimeResult result, Status status, const char* code)
   result.status = status;
   const auto field = result.body.rfind(";failure=");
   if (field != std::string::npos) {
-    const auto end = result.body.find(';', field + 1);
+    auto end = result.body.find(';', field + 1);
+    // A cancellation or deadline supersedes the guard failure and its detail.
+    if (end != std::string::npos && result.body.compare(end, 12, ";guard_code=") == 0)
+      end = result.body.find(';', end + 1);
     result.body.replace(field, end == std::string::npos ? end : end - field,
                         std::string(";failure=") + code);
     const auto observation = result.body.find(";egress_probe_stage=");
