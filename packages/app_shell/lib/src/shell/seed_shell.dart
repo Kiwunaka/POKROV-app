@@ -1061,6 +1061,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   Future<void> _manualRefreshAccountSummary() async {
     if (_manualAccountRefreshBusy) return;
+    // A rapid retry must not leave the previous result over the new one.
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
     setState(() => _manualAccountRefreshBusy = true);
     try {
       await _refreshAccountSummary(showFailure: true);
@@ -1418,8 +1420,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       }
       return true;
     } on Object catch (error) {
-      if (accountRevision != _accountUiRevision) return false;
-      _subscriptionReadFailed = true;
+      if (!mounted || accountRevision != _accountUiRevision) return false;
+      setState(() => _subscriptionReadFailed = true);
       final authCode = switch (error) {
         BootstrapFailure failure
             when failure.operationalErrorCode == 'API-004' =>
@@ -4472,6 +4474,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           ),
       (context) => _ProfileSection(
             part: _ProfilePart.access,
+            subscriptionReadFailed: _subscriptionReadFailed,
             appContext: widget.appContext,
             freeProfileAccess: _accountSessionCoordinator.freeProfileAccessForDisplay,
             loginRecoveryRequired: _accountSessionCoordinator.loginRecoveryRequired,

@@ -49,7 +49,7 @@ String _accessShortValue(
     AccessLane.freeMonthly => 'Базовый',
     AccessLane.freeSoftMode => 'Лимит',
     AccessLane.expiredOrBlocked => 'Нет доступа',
-    null => 'Нет данных',
+    null => 'Узнать срок',
   };
 }
 

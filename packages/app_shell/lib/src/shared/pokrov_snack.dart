@@ -25,11 +25,10 @@ void showPokrovSnack(
   final mobile = shell is PokrovSeedShell
       ? shell.appContext.hostPlatform == HostPlatform.android : Theme.of(context).platform == TargetPlatform.android;
   final bottomTabs = !pokrovPrivateClient && media.viewInsets.bottom == 0 && (mobile || media.size.width < 610);
-  // The snack surface is inverted in the light theme (near-black ink), so
-  // tone icons always come from the palette that reads on a dark surface.
+  // Use one inverted palette for the surface, message and status icon.
   final onSnack = Theme.of(context).brightness == Brightness.light
       ? PokrovPalette.dark
-      : PokrovPalette.of(context);
+      : PokrovPalette.light;
   final (IconData icon, Color iconColor) = switch (tone) {
     PokrovSnackTone.info => (Icons.info_outline, onSnack.accentBright),
     PokrovSnackTone.success => (Icons.check_circle, onSnack.success),
@@ -75,7 +74,7 @@ void showPokrovSnack(
           : EdgeInsets.fromLTRB(media.size.width > 840 && !mobile ? media.size.width - 420 : 16,
           5, 16, bottomTabs ? 94 + media.padding.bottom : 12),
       padding: tv ? const EdgeInsets.symmetric(horizontal: 20, vertical: 12) : null,
-      backgroundColor: tv ? _tvWhite : null,
+      backgroundColor: tv ? _tvWhite : onSnack.surface,
       hitTestBehavior: HitTestBehavior.deferToChild,
       duration: Duration(seconds: action == null ? 3 : 8),
       action: action,
@@ -83,7 +82,8 @@ void showPokrovSnack(
         children: [
           leadingIcon,
           const SizedBox(width: 10),
-          Expanded(child: Text(message, style: tv ? _tvText(23, color: _tvInk) : null)),
+          Expanded(child: Text(message, style: tv ? _tvText(23, color: _tvInk)
+              : TextStyle(color: onSnack.ink, fontWeight: FontWeight.w500))),
         ],
       ),
     ),

@@ -2497,7 +2497,8 @@ void main() {
       expiresAt: '', daysLeft: 7, autoRenew: false, renewUrl: null, plans: [], trafficPolicy: {});
     const renewed = ClientSubscriptionInfo(lane: 'paidUnlimited', accessState: 'paid_unlimited',
       expiresAt: '', daysLeft: 30, autoRenew: false, renewUrl: null, plans: [], trafficPolicy: {});
-    final bootstrapper = _StartupAccountBootstrapper()..subscription = paid;
+    final initial = Completer<ClientSubscriptionInfo>();
+    final bootstrapper = _StartupAccountBootstrapper()..subscription = paid..subscriptionGate = initial;
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (_) async =>
@@ -2516,8 +2517,19 @@ void main() {
       onThemeModeChanged: (_) {},
     )));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('nav-access')));
+    await tester.tap(find.text('Узнать срок'));
     await tester.pumpAndSettle();
+    expect(find.text('Продлить доступ'), findsNothing, reason: 'a lifetime plan may still be loading');
+    expect(find.text('Добавить'), findsNothing, reason: 'the linked identities are unknown');
+    bootstrapper.subscriptionGate = null;
+    initial.completeError(const SocketException('offline'));
+    await tester.pumpAndSettle();
+    expect(find.text('Не удалось проверить доступ'), findsOneWidget);
+    expect(find.text('Открыть кабинет'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('access-refresh')));
+    await tester.pumpAndSettle();
+    expect(find.text('Продлить доступ'), findsOneWidget);
+    expect(find.text('Не удалось проверить доступ'), findsNothing);
     dynamic profile() => tester.widget(find.byWidgetPredicate(
       (widget) => widget.runtimeType.toString() == '_ProfileSection'));
     expect(profile().subscriptionInfo, same(paid));
@@ -2542,6 +2554,7 @@ void main() {
     expect(bootstrapper.subscriptionReads, previousReads + 1);
     expect(profile().subscriptionInfo, same(paid));
     expect(find.text('Сервис временно недоступен. Попробуй ещё раз позже.'), findsOneWidget);
+    expect(find.textContaining('Показаны последние данные'), findsOneWidget);
 
     bootstrapper.subscriptionFailure = null;
     bootstrapper.subscription = renewed;
@@ -2549,6 +2562,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(bootstrapper.subscriptionReads, previousReads + 2);
     expect(profile().subscriptionInfo, same(renewed));
+    expect(find.textContaining('Показаны последние данные'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
@@ -2825,8 +2839,6 @@ void main() {
     expect(find.text('Сервис временно недоступен. Попробуй ещё раз позже.'), findsOneWidget);
     expect(find.text('Данные доступа обновлены'), findsNothing);
 
-    ScaffoldMessenger.of(tester.element(find.byType(ui.AccessScreen))).clearSnackBars();
-    await tester.pumpAndSettle();
     bootstrapper.subscriptionFailure = null;
     final fresh = Completer<ClientSubscriptionInfo>();
     final inbox = Completer<ClientNotificationInbox>();

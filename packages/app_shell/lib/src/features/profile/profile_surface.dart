@@ -8,6 +8,7 @@ class _ProfileSection extends StatelessWidget {
   const _ProfileSection({
     required this.part,
     this.pendingChanges,
+    this.subscriptionReadFailed = false,
     required this.appContext,
     required this.freeProfileAccess,
     required this.loginRecoveryRequired,
@@ -126,6 +127,7 @@ class _ProfileSection extends StatelessWidget {
   final ValueChanged<bool>? onWarpConsentChanged;
   final bool bypassEnabled;
   final ClientSubscriptionInfo? subscriptionInfo;
+  final bool subscriptionReadFailed;
   final PokrovSystemSurfacePreferences systemSurfacePreferences;
   final Future<bool> Function(PokrovSystemSurfacePreferences preferences)
       onSystemSurfacePreferencesChanged;
@@ -265,6 +267,7 @@ class _ProfileSection extends StatelessWidget {
     final accountPromo = (summary?.promoSlots.visibleForPlacement('account') ?? const <AppFirstPromoSlot>[])
         .where(_isRenderableHomePromoSlot).firstOrNull;
     final expires = _formatClientDate(subscriptionInfo?.expiresAt ?? '');
+    final unknown = subscriptionInfo == null && freeProfileAccess == null;
     final channelStep = summary?.channelBonusEligible == true && summary?.channelBonusClaimed != true;
     final emailStep = subscriptionInfo != null && subscriptionInfo?.emailVerified != true;
     final steps = <(ui.NextStepTip, VoidCallback)>[
@@ -291,21 +294,28 @@ class _ProfileSection extends StatelessWidget {
           _ => 'Твой аккаунт',
         },
         accessTitle: loginRecoveryRequired ? 'Нужно восстановить вход'
+            : unknown ? (subscriptionReadFailed ? 'Не удалось проверить доступ' : 'Проверяем доступ…')
             : _accessMainLabel(appContext, summary, freeProfileAccess, subscriptionInfo),
         accessDetail: loginRecoveryRequired ? 'Войди по коду из Telegram или почты аккаунта.'
             : [
+              if (subscriptionReadFailed)
+                unknown ? 'Проверь интернет и нажми «Обновить доступ».'
+                    : 'Не удалось обновить доступ. Показаны последние данные.',
               _freeProfileAccessNotice(freeProfileAccess) ?? (expires.isEmpty ? '' : 'До ' + expires),
               if (subscriptionInfo != null && (subscriptionInfo!.usageSource.isNotEmpty || subscriptionInfo!.trafficUsedBytes > 0))
                 'Трафик всех устройств · ${ui.formatTrafficBytes(subscriptionInfo!.trafficUsedBytes)}',
             ].where((line) => line.isNotEmpty).join('\n'),
-        accountLinked: linked.isEmpty ? 'Добавить' : linked.join(' · '),
+        accountLinked: loginRecoveryRequired ? 'Войти' : subscriptionInfo == null ? 'Проверить'
+            : linked.isEmpty ? 'Добавить' : linked.join(' · '),
         bonuses: _bonusHubValue(),
       ),
       adSlot: accountPromo == null ? null : _HomeAdminPromoCard(slot: accountPromo, compact: false,
         keyPrefix: 'profile-promo', onOpenHandoff: onOpenHandoff, onPromoEvent: onPromoEvent),
       accessActionLabel: loginRecoveryRequired ? 'Восстановить вход'
+          : unknown ? 'Открыть кабинет'
           : subscriptionInfo?.lifetime == true ? 'Мои устройства' : 'Продлить доступ',
       onRenew: loginRecoveryRequired ? () => _showLoginOptions(context)
+          : unknown ? () => onOpenHandoff('cabinet', appContext.cabinetUrl)
           : subscriptionInfo?.lifetime == true ? () => _devices(context)
           : () => _showSubscriptionSheet(context, appContext: appContext,
         hasProvisionedAccess: hasProvisionedAccess, subscriptionInfo: subscriptionInfo,
@@ -315,7 +325,8 @@ class _ProfileSection extends StatelessWidget {
       onDevices: () => _devices(context),
       onAddDevice: () => _devices(context),
       onActivate: () => _showLoginOptions(context),
-      onAccount: () => _account(context),
+      onAccount: loginRecoveryRequired ? () => _showLoginOptions(context)
+          : subscriptionInfo == null ? onRefreshAccountSummary : () => _account(context),
       onBonuses: () => _showRewardsHubSheet(context, summary: bonusSummary,
         rewardBusy: bonusRewardBusy, paidRequired: _bonusPaidRequired(summary),
         onRefreshBonusSummary: onRefreshBonusSummary, onSpinWheel: onSpinWheel,
