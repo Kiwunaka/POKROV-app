@@ -84,7 +84,8 @@ class _QuickConnectSection extends StatelessWidget {
     final snapshot = presentation.experience.snapshot;
     final stoppedFailure = actionRequired && !presentation.discMotionBusy &&
         !presentation.showsTunnelActive;
-    final snapshotFailure = snapshot?.lastFailureKind?.trim().isNotEmpty == true
+    final restoring = retainsProtection && presentation.isDegraded && !presentation.primaryActionIsDisconnect;
+    final snapshotFailure = !restoring && snapshot?.lastFailureKind?.trim().isNotEmpty == true
         ? snapshot!.message : null;
     final failure = actionRequired ? connectionFailureMessage ?? snapshotFailure : snapshotFailure;
     final errorMessage = retainsProtection
@@ -116,6 +117,7 @@ class _QuickConnectSection extends StatelessWidget {
             ? dnsOnly ? 'SmartDNS работает' : usingWhitelistTransport
                 ? 'Подключено через обход'
                 : 'Защищено · ' + protectionState.locationLabel.split(' · ').first
+            : restoring ? 'VPN не подключён'
             : presentation.isDegraded ? 'Соединение не подтверждено'
             : presentation.experience.phase == ConnectionExperiencePhase.connectedUnverified
                 ? 'Проверяем соединение…'
@@ -126,7 +128,7 @@ class _QuickConnectSection extends StatelessWidget {
             : presentation.experience.phase == ConnectionExperiencePhase.disconnecting
                 ? 'Отключаем VPN…' : null,
         actionLabel: presentation.primaryActionLabel,
-        errorTitle: presentation.isDegraded ? presentation.title : 'Не получилось подключиться',
+        errorTitle: restoring ? 'Защита сети включена' : presentation.isDegraded ? presentation.title : 'Не получилось подключиться',
         errorMessage: errorMessage?.isNotEmpty == true ? errorMessage : null,
         notificationsUnread: notificationsUnread,
         tiles: tiles,

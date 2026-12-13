@@ -99,6 +99,7 @@ class _ProtectionCenterSheet extends StatefulWidget {
     required this.confirmedLocationLabel,
     required this.connectionPath,
     required this.connectionSpeed,
+    required this.onConnect,
     required this.onDisconnect,
     required this.initialData,
     required this.onRefresh,
@@ -118,6 +119,7 @@ class _ProtectionCenterSheet extends StatefulWidget {
   final String Function() confirmedLocationLabel;
   final _ConnectionPath? Function() connectionPath;
   final _ConnectionSpeedController connectionSpeed;
+  final VoidCallback onConnect;
   final Future<void> Function() onDisconnect;
   final Future<_ProtectionCenterData> Function() onRefresh;
   final Future<_ProtectionCenterData> Function(
@@ -463,13 +465,21 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
     final healthy = data.snapshot?.isCleanlyHealthy == true;
     final checks = _protectionChecks(data);
     final path = widget.connectionPath();
+    final guard = widget.retainsProtection() && data.snapshot?.lastFailureKind == 'transition_guard_active';
+    final stopped = data.snapshot != null && data.snapshot!.phase != RuntimePhase.running &&
+        !data.snapshot!.connectionPending && (!widget.retainsProtection() || guard);
+    final progress = _disconnecting ? 'Отключаем…' : _controller.repairing ? 'Восстанавливаем…'
+        : _controller.refreshing && !stopped ? 'Проверяем…' : null;
     return SingleChildScrollView(child: ui.StatusSheet(
+      actionLabel: progress ?? (stopped ? 'Подключить' : null),
       data: ui.StatusViewData(
         phase: healthy ? ui.ConnectionPhase.on : ui.ConnectionPhase.off,
-        title: healthy ? data.dnsOnly ? 'SmartDNS работает' : 'Ты под защитой' : 'Защита не подтверждена',
+        title: stopped ? 'VPN не подключён' : healthy ? data.dnsOnly ? 'SmartDNS работает' : 'Ты под защитой' : 'Защита не подтверждена',
         subtitle: healthy ? data.dnsOnly
             ? 'Для выбранных сервисов. Остальной трафик идёт напрямую.'
-            : 'POKROV работает на этом устройстве' : 'Проверь соединение или попробуй подключиться',
+            : 'POKROV работает на этом устройстве'
+            : guard ? 'POKROV ограничивает доступ в интернет. Восстанови VPN или отключи защиту сети.'
+            : stopped ? 'Подключись, чтобы проверить работу VPN.' : 'Проверь соединение или восстанови VPN.',
         rows: [for (final check in checks.take(3)) ui.StatusRow(
           title: check.title,
           detail: check.tone == _ProtectionCheckTone.success ? 'Работает' : 'Пока не подтверждено',
@@ -481,7 +491,7 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
         if (path != null) _ConnectionPathCard(path: path),
         _ConnectionSpeedCard(controller: widget.connectionSpeed),
       ]),
-      onPrimary: _controller.refreshing || _controller.repairing ? null
+      onPrimary: progress != null ? null : stopped ? widget.onConnect
           : healthy ? _controller.refresh : _confirmRepair,
       onDetails: widget.onDetails,
       onDisconnect: widget.retainsProtection() && !_disconnecting ? _disconnect : null,

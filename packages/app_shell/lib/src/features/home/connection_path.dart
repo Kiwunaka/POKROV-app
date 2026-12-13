@@ -13,6 +13,7 @@ extension on _PokrovSeedShellState {
     final presentation = _connectionPresentation;
     final snapshot = presentation.experience.snapshot;
     if (!presentation.isVerified) {
+      if (_connectionManager._canResumeWindowsGuard) return null;
       if (presentation.isDegraded)
         return _ConnectionPath(presentation.subtitle);
       if (presentation.showsTunnelActive) {

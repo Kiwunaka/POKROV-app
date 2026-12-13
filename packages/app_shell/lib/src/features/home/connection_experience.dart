@@ -378,7 +378,7 @@ class ConnectionPresentation {
         ConnectionTone.muted,
     };
     final subtitle = resumeProtection
-        ? 'Нажми «Подключить», чтобы восстановить защиту.'
+        ? 'Пока VPN не подключён, POKROV ограничивает доступ в интернет. Нажми «Подключить», чтобы восстановить связь.'
         : retainedFailure
         ? 'Состояние соединения не подтверждено. Попробуй восстановить его или отключи POKROV.'
         : switch (phase) {

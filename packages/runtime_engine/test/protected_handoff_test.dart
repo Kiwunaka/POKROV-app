@@ -8,6 +8,39 @@ import 'package:pokrov_runtime_engine/runtime_engine.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('Windows can stage under the restored network guard only with an accepted profile', () async {
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <String>[];
+    final response = <String, Object>{
+      'phase': 'configStaged', 'canConnect': true, 'supportsLiveConnect': true,
+      'stagedConfigPath': 'service://managed-profile',
+      'stagedProfileDigest': 'a' * 64, 'profileIdentityOrigin': 'windows_service_stage_request_sha256',
+      'protectionRetained': true, 'lastFailureKind': 'transition_guard_active',
+      'coreEgressValidated': false, 'coreEgressValidationRequired': true,
+    };
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return response;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final engine = createRuntimeEngine(hostPlatform: HostPlatform.windows);
+    const profile = ManagedProfilePayload(
+      profileName: 'resume', materializedForRuntime: true, routeMode: RouteMode.fullTunnel,
+      configPayload: '{"inbounds":[{"type":"tun"}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}',
+    );
+    final staged = await engine.stageManagedProfile(profile);
+    expect(staged.protectionRetained, isTrue);
+    expect(staged.isCleanlyHealthy, isFalse);
+    expect(staged.lastFailureKind, 'transition_guard_active');
+    response['canConnect'] = false;
+    await expectLater(engine.stageManagedProfile(profile), throwsA(isA<PlatformException>()));
+    response['canConnect'] = true;
+    response['lastFailureKind'] = 'profile_identity_mismatch';
+    await expectLater(engine.stageManagedProfile(profile), throwsA(isA<PlatformException>()));
+    expect(calls, everyElement('runtimeEngine.stageManagedProfile'));
+  });
+
   for (final platform in [HostPlatform.android, HostPlatform.windows]) {
     test('protected replacement on ${platform.name} reuses staging transforms and keeps failure under its request owner', () async {
       const channel = MethodChannel('space.pokrov/runtime_engine');

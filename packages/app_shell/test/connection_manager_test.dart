@@ -5773,6 +5773,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('connect-action')));
     await tester.pumpAndSettle();
+    expect(find.text('Сервер ещё не подготовил подключение. Попробуй ещё раз позже.'), findsOneWidget,
+        reason: 'the persistent error card replaces the duplicate snackbar');
     await tester.pump(const Duration(seconds: 6));
     final card = find.byType(ui.WarnCard);
     expect(find.descendant(of: card,
@@ -5849,6 +5851,7 @@ void main() {
       clientExperienceStore: _CatalogPickerExperience(routeMode: RouteMode.allExceptRu),
       themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
       windowsTunnelAuthorizer: () async => PokrovWindowsTunnelAuthorization.allowed,
+      protectionProbe: (_) async => const PokrovHttpsProbeResult.unknown(),
     )));
     await tester.pumpAndSettle();
     expect(tester.widget<ui.HomeScreen>(find.byType(ui.HomeScreen)).data.actionLabel, 'Подключить');
@@ -5858,6 +5861,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(bootstrapper.resolutions, hasLength(previous + 1));
+    expect(calls, isNot(contains('runtimeEngine.disconnect')));
+    tester.widget<ui.HomeScreen>(find.byType(ui.HomeScreen)).onOpenStatus!();
+    await tester.pumpAndSettle();
+    final status = find.byType(ui.StatusSheet);
+    expect(tester.widget<ui.StatusSheet>(status).data.title, 'VPN не подключён');
+    await tester.tap(find.descendant(of: status, matching: find.text('Подключить')));
+    await tester.pumpAndSettle();
+    expect(bootstrapper.resolutions, hasLength(previous + 2));
     expect(calls, isNot(contains('runtimeEngine.disconnect')));
   });
 

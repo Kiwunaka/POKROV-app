@@ -400,6 +400,16 @@ class RuntimeSnapshot {
   bool get hasCoreEgressValidationFailure =>
       requiresCoreEgressValidation && coreEgressValidated == false;
 
+  // The Windows service keeps the transition guard until the new tunnel
+  // proves egress. Its stage response can acknowledge the profile while
+  // still reporting that guard. This is never proof of a connection.
+  bool get isGuardedWindowsStage =>
+      hostPlatform == HostPlatform.windows && phase == RuntimePhase.configStaged &&
+      protectionRetained && lastFailureKind == 'transition_guard_active' &&
+      supportsLiveConnect && canConnect && !connectionPending &&
+      profileIdentityOrigin == 'windows_service_stage_request_sha256' &&
+      stagedProfileDigest != null;
+
   bool get hasDegradedHostDiagnostics =>
       hostHealth == RuntimeHostHealth.degraded ||
       dnsState == RuntimeDiagnosticState.degraded ||
@@ -4275,7 +4285,8 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
         (expectedProfileDigest != null && hostSnapshot.stagedProfileDigest != expectedProfileDigest) ||
         (hostSnapshot.stagedConfigPath ?? '').isEmpty ||
         ((hostSnapshot.lastFailureKind?.isNotEmpty ?? false) &&
-            hostSnapshot.lastFailureKind != 'notification_permission_denied')) {
+            hostSnapshot.lastFailureKind != 'notification_permission_denied' &&
+            !hostSnapshot.isGuardedWindowsStage)) {
       throw PlatformException(code: 'managed_profile_stage_failed');
     }
     _stagedPayload = payload;

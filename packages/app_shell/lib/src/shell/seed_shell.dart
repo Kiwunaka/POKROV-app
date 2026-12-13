@@ -836,7 +836,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       authorizeAndroidConnect: _authorizeAndroidVpnConnect,
       refreshSubscription: _refreshSubscriptionInfo,
       onNotice: (message, tone) {
-        if (mounted) showPokrovSnack(context, message, tone: tone);
+        if (!mounted) return;
+        final visibleFailure = _television == null && _selectedIndex == SeedTab.protection.index &&
+            ModalRoute.of(context)?.isCurrent != false && !_connectionManager._settingsFailed &&
+            _connectionManager._activePhase == ConnectionPhase.actionRequired &&
+            message == _connectionManager._connectionFailureMessage;
+        if (!visibleFailure) showPokrovSnack(context, message, tone: tone);
       },
     );
     _connectionManager.addListener(_onConnectionChanged);
@@ -3202,6 +3207,14 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         },
         runtimeSnapshot: _protectionRuntimeSnapshot,
         retainsProtection: () => _connectionManager.retainsProtection,
+        onConnect: () {
+          Navigator.of(context).pop();
+          _selectTab(SeedTab.protection);
+          if (!_runtimeBusy && _runtimeSnapshot?.phase != RuntimePhase.running &&
+              (!_connectionManager.retainsProtection || _connectionManager._canResumeWindowsGuard)) {
+            unawaited(_toggleRuntimeFromHome());
+          }
+        },
         connectionPath: () => _currentConnectionPath,
         connectionSpeed: _connectionSpeed,
         dnsOnly: () => _dnsOnly,

@@ -130,9 +130,10 @@ class _ChoiceCard extends StatelessWidget {
 /// «Состояние защиты» in plain words. Technical evidence lives behind
 /// [onDetails] (the diagnostics screen).
 class StatusSheet extends StatelessWidget {
-  const StatusSheet({super.key, required this.data, required this.onPrimary, required this.onDetails, this.onDisconnect, this.connectionPath});
+  const StatusSheet({super.key, required this.data, required this.onPrimary, required this.onDetails, this.onDisconnect, this.connectionPath, this.actionLabel});
 
   final StatusViewData data;
+  final String? actionLabel;
   final VoidCallback? onPrimary;
   final VoidCallback onDetails;
   final VoidCallback? onDisconnect;
@@ -151,7 +152,7 @@ class StatusSheet extends StatelessWidget {
             SizedBox(height: 6),
             TweenAnimationBuilder<double>(
               tween: Tween(begin: 0.5, end: 1),
-              duration: Duration(milliseconds: 650),
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : PokrovMotion.quick,
               curve: Curves.elasticOut,
               builder: (context, scale, child) => Transform.scale(scale: scale, child: child),
               child: Container(
@@ -212,10 +213,10 @@ class StatusSheet extends StatelessWidget {
             ),
             SizedBox(height: 16),
             on
-                ? SecondaryButton(label: 'Проверить ещё раз', onPressed: onPrimary, filled: true)
-                : PrimaryButton(label: 'Включить', onPressed: onPrimary, height: 54),
+                ? SecondaryButton(label: actionLabel ?? 'Проверить ещё раз', onPressed: onPrimary, filled: true)
+                : PrimaryButton(label: actionLabel ?? 'Проверить и восстановить', onPressed: onPrimary, height: 54),
             LinkButton(label: 'Подробности для поддержки ›', onPressed: onDetails),
-            if (onDisconnect != null) LinkButton(label: 'Отключить', onPressed: onDisconnect!),
+            if (onDisconnect != null) LinkButton(label: 'Отключить защиту сети', onPressed: onDisconnect!),
           ],
         ),
       ),

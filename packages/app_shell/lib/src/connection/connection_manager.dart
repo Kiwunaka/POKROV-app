@@ -5121,7 +5121,8 @@ class ConnectionManager extends ChangeNotifier {
           final stagedPolicy = _preparedCatalogPolicies[resolvedProfile];
           final stagedBinding = _connectionCoordinator.stagedSmartAccessLeases;
           materialStageAcknowledged = current.phase == RuntimePhase.configStaged &&
-              current.canConnect && current.lastFailureKind == null && current.stagedProfileDigest != null &&
+              current.canConnect && (current.lastFailureKind == null || current.isGuardedWindowsStage) &&
+              current.stagedProfileDigest != null &&
               stagedBinding?.profileDigest == current.stagedProfileDigest;
           _smartAccessRouteProfile = stagedPolicy != null && stagedBinding != null &&
               (!stagedPolicy.vpnAvailable || smartAccessVpnFallback ||
