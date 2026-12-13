@@ -872,6 +872,17 @@ ServiceRuntimeSnapshot BindSnapshotToProfileIntent(
   return snapshot;
 }
 
+bool PreviousProfileSurvived(const ServiceRuntimeSnapshot& rejection,
+                             const std::string& previous_profile_digest) {
+  return rejection.trusted && rejection.compatible && !rejection.command_accepted &&
+      rejection.status == Status::kNotReady && rejection.running && rejection.core_ready &&
+      !rejection.protection_retained && !rejection.transport_proof_pending &&
+      rejection.core_egress_validated && rejection.dns_ready &&
+      IsProfileDigest(previous_profile_digest) &&
+      rejection.effective_profile_digest == previous_profile_digest &&
+      (rejection.staged_profile_digest.empty() || rejection.staged_profile_digest == previous_profile_digest);
+}
+
 bool ClearStoppedProfileIntent(const ServiceRuntimeSnapshot& snapshot,
                               std::string& expected_profile_digest) {
   if (snapshot.phase != "initialized" || snapshot.running || snapshot.can_connect ||
@@ -938,6 +949,20 @@ ServiceRuntimeSnapshot InvokeService(Command command, const std::string& body,
   }
   result.status = exchange.response->status;
   result.command_accepted = result.status == Status::kOk;
+  // Only a verified dispatcher refusal may be retried. Never send the
+  // response body (which can include private profile data) to Flutter.
+  if (result.status == Status::kNotReady &&
+      (command == Command::kReadSmartAccessRestrictions ||
+       command == Command::kReadSmartAccessLeases ||
+       command == Command::kAcknowledgeSmartAccessRestrictions)) {
+    ServiceRuntimeSnapshot state;
+    const auto& response = exchange.response->body;
+    if (response == "runtime_busy" ||
+        (ParseServiceRuntimeSnapshot(response, &state) && state.failure == "runtime_busy")) {
+      result.failure = "runtime_busy";
+      return result;
+    }
+  }
   if (command == Command::kReadTunnelTraffic) {
     const auto& text = exchange.response->body;
     if (!result.command_accepted || text.size() > 59) {
@@ -1041,15 +1066,10 @@ ServiceRuntimeSnapshot InvokeService(Command command, const std::string& body,
   if (command == Command::kAcknowledgeSmartAccessRestrictions) {
     const auto& response = exchange.response->body;
     if (!result.command_accepted) {
-      ServiceRuntimeSnapshot state;
       if (response == "smart_access_restriction_ack_invalid" ||
           response == "smart_access_restriction_ack_unavailable" ||
           response == "smart_access_restriction_ack_unconfirmed") {
         result.failure = response;
-      } else if (result.status == Status::kNotReady &&
-                 (response == "runtime_busy" ||
-                  (ParseServiceRuntimeSnapshot(response, &state) && state.failure == "runtime_busy"))) {
-        result.failure = "runtime_busy";
       } else {
         result.failure = result.status == Status::kNotReady ? "not_ready" : "command_rejected";
       }

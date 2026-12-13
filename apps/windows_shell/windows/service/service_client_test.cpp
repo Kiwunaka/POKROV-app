@@ -81,7 +81,8 @@ ServiceRuntimeSnapshot RuntimeControlReceipt(Command command, Status status,
   });
   const auto config = ProfileDigest("runtime-control-fixture") +
       R"(|{"platform":"windows","capability":"saqa1.fixture"})";
-  const auto body = command == Command::kAcknowledgeSmartAccessRestrictions
+  const auto body = command == Command::kReadSmartAccessRestrictions ? std::string{}
+      : command == Command::kReadSmartAccessLeases || command == Command::kAcknowledgeSmartAccessRestrictions
       ? ProfileDigest("restriction-journal")
       : command == Command::kConfigureBoundSmartAccessRuntimeControl
       ? std::string(64, 'a') + "|" + config : config;
@@ -123,6 +124,21 @@ int main() {
   const auto matching = BindSnapshotToProfileIntent(parsed, digest);
   expect(matching.core_egress_validated, "matching intent lost protection proof");
   const auto mismatch = BindSnapshotToProfileIntent(parsed, std::string(64, '0'));
+  auto refused_switch = parsed;
+  refused_switch.trusted = refused_switch.compatible = true;
+  refused_switch.status = Status::kNotReady;
+  refused_switch.failure = "runtime_busy";
+  expect(PreviousProfileSurvived(refused_switch, digest) &&
+             !PreviousProfileSurvived(refused_switch, std::string(64, '0')) &&
+             !BindSnapshotToProfileIntent(refused_switch, std::string(64, '0')).core_egress_validated,
+         "a refused replacement must not mask or claim the previous tunnel");
+  refused_switch.trusted = false;
+  expect(!PreviousProfileSurvived(refused_switch, digest),
+         "an untrusted refusal changed the expected profile");
+  refused_switch.trusted = true;
+  refused_switch.protection_retained = true;
+  expect(!PreviousProfileSurvived(refused_switch, digest),
+         "a retained guard is not a surviving connection");
   expect(!mismatch.core_egress_validated && !mismatch.dns_ready &&
              !mismatch.can_connect && mismatch.failure == "profile_identity_mismatch" &&
              mismatch.effective_profile_digest == digest,
@@ -318,6 +334,14 @@ int main() {
   auto busy_snapshot = snapshot(digest);
   busy_snapshot.replace(busy_snapshot.rfind("failure=none"), std::string::npos, "failure=runtime_busy");
   const auto busy = ack(Status::kNotReady, busy_snapshot);
+  for (const auto read : {Command::kReadSmartAccessRestrictions, Command::kReadSmartAccessLeases}) {
+    const auto busy_read = RuntimeControlReceipt(read, Status::kNotReady, busy_snapshot, 0, &request_wait_ms);
+    expect(!busy_read.command_accepted && busy_read.failure == "runtime_busy",
+           "busy recovery read lost the service cause");
+    const auto refusal = RuntimeControlReceipt(read, Status::kNotReady, "smart_access_profile_changed", 0, &request_wait_ms);
+    expect(!refusal.command_accepted && refusal.failure != "runtime_busy",
+           "changed owner treated as transient service contention");
+  }
   const auto changed = ack(Status::kOk, "acknowledged=0");
   const auto absent = InvokeServiceForTest(std::wstring(kTestPipePrefix) + L"AbsentAck." +
       std::to_wstring(::GetCurrentProcessId()), Command::kAcknowledgeSmartAccessRestrictions, digest);

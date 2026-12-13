@@ -846,7 +846,8 @@ bool FlutterWindow::OnCreate() {
           }
           if (!QueueRuntime(Command::kReadSmartAccessRestrictions, "", [reply](auto snapshot) {
                 if (!snapshot.command_accepted || !snapshot.compatible || snapshot.smart_access_restriction_journal.empty()) {
-                  reply->Error("smart_access_restriction_read_unconfirmed", "Restriction recovery was not confirmed.");
+                  reply->Error("smart_access_restriction_read_unconfirmed", "Restriction recovery was not confirmed.",
+                               flutter::EncodableValue(snapshot.failure));
                   return;
                 }
                 reply->Success(flutter::EncodableValue(flutter::EncodableMap{
@@ -864,7 +865,8 @@ bool FlutterWindow::OnCreate() {
           }
           if (!QueueRuntime(Command::kReadSmartAccessLeases, *profile, [reply, profile = *profile](auto snapshot) {
                 if (!snapshot.command_accepted || !snapshot.compatible || snapshot.smart_access_lease_ids_json.empty()) {
-                  reply->Error("smart_access_lease_read_unconfirmed", "Lease recovery was not confirmed.");
+                  reply->Error("smart_access_lease_read_unconfirmed", "Lease recovery was not confirmed.",
+                               flutter::EncodableValue(snapshot.failure));
                   return;
                 }
                 reply->Success(flutter::EncodableValue(flutter::EncodableMap{
@@ -1098,7 +1100,12 @@ bool FlutterWindow::OnCreate() {
           }
           if (replace) {
             if (QueueRuntime(Command::kReplaceManagedProfile, body,
-                [reply, expected](auto snapshot) {
+                [this, reply, expected, previous = expected_profile_digest_, id = *request_id](auto snapshot) {
+                  if (pending_connect_request_id_ == id && expected_profile_digest_ == expected &&
+                      pokrov::service::PreviousProfileSurvived(snapshot, previous)) {
+                    expected_profile_digest_ = previous;
+                  }
+                  // A rejected replacement cannot pass as a successful apply.
                   reply->Success(RuntimeSnapshotValue(std::move(snapshot), expected));
                 }, *request_id)) expected_profile_digest_ = expected;
             else reply->Error("runtime_busy", "Protected handoff was not dispatched.");

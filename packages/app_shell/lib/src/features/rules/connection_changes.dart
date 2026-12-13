@@ -166,6 +166,11 @@ extension ConnectionChanges on ConnectionManager {
     'API-011' => 'Сервер ещё готовит подключение. Попробуй чуть позже.',
     'catalog_unavailable' => 'Не удалось обновить список серверов. Проверь интернет и повтори попытку.',
     'request_timeout' => 'Сервер не ответил вовремя. Попробуй ещё раз.',
+    'runtime_busy' => 'POKROV ещё проверял соединение. Повтори попытку.',
+    'network_context_unavailable' => 'Не удалось определить сеть. Проверь интернет и повтори попытку.',
+    'profile_identity_mismatch' => 'Не удалось подтвердить новые настройки. Попробуй ещё раз.',
+    'smart_access_lease_read_unconfirmed' || 'smart_access_restriction_ack_unconfirmed' ||
+        'smart_access_restriction_read_unconfirmed' => 'Не удалось проверить правила доступа. Повтори попытку.',
     'protected_handoff_unavailable' => 'Не удалось безопасно переключить соединение. Попробуй ещё раз.',
     _ => 'Попробуй ещё раз или выбери другой сервер.',
   };
@@ -578,9 +583,7 @@ extension _SettingsPresentation on _PokrovSeedShellState {
             Text('Связь может ненадолго прерваться.', style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
           ],
           const SizedBox(height: 10),
-          if (applying)
-            const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: LinearProgressIndicator())
-          else if (draft != null || running)
+          if (draft != null || running || applying)
             FilledButton(
               key: ValueKey(sheet != null
                   ? 'profile-local-dpi-apply'
@@ -595,9 +598,11 @@ extension _SettingsPresentation on _PokrovSeedShellState {
                       if (ok && sheet != null && sheet.mounted && !manager.hasPendingSettings)
                         Navigator.of(sheet).pop();
                     },
-              child: Text(failed && draft == null && !manager.presentation.isVerified
-                  ? 'Подключить' : running ? 'Применить и переподключить' : 'Сохранить настройки',
-                  textAlign: TextAlign.center),
+              child: applying
+                  ? SizedBox(width: 120, child: LinearProgressIndicator(semanticsLabel: heading))
+                  : Text(failed && draft == null && !manager.presentation.isVerified
+                      ? 'Подключить' : running ? 'Применить и переподключить' : 'Сохранить настройки',
+                      textAlign: TextAlign.center),
             ),
           if (!applying && draft != null)
             TextButton(onPressed: manager.discardSettings, child: const Text('Отменить изменения'))
@@ -623,7 +628,7 @@ extension _SettingsPresentation on _PokrovSeedShellState {
                 title: Text('Код для поддержки', style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
                 tilePadding: EdgeInsets.zero,
                 childrenPadding: const EdgeInsets.only(bottom: 10),
-                children: [SelectableText(issue)],
+                children: [Text(issue, textAlign: TextAlign.center)],
               ),
           ],
         ]),

@@ -163,14 +163,30 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
     // Android, so its worker must settle within this same action budget.
     var attempt = 0;
     var stopRequested = false;
-    var retriedBusyAcknowledgement = false;
+    var retriedBusy = false;
+    Future<T> readOrAcknowledge<T>(Future<T> Function() operation, String failure) async {
+      try {
+        return await waitFor(operation());
+      } on PlatformException catch (error) {
+        if (!replaceProtected || _appContext.hostPlatform != HostPlatform.windows || retriedBusy ||
+            error.code != failure || error.details != 'runtime_busy') rethrow;
+        // The dispatcher rejected the command before Core received it.
+        // Share one retry within this action. Never replay the replacement.
+        retriedBusy = true;
+        await waitFor(Future<void>.delayed(const Duration(milliseconds: 100)));
+        if (!current()) throw const ConnectionOperationSuperseded();
+        return waitFor(operation());
+      }
+    }
     while (attempt < 2) {
       if (!current()) throw const ConnectionOperationSuperseded();
-      final encoded = await waitFor(backgroundEngine.readSmartAccessRestrictions());
+      final encoded = await readOrAcknowledge(backgroundEngine.readSmartAccessRestrictions,
+          'smart_access_restriction_read_unconfirmed');
       if (!current()) throw const ConnectionOperationSuperseded();
       final activeDigest = native.phase == RuntimePhase.running ? native.effectiveProfileDigest : null;
       final currentLeaseIds = activeDigest == null ? <String>{} :
-        (await waitFor(backgroundEngine.readSmartAccessLeases(activeDigest))).leaseIds;
+        (await readOrAcknowledge(() => backgroundEngine.readSmartAccessLeases(activeDigest),
+            'smart_access_lease_read_unconfirmed')).leaseIds;
       if (!current()) throw const ConnectionOperationSuperseded();
       final retained = await waitFor(_smartAccessRuntimeStore.retainNativeJournal(encoded, isCurrent: current,
         activeProfileDigest: activeDigest, currentLeaseIds: currentLeaseIds));
@@ -205,19 +221,9 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
         await waitFor(Future<void>.delayed(const Duration(milliseconds: 100)));
         continue;
       }
-      Future<bool> acknowledge() => waitFor(backgroundEngine.acknowledgeSmartAccessRestrictions(retained.snapshotSha256));
-      bool acknowledged;
-      try {
-        acknowledged = await acknowledge();
-      } on PlatformException catch (error) {
-        if (!replaceProtected || _appContext.hostPlatform != HostPlatform.windows || retriedBusyAcknowledgement ||
-            error.code != 'smart_access_restriction_ack_unconfirmed' || error.details != 'runtime_busy') rethrow;
-        // The Windows service rejected the receipt before Core saw it. Allow one watchdog tick.
-        retriedBusyAcknowledgement = true;
-        await waitFor(Future<void>.delayed(const Duration(milliseconds: 100)));
-        if (!current()) throw const ConnectionOperationSuperseded();
-        acknowledged = await acknowledge();
-      }
+      final acknowledged = await readOrAcknowledge(
+          () => backgroundEngine.acknowledgeSmartAccessRestrictions(retained.snapshotSha256),
+          'smart_access_restriction_ack_unconfirmed');
       if (!current()) throw const ConnectionOperationSuperseded();
       if (acknowledged) return retained.restrictions;
       attempt++;

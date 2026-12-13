@@ -6233,6 +6233,7 @@ class ConnectionManager extends ChangeNotifier {
     final completion = ownsAction ? Completer<void>() : null;
     if (completion != null) _primaryConnectCompletion = completion;
     _update(() {
+      _handoffIssue = null;
       _activePhase = ConnectionPhase.recovering;
       _runtimeSnapshot = failed;
       if (_appContext.hostPlatform == HostPlatform.android) {
@@ -6544,8 +6545,11 @@ class ConnectionManager extends ChangeNotifier {
       if (!tryNext) {
         if (!current.isCleanlyHealthy) {
           terminalCode = current.lastFailureKind ?? 'connect_not_running';
-          _handoffIssue = PokrovConnectionFailureDiagnostic.fromRecovery(current)?.recoveryFailureKind ??
-              'connect_not_running';
+          _handoffIssue = switch (terminalCode) {
+            'runtime_busy' || 'network_context_unavailable' || 'profile_identity_mismatch' => terminalCode,
+            _ => PokrovConnectionFailureDiagnostic.fromRecovery(current)?.recoveryFailureKind ??
+                'connect_not_running',
+          };
         }
         return;
       }
@@ -6573,7 +6577,11 @@ class ConnectionManager extends ChangeNotifier {
           'smart_access_restriction_ack_unconfirmed',
         }.contains(error.code) => error.code,
         RoutingCatalogFailure() => 'catalog_unavailable',
-        PlatformException(code: 'protected_handoff_unavailable') => 'protected_handoff_unavailable',
+        PlatformException(code: 'runtime_busy') || PlatformException(details: 'runtime_busy') => 'runtime_busy',
+        PlatformException() when const {
+          'protected_handoff_unavailable', 'smart_access_lease_read_unconfirmed',
+          'smart_access_restriction_ack_unconfirmed', 'smart_access_restriction_read_unconfirmed',
+        }.contains(error.code) => error.code,
         PlatformException() => 'platform_failed',
         TimeoutException() => 'request_timeout',
         _ => 'connect_unexpected',

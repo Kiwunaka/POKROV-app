@@ -1187,6 +1187,7 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
   RuntimePhase stageNativePhase = RuntimePhase.configStaged;
   final acknowledgedDigests = <String>[];
   int get acknowledgements => acknowledgedDigests.length;
+  PlatformException? leaseReadFailure;
   PlatformException? acknowledgementFailure;
   final failedAcknowledgement = Completer<void>();
   @override
@@ -1239,8 +1240,14 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
     return true;
   }
   @override
-  Future<RuntimeSmartAccessLeaseState> readSmartAccessLeases(String profileDigest) async =>
-    RuntimeSmartAccessLeaseState(profileDigest: profileDigest, leaseIds: {}, selections: {});
+  Future<RuntimeSmartAccessLeaseState> readSmartAccessLeases(String profileDigest) async {
+    if (leaseReadFailure case final error?) {
+      leaseReadFailure = null;
+      failedAcknowledgement.complete();
+      throw error;
+    }
+    return RuntimeSmartAccessLeaseState(profileDigest: profileDigest, leaseIds: {}, selections: {});
+  }
   @override
   Future<bool> revokeSmartAccessLease({required String profileDigest, required String leaseId,
     required bool terminateActive}) async => true;
@@ -7236,8 +7243,8 @@ void main() {
     }
   });
 
-  for (final cancel in [false, true]) {
-    test('Windows ${cancel ? 'cancels' : 'retries'} a busy acknowledgement during protected handoff', () async {
+  for (final (cancel, read) in [(false, false), (true, false), (false, true)]) {
+    test('Windows ${cancel ? 'cancels' : 'retries'} a busy ${read ? 'lease read' : 'acknowledgement'} during protected handoff', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
       final originalStorage = FlutterSecureStoragePlatform.instance;
       FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform({});
@@ -7251,8 +7258,13 @@ void main() {
       addTearDown(manager.dispose);
       await manager.connect();
       expect(manager.status.phase, ConnectionPhase.connected);
-      runtime.acknowledgementFailure = PlatformException(code: 'smart_access_restriction_ack_unconfirmed',
-          details: 'runtime_busy');
+      if (read) {
+        runtime.leaseReadFailure = PlatformException(code: 'smart_access_lease_read_unconfirmed',
+            details: 'runtime_busy');
+      } else {
+        runtime.acknowledgementFailure = PlatformException(code: 'smart_access_restriction_ack_unconfirmed',
+            details: 'runtime_busy');
+      }
       runtime.warpEgressFailure = true;
       await manager.readSnapshot();
       await runtime.failedAcknowledgement.future.timeout(const Duration(seconds: 4));
@@ -7262,8 +7274,8 @@ void main() {
         expect(runtime.acknowledgements, 2);
         expect(runtime.handoffCalls, 0);
       } else {
-        expect(runtime.acknowledgements, 3);
-        expect(runtime.acknowledgedDigests[2], runtime.acknowledgedDigests[1]);
+        expect(runtime.acknowledgements, read ? 2 : 3);
+        if (!read) expect(runtime.acknowledgedDigests[2], runtime.acknowledgedDigests[1]);
         expect(runtime.handoffCalls, 1);
         expect(manager.status.phase, ConnectionPhase.connected);
       }

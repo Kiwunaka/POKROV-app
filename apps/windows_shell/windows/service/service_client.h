@@ -90,6 +90,10 @@ bool ParseServiceRuntimeSnapshot(const std::string& body,
                                  ServiceRuntimeSnapshot* output);
 ServiceRuntimeSnapshot BindSnapshotToProfileIntent(
     ServiceRuntimeSnapshot snapshot, const std::string& expected_profile_digest);
+// Only for follow-up reads. The rejected command still has to fail against
+// the proposed digest even when the previous profile is running.
+bool PreviousProfileSurvived(const ServiceRuntimeSnapshot& rejection,
+                             const std::string& previous_profile_digest);
 // Call only for a completed Stop, never while confirming Start/Apply or polling.
 bool ClearStoppedProfileIntent(const ServiceRuntimeSnapshot& snapshot,
                               std::string& expected_profile_digest);
