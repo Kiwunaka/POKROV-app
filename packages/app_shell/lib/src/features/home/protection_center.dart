@@ -483,7 +483,7 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
         : _controller.refreshing && !stopped ? 'Проверяем…' : null;
     final serviceIssue = healthy && data.httpsProbe.state == PokrovHttpsProbeState.degraded;
     return SingleChildScrollView(child: ui.StatusSheet(
-      actionLabel: progress ?? (stale || serviceIssue ? 'Проверить ещё раз' : stopped ? 'Подключить' : null),
+      actionLabel: progress ?? (stale || serviceIssue ? 'Проверить снова' : stopped ? 'Подключить' : null),
       data: ui.StatusViewData(
         phase: stale || serviceIssue ? ui.ConnectionPhase.error
             : healthy ? ui.ConnectionPhase.on : ui.ConnectionPhase.off,

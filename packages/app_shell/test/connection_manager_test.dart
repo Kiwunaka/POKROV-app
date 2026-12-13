@@ -5987,9 +5987,11 @@ void main() {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final methods = <String>[];
+    final firstRead = Completer<void>();
     var readable = true;
     messenger.setMockMethodCallHandler(channel, (call) async {
       methods.add(call.method);
+      if (call.method == 'runtimeEngine.snapshot') await firstRead.future;
       if (call.method == 'runtimeEngine.snapshot' && !readable) throw PlatformException(code: 'unavailable');
       return {'phase': 'running', 'supportsLiveConnect': true, 'canConnect': true,
         'hostHealth': 'healthy', 'dnsState': 'healthy', 'uplinkState': 'healthy',
@@ -6011,6 +6013,12 @@ void main() {
       protectionProbe: (_) async => ++calls == 1
           ? const PokrovHttpsProbeResult.degraded(detail: 'Сервис не ответил.') : await response.future,
     )));
+    await tester.pump(const Duration(milliseconds: 100));
+    final checking = tester.widget<ui.HomeScreen>(find.byType(ui.HomeScreen));
+    expect(checking.onToggle, isNull);
+    expect(checking.data.statusLabel, 'Проверяем состояние VPN…');
+    expect(checking.data.actionLabel, 'Проверяем…');
+    firstRead.complete();
     await tester.pumpAndSettle();
     tester.widget<ui.HomeScreen>(find.byType(ui.HomeScreen)).onOpenStatus!();
     await tester.pumpAndSettle();

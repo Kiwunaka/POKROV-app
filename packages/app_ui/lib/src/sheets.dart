@@ -191,7 +191,7 @@ class StatusSheet extends StatelessWidget {
     );
     final actions = Column(children: [
       on
-          ? SecondaryButton(label: actionLabel ?? 'Проверить ещё раз', onPressed: onPrimary, filled: true)
+          ? SecondaryButton(label: actionLabel ?? 'Проверить снова', onPressed: onPrimary, filled: true)
           : PrimaryButton(label: actionLabel ?? 'Проверить и восстановить', onPressed: onPrimary, height: 54),
       if (onChooseCountry != null) LinkButton(label: 'Выбрать страну', onPressed: onChooseCountry),
       if (onDisconnect != null) LinkButton(label: 'Отключить защиту сети', onPressed: onDisconnect),

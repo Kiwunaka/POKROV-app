@@ -304,7 +304,7 @@ class ConnectionPresentation {
     final title = retainedFailure ? 'Соединение требует внимания' : switch (phase) {
       ConnectionExperiencePhase.idle => 'Не защищено',
       ConnectionExperiencePhase.permissionRequired => 'Нужен доступ к VPN',
-      ConnectionExperiencePhase.preparing => 'Подготавливаем профиль',
+      ConnectionExperiencePhase.preparing => 'Проверяем состояние VPN…',
       ConnectionExperiencePhase.connecting => _stageTitle(experience.stage),
       ConnectionExperiencePhase.connectedUnverified =>
         awaitingVerification ? 'Проверяем…' : 'Нужно внимание',
@@ -319,9 +319,8 @@ class ConnectionPresentation {
       ConnectionExperiencePhase.idle =>
         primaryConnectEnabled ? 'Подключить' : 'Пока недоступно',
       ConnectionExperiencePhase.permissionRequired => 'Разрешить',
-      ConnectionExperiencePhase.preparing ||
-      ConnectionExperiencePhase.connecting =>
-        'Подключаемся…',
+      ConnectionExperiencePhase.preparing => 'Проверяем…',
+      ConnectionExperiencePhase.connecting => 'Подключаемся…',
       ConnectionExperiencePhase.connectedUnverified ||
       ConnectionExperiencePhase.connectedVerified =>
         'Отключить',
@@ -396,9 +395,8 @@ class ConnectionPresentation {
         'На этом устройстве не завершена подготовка',
       ConnectionExperiencePhase.permissionRequired =>
         'Разрешение нужно для системного VPN',
-      ConnectionExperiencePhase.preparing ||
-      ConnectionExperiencePhase.connecting =>
-        _stageSubtitle(experience.stage),
+      ConnectionExperiencePhase.preparing => 'Узнаём, включён ли VPN на устройстве.',
+      ConnectionExperiencePhase.connecting => _stageSubtitle(experience.stage),
       ConnectionExperiencePhase.idle => 'Защита выключена',
     };
 

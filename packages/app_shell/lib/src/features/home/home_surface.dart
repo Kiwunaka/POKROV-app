@@ -129,8 +129,8 @@ class _QuickConnectSection extends StatelessWidget {
                 ? 'Проверяем соединение…'
             : presentation.experience.phase == ConnectionExperiencePhase.reconnecting
                 ? 'Переподключаем VPN…'
-            : presentation.experience.phase == ConnectionExperiencePhase.preparing && snapshot == null
-                ? 'Проверяем состояние VPN…'
+            : presentation.experience.phase == ConnectionExperiencePhase.preparing
+                ? presentation.title
             : presentation.experience.phase == ConnectionExperiencePhase.disconnecting
                 ? 'Отключаем VPN…' : null,
         actionLabel: checkOnly ? 'Проверить снова' : needsPermission ? 'Разрешить VPN' : presentation.primaryActionLabel,
