@@ -81,6 +81,7 @@ struct ServiceRuntimeSnapshot {
   std::string effective_profile_digest;
   std::string phase = "artifact_missing";
   std::string failure = "service_unavailable";
+  std::string guard_code;
   std::optional<EgressProbeObservation> egress_failure_observation;
   std::vector<windows_crash::WindowsCrashDiagnostic> crash_diagnostics;
 };

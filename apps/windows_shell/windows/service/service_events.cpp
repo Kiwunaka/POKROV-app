@@ -148,6 +148,7 @@ const char* GuardStageName(TransitionGuardStage stage) {
     case TransitionGuardStage::kRemoveApply: return "remove_apply";
     case TransitionGuardStage::kRemoveCommit: return "remove_commit";
     case TransitionGuardStage::kRemoveVerify: return "remove_verify";
+    case TransitionGuardStage::kPriorityConflict: return "priority_conflict";
   }
   return "read_verify";
 }

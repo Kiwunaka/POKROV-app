@@ -85,10 +85,15 @@ class _QuickConnectSection extends StatelessWidget {
         presentation.experience.phase == ConnectionExperiencePhase.blocked &&
         (!pokrovPrivateClient || pokrovPrivateTools);
     final restoring = retainsProtection && presentation.isDegraded && !presentation.primaryActionIsDisconnect;
+    final guardFailed = snapshot?.lastFailureKind == 'transition_guard_failed';
     final snapshotFailure = !restoring && snapshot?.lastFailureKind?.trim().isNotEmpty == true
         ? snapshot!.message : null;
     final failure = actionRequired ? connectionFailureMessage ?? snapshotFailure : snapshotFailure;
-    final errorMessage = retainsProtection
+    final errorMessage = guardFailed
+        ? snapshot?.guardFailureCode == null
+            ? 'Доступ в интернет может быть ограничен. Нажми «Подключить» ещё раз.'
+            : 'Доступ в интернет может быть ограничен. Нажми «Подключить» ещё раз. Если ошибка повторится, открой «Проверить соединение» и пришли код в поддержку.'
+        : retainsProtection
         ? [if (failure != null && failure.isNotEmpty) failure, presentation.subtitle].join(' ')
         : failure ?? (presentation.isDegraded ? presentation.subtitle : null);
     final slots = pokrovPrivateClient ? const <AppFirstPromoSlot>[] : _homeAdminPromoSlots(bonusSummary);
@@ -134,7 +139,8 @@ class _QuickConnectSection extends StatelessWidget {
             : presentation.experience.phase == ConnectionExperiencePhase.disconnecting
                 ? 'Отключаем VPN…' : null,
         actionLabel: checkOnly ? 'Проверить снова' : needsPermission ? 'Разрешить VPN' : presentation.primaryActionLabel,
-        errorTitle: checkOnly ? 'Не удалось проверить VPN' : needsPermission ? 'Нужно разрешение Android' : restoring
+        errorTitle: checkOnly ? 'Не удалось проверить VPN' : needsPermission ? 'Нужно разрешение Android'
+            : guardFailed ? 'Windows не подтвердила защиту сети' : restoring
             ? 'Защита сети включена' : presentation.isDegraded ? presentation.title : 'Не получилось подключиться',
         errorMessage: checkOnly ? snapshot?.message : errorMessage?.isNotEmpty == true ? errorMessage : null,
         notificationsUnread: notificationsUnread,

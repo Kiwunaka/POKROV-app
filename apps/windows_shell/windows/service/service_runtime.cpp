@@ -2667,6 +2667,8 @@ std::string RuntimeHost::SnapshotBody(const char* pending_phase) const {
                            !requires_bound_connect_ &&
                            phase_ == Phase::kConfigStaged;
   const bool preparing_owned_dns = phase_ == Phase::kConfigStaged && owned_dns_profile_;
+  const auto guard_code = !pending && transition_guard_ && failure_ == "transition_guard_failed"
+      ? transition_guard_->FailureCode() : std::string{};
   std::string local_dpi_observation;
   if (!pending) {
     if (const auto value = ReadLocalDpiRuntimeObservation()) {
@@ -2693,6 +2695,7 @@ std::string RuntimeHost::SnapshotBody(const char* pending_phase) const {
          ";failure=" +
          (pending ? "none" : failure_.empty()
              ? (guarded && !preparing_owned_dns ? "transition_guard_active" : "none") : failure_) +
+         (guard_code.empty() ? "" : ";guard_code=" + guard_code) +
          ";routing_catalog_window_version=" +
          std::to_string(initialized_ ? core_->RoutingCatalogWindowVersion() : 0) +
          ";smart_access_lease_version=" +

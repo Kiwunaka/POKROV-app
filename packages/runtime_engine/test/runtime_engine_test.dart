@@ -787,6 +787,7 @@ void main() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var nativeFailure = _sensitiveRuntimeDetail;
+    var guardCode = 'S12-0';
     var nativeSummary = _sensitiveRuntimeDetail;
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'runtimeEngine.snapshot') {
@@ -798,6 +799,7 @@ void main() {
           'message': _sensitiveRuntimeDetail,
           'default_network_interface': _sensitiveRuntimeDetail,
           'last_failure_kind': nativeFailure,
+          'guardFailureCode': guardCode,
           'last_stop_reason': _sensitiveRuntimeDetail,
           'hostDiagnosticsSummary': nativeSummary,
           'hostDiagnostics': <String, Object?>{
@@ -865,11 +867,15 @@ void main() {
       nativeFailure = kind;
       final windows = await createRuntimeEngine(hostPlatform: HostPlatform.windows).snapshot();
       closed[kind] = windows.lastFailureKind;
+      expect(windows.guardFailureCode, kind == 'transition_guard_failed' ? 'S12-0' : null);
       _expectNoSensitiveRuntimeDetail(windows.message);
       if (kind == 'profile_payload_invalid') {
         expect(windows.message, 'POKROV отклонил некорректные настройки подключения.');
       }
     }
+    nativeFailure = 'transition_guard_failed';
+    guardCode = _sensitiveRuntimeDetail;
+    expect((await createRuntimeEngine(hostPlatform: HostPlatform.windows).snapshot()).guardFailureCode, isNull);
     expect(closed, {
       'core_start_failed': 'core_start_failed',
       'local_dpi_withdraw_failed': 'local_dpi_withdraw_failed',

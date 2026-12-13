@@ -107,6 +107,7 @@ const char* EgressProbeTargetName(EgressProbeTarget target);
 std::string EncodeEgressProbeObservation(const EgressProbeObservation& observation);
 
 enum class TransitionGuardOperation { kStart, kFinish };
+// The ordinal is part of the local Windows support code. Append new stages.
 enum class TransitionGuardStage {
   kEngineOpen,
   kIdentity,
@@ -120,6 +121,7 @@ enum class TransitionGuardStage {
   kRemoveApply,
   kRemoveCommit,
   kRemoveVerify,
+  kPriorityConflict,
 };
 
 struct CoreOperationalEventRecord {

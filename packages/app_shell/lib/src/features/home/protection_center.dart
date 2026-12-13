@@ -477,8 +477,11 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
     final stale = data.statusUnavailable;
     final path = widget.connectionPath();
     final guard = widget.retainsProtection() && data.snapshot?.lastFailureKind == 'transition_guard_active';
+    final guardFailed = data.snapshot?.lastFailureKind == 'transition_guard_failed';
+    final guardCode = data.snapshot?.guardFailureCode;
     final stopped = !stale && data.snapshot!.phase != RuntimePhase.running &&
-        !data.snapshot!.connectionPending && (!widget.retainsProtection() || guard);
+        !data.snapshot!.connectionPending && (!widget.retainsProtection() || guard ||
+            (guardFailed && data.snapshot!.phase == RuntimePhase.configStaged && data.snapshot!.stagedProfileDigest != null));
     final progress = _disconnecting ? 'Отключаем…' : _controller.repairing ? 'Восстанавливаем…'
         : _controller.refreshing && !stopped ? 'Проверяем…' : null;
     final serviceIssue = healthy && data.httpsProbe.state == PokrovHttpsProbeState.degraded;
@@ -496,9 +499,11 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
             : healthy ? data.dnsOnly
             ? 'Для выбранных сервисов. Остальной трафик идёт напрямую.'
             : 'Если сайт не открывается, попробуй другую страну.'
+            : guardFailed ? 'Windows не подтвердила защиту сети. Доступ в интернет может быть ограничен.'
             : guard ? 'POKROV ограничивает доступ в интернет. Восстанови VPN или отключи защиту сети.'
             : stopped ? 'Подключись, чтобы проверить работу VPN.' : 'Проверь соединение или восстанови VPN.',
-        rows: [for (final check in _protectionChecks(data, compact: true)) ui.StatusRow(
+        rows: [if (!stale && guardCode != null) ui.StatusRow(title: 'Код для поддержки', detail: guardCode, ok: false),
+          for (final check in _protectionChecks(data, compact: true)) ui.StatusRow(
           title: check.title,
           detail: check.value,
           ok: check.tone == _ProtectionCheckTone.success,
@@ -754,6 +759,13 @@ _ProtectionSummary _protectionSummary(
     );
   }
   if (retainsProtection) {
+    if (snapshot?.guardFailureCode case final code?) {
+      return _ProtectionSummary(
+        title: 'Windows не подтвердила защиту сети',
+        detail: 'Код для поддержки $code',
+        tone: _ProtectionSummaryTone.warning,
+      );
+    }
     return const _ProtectionSummary(
       title: 'Соединение требует внимания',
       detail: 'Состояние соединения не подтверждено. Попробуй восстановить его или отключи POKROV.',
