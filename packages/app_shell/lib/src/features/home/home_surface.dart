@@ -81,6 +81,9 @@ class _QuickConnectSection extends StatelessWidget {
         !presentation.showsTunnelActive;
     final needsPermission = protectionState.vpnPermissionRecoveryVisible &&
         !presentation.discMotionBusy && !presentation.showsTunnelActive;
+    final checkOnly = !retainsProtection && !needsPermission &&
+        presentation.experience.phase == ConnectionExperiencePhase.blocked &&
+        (!pokrovPrivateClient || pokrovPrivateTools);
     final restoring = retainsProtection && presentation.isDegraded && !presentation.primaryActionIsDisconnect;
     final snapshotFailure = !restoring && snapshot?.lastFailureKind?.trim().isNotEmpty == true
         ? snapshot!.message : null;
@@ -119,6 +122,7 @@ class _QuickConnectSection extends StatelessWidget {
             ? dnsOnly ? 'SmartDNS работает' : usingWhitelistTransport
                 ? 'Подключено через обход'
                 : 'Защищено · ' + protectionState.locationLabel.split(' · ').first
+            : checkOnly ? 'Статус VPN неизвестен'
             : restoring ? 'VPN не подключён'
             : presentation.isDegraded ? 'Соединение не подтверждено'
             : presentation.experience.phase == ConnectionExperiencePhase.connectedUnverified
@@ -129,10 +133,10 @@ class _QuickConnectSection extends StatelessWidget {
                 ? 'Проверяем состояние VPN…'
             : presentation.experience.phase == ConnectionExperiencePhase.disconnecting
                 ? 'Отключаем VPN…' : null,
-        actionLabel: needsPermission ? 'Разрешить VPN' : presentation.primaryActionLabel,
-        errorTitle: needsPermission ? 'Нужно разрешение Android' : restoring
+        actionLabel: checkOnly ? 'Проверить снова' : needsPermission ? 'Разрешить VPN' : presentation.primaryActionLabel,
+        errorTitle: checkOnly ? 'Не удалось проверить VPN' : needsPermission ? 'Нужно разрешение Android' : restoring
             ? 'Защита сети включена' : presentation.isDegraded ? presentation.title : 'Не получилось подключиться',
-        errorMessage: errorMessage?.isNotEmpty == true ? errorMessage : null,
+        errorMessage: checkOnly ? snapshot?.message : errorMessage?.isNotEmpty == true ? errorMessage : null,
         notificationsUnread: notificationsUnread,
         tiles: tiles,
         autoWhitelistEnabled: autoWhitelistEnabled,
@@ -142,7 +146,7 @@ class _QuickConnectSection extends StatelessWidget {
           text: _telegramBonusHomeLabel(bonusSummary), icon: Icons.send_rounded) : null,
         showAdSlot: slots.isNotEmpty,
       ),
-      onToggle: presentation.primaryActionEnabled
+      onToggle: checkOnly ? protectionIntents.openConnectionDetails : presentation.primaryActionEnabled
           ? () => unawaited(protectionIntents.activatePrimaryAction(presentation)) : null,
       onOpenStatus: pokrovPrivateClient && !pokrovPrivateTools ? null : protectionIntents.openConnectionDetails,
       connectionPath: pokrovPrivateClient && !pokrovPrivateTools || connectionPath == null ? null :

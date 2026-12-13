@@ -51,7 +51,9 @@ The TV shows the access period and hands renewal and device management to a phon
   DNS, custom routes, trusted Wi-Fi and Windows stack stay under
   «Для опытных», with the existing saved draft and single apply action.
   Direct DoH remains opt-in and affects resolver traffic only.
-- Account linking, device management and activation live on «Доступ»; theme
+- «Доступ» contains account linking, device management and activation. If
+  the plan is unknown, the card offers the cabinet and a refresh. A failed
+  refresh labels any previously retrieved subscription data as stale. Theme
   and holiday decoration, notifications, WARP, platform settings, home widgets,
   About and legal links live on «Настройки». Devices shows the account's
   actual occupancy. Removing another device requires confirmation and
@@ -78,14 +80,18 @@ The Windows dashboard shows the live graph alongside the connection controls.
 On a phone, tap the session summary to expand the graph and speed test.
 Both use per-instance Core counters for traffic through the tunnel.
 The session clock and bytes continue through route changes and network
-recovery. A missing measurement leaves a gap. A confirmed manual stop or
+recovery. Before switching, the client reads the outgoing counters even
+when Home is hidden. A missing measurement leaves a gap. A confirmed manual stop or
 account change clears the session. Speed tests are user-initiated and tied
 to the current confirmed route. Account usage appears in «Доступ».
 
 Only the existing verified connection presentation may show protection as on.
 Staged, missing and failed evidence must never become a successful connection.
-Consumer screens use plain status language. Diagnostics opens a plain summary;
-raw checks, runtime fields, phase history and support-transfer details are under
+The connection check separates DNS configuration, the route test and the
+response from the POKROV service. When the device state is unavailable,
+the primary action checks it again without toggling the VPN.
+Diagnostics opens a plain summary. Raw checks, runtime fields, phase
+history and support-transfer details are under
 «Технические детали». The support code is masked before `DiagnosticsViewData`
 is created and in the technical preview; copying the full code remains an
 explicit action. Encrypted report delivery retains the existing authority and

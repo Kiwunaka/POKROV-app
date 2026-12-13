@@ -91,7 +91,8 @@ class _ConnectionPathCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = PokrovPalette.of(context);
-    final text = Theme.of(context).textTheme;
+    final caption = ui.pokrovTextStyle(context, ui.PokrovText.body)
+        .copyWith(fontSize: 14, fontWeight: FontWeight.w500);
     return Container(
       key: const ValueKey('connection-path-details'),
       width: double.infinity,
@@ -104,7 +105,7 @@ class _ConnectionPathCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(path.summary, style: text.titleSmall),
+          Text(path.summary, style: ui.pokrovTextStyle(context, ui.PokrovText.rowTitle)),
           if (path.hops.isNotEmpty) ...[
             const SizedBox(height: 8),
             Wrap(
@@ -117,10 +118,10 @@ class _ConnectionPathCard extends StatelessWidget {
                     children: [
                       if (index != 0) ...[
                         Icon(Icons.arrow_forward_rounded,
-                            size: 14, color: palette.muted),
+                            size: 14, color: caption.color),
                         const SizedBox(width: 6),
                       ],
-                      Flexible(child: Text(label, style: text.bodySmall)),
+                      Flexible(child: Text(label, style: caption)),
                     ],
                   ),
               ],
@@ -128,7 +129,7 @@ class _ConnectionPathCard extends StatelessWidget {
           ],
           if (path.detail case final detail?) ...[
             const SizedBox(height: 6),
-            Text(detail, style: text.bodySmall?.copyWith(color: palette.muted)),
+            Text(detail, style: caption),
           ],
         ],
       ),

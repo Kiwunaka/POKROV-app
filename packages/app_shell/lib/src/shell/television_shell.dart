@@ -217,13 +217,17 @@ class _TvShellState extends State<_TvShell> {
     if (!mounted) return;
     setState(() {
       checking = false;
-      check = generation != manager.attemptId
-          ? 'Подключение изменилось. Повтори проверку.'
-          : result.httpsProbe.state != PokrovHttpsProbeState.healthy
-              ? 'POKROV не ответил. Проверь интернет или выбери другую страну.'
-              : status.isVerified && result.snapshot?.isCleanlyHealthy == true
-                  ? 'VPN подключён. POKROV отвечает.'
-                  : 'POKROV отвечает. ${_headline()}.';
+      if (generation != manager.attemptId) {
+        check = 'Подключение изменилось. Повтори проверку.';
+      } else if (result.httpsProbe.state != PokrovHttpsProbeState.healthy) {
+        check = 'Не удалось связаться с POKROV. Проверь интернет или выбери другую страну.';
+      } else if (result.statusUnavailable) {
+        check = 'POKROV отвечает. Не удалось проверить VPN на телевизоре.';
+      } else {
+        check = status.isVerified && result.snapshot?.isCleanlyHealthy == true
+            ? 'VPN подключён. POKROV отвечает.'
+            : 'POKROV отвечает. ${_headline()}.';
+      }
     });
   }
 

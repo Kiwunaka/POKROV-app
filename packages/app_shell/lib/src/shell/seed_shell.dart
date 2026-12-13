@@ -3214,6 +3214,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     PokrovHaptics.tap();
     showModalBottomSheet<void>(
       context: context,
+      constraints: !technical && _desktop ? const BoxConstraints(maxWidth: 880) : null,
       isScrollControlled: true,
       showDragHandle: true,
       sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
@@ -3244,6 +3245,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                   )
                 : '',
         onDisconnect: _connectionManager.disconnect,
+        onChooseCountry: () {
+          Navigator.of(context).pop();
+          _selectTab(SeedTab.locations);
+        },
         initialData: _ProtectionCenterData(
           snapshot: _runtimeSnapshot,
           liveStats: const RuntimeLiveStats.unavailable(),
@@ -3643,11 +3648,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     RuntimeSnapshot? snapshotOverride,
   }) async {
     RuntimeSnapshot? snapshot = snapshotOverride ?? _runtimeSnapshot;
+    var snapshotReadFailed = false;
     if (snapshotOverride == null) {
       try {
         snapshot = await _connectionManager.readSnapshot();
       } on Object {
-        // Keep the last host snapshot. Each unknown row remains visibly unknown.
+        snapshotReadFailed = true;
       }
     }
 
@@ -3677,6 +3683,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
     return _ProtectionCenterData(
       snapshot: snapshot,
+      snapshotReadFailed: snapshotReadFailed,
       liveStats: liveStats,
       httpsProbe: httpsProbe,
       history: _clientExperience.protectionEvents,

@@ -384,7 +384,7 @@ class ConnectionPresentation {
         ? 'Состояние соединения не подтверждено. Попробуй восстановить его или отключи POKROV.'
         : switch (phase) {
       ConnectionExperiencePhase.connectedVerified =>
-        'Адреса сайтов и выход через VPN проверены',
+        'Проверочный адрес открылся через VPN',
       ConnectionExperiencePhase.connectedUnverified => awaitingVerification
           ? 'Соединение запущено. Проверяем адреса сайтов и выход через VPN'
           : 'Соединение запущено. Одна из проверок требует внимания',

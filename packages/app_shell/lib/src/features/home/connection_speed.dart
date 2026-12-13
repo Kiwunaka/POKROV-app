@@ -152,7 +152,8 @@ class _ConnectionSpeedCard extends StatelessWidget {
           if (route == null && last == null && !controller.running)
             return const SizedBox.shrink();
           final palette = PokrovPalette.of(context);
-          final text = Theme.of(context).textTheme;
+          final caption = ui.pokrovTextStyle(context, ui.PokrovText.body)
+              .copyWith(fontSize: 14, fontWeight: FontWeight.w500);
           final recent = last?.route == route;
           return Container(
             key: const ValueKey('connection-speed-card'),
@@ -167,7 +168,7 @@ class _ConnectionSpeedCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Скорость VPN', style: text.titleSmall),
+                Text('Тест скорости', style: ui.pokrovTextStyle(context, ui.PokrovText.rowTitle)),
                 if (last != null) ...[
                   const SizedBox(height: 8),
                   Wrap(
@@ -179,20 +180,17 @@ class _ConnectionSpeedCard extends StatelessWidget {
                         'Скачивание ${_speedMbps(last.result.downloadMbps)}',
                         'Отдача ${_speedMbps(last.result.uploadMbps)}',
                       ])
-                        Text(measure,
-                            style: text.bodySmall?.copyWith(
-                                color: recent ? null : palette.muted)),
+                        Text(measure, style: recent ? ui.pokrovTextStyle(context, ui.PokrovText.rowTitle) : caption),
                     ],
                   ),
                   const SizedBox(height: 4),
                   Text(
                       '${_speedTestTime(last.time)}${recent ? '' : ' · предыдущий маршрут'}',
-                      style: text.bodySmall?.copyWith(color: palette.muted)),
+                      style: caption),
                 ],
                 if (route != null || controller.running) ...[
                   const SizedBox(height: 8),
-                  Text('Короткий замер до сервера POKROV. Около 4 МБ за тест.',
-                      style: text.bodySmall?.copyWith(color: palette.muted)),
+                  Text('До сервера POKROV · около 4 МБ за тест', style: caption),
                   const SizedBox(height: 4),
                   TextButton.icon(
                     key: const ValueKey('connection-speed-start'),
@@ -211,7 +209,7 @@ class _ConnectionSpeedCard extends StatelessWidget {
                 if (controller.message case final message?)
                   Semantics(
                       liveRegion: true,
-                      child: Text(message, style: text.bodySmall)),
+                      child: Text(message, style: caption)),
               ],
             ),
           );

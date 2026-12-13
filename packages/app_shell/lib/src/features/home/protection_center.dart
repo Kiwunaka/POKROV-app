@@ -35,8 +35,8 @@ Future<PokrovHttpsProbeResult> _probePokrovHttps(Uri apiBaseUri) async {
         await client.getUrl(target).timeout(const Duration(seconds: 5));
     request.followRedirects = false;
     final response = await request.close().timeout(const Duration(seconds: 5));
-    await response.drain<void>();
-    if (response.statusCode >= 200 && response.statusCode < 400) {
+    await response.drain<void>().timeout(const Duration(seconds: 5));
+    if (response.statusCode >= 200 && response.statusCode < 300) {
       return const PokrovHttpsProbeResult.healthy();
     }
     return PokrovHttpsProbeResult.degraded(
@@ -59,11 +59,13 @@ class _ProtectionCenterData {
     required this.history,
     required this.shortcuts,
     required this.checkedAt,
+    this.snapshotReadFailed = false,
     this.confirmedLocationLabel = '',
     this.dnsOnly = false,
   });
 
   final RuntimeSnapshot? snapshot;
+  final bool snapshotReadFailed;
   final RuntimeLiveStats liveStats;
   final PokrovHttpsProbeResult httpsProbe;
   final List<PokrovProtectionEvent> history;
@@ -71,6 +73,9 @@ class _ProtectionCenterData {
   final DateTime? checkedAt;
   final String confirmedLocationLabel;
   final bool dnsOnly;
+
+  bool get statusUnavailable => snapshotReadFailed || snapshot == null ||
+      snapshot!.phase == RuntimePhase.artifactMissing || !snapshot!.supportsLiveConnect;
 }
 
 enum _ProtectionCheckTone { success, warning, danger, unknown }
@@ -100,6 +105,7 @@ class _ProtectionCenterSheet extends StatefulWidget {
     required this.connectionPath,
     required this.connectionSpeed,
     required this.onConnect,
+    required this.onChooseCountry,
     required this.onDisconnect,
     required this.initialData,
     required this.onRefresh,
@@ -120,6 +126,7 @@ class _ProtectionCenterSheet extends StatefulWidget {
   final _ConnectionPath? Function() connectionPath;
   final _ConnectionSpeedController connectionSpeed;
   final VoidCallback onConnect;
+  final VoidCallback onChooseCountry;
   final Future<void> Function() onDisconnect;
   final Future<_ProtectionCenterData> Function() onRefresh;
   final Future<_ProtectionCenterData> Function(
@@ -176,7 +183,7 @@ class _ProtectionCenterController extends ChangeNotifier {
   ) _onRepair;
 
   _ProtectionCenterData _data;
-  bool _refreshing = true;
+  bool _refreshing = false;
   bool _repairing = false;
   bool _cancellingRepair = false;
   Future<void> Function()? _cancelRepair;
@@ -190,11 +197,14 @@ class _ProtectionCenterController extends ChangeNotifier {
   // Always render the same runtime snapshot as Home, including later polls.
   _ProtectionCenterData get data => _ProtectionCenterData(
         snapshot: _runtimeSnapshot.value,
+        snapshotReadFailed: _data.snapshotReadFailed,
         liveStats: _data.liveStats,
-        httpsProbe: _data.httpsProbe,
+        httpsProbe: _refreshing || repairing
+            ? const PokrovHttpsProbeResult.unknown()
+            : _data.httpsProbe,
         history: _data.history,
         shortcuts: _data.shortcuts,
-        checkedAt: _data.checkedAt,
+        checkedAt: _refreshing || repairing ? null : _data.checkedAt,
         confirmedLocationLabel: _confirmedLocationLabel(),
         dnsOnly: _dnsOnly(),
       );
@@ -230,6 +240,7 @@ class _ProtectionCenterController extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
+    if (_refreshing || repairing) return;
     _refreshing = true;
     _notify();
     try {
@@ -463,36 +474,44 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
     if (widget.technical) return _buildTechnicalDetails(context);
     final data = _controller.data;
     final healthy = data.snapshot?.isCleanlyHealthy == true;
-    final checks = _protectionChecks(data);
+    final stale = data.statusUnavailable;
     final path = widget.connectionPath();
     final guard = widget.retainsProtection() && data.snapshot?.lastFailureKind == 'transition_guard_active';
-    final stopped = data.snapshot != null && data.snapshot!.phase != RuntimePhase.running &&
+    final stopped = !stale && data.snapshot!.phase != RuntimePhase.running &&
         !data.snapshot!.connectionPending && (!widget.retainsProtection() || guard);
     final progress = _disconnecting ? 'Отключаем…' : _controller.repairing ? 'Восстанавливаем…'
         : _controller.refreshing && !stopped ? 'Проверяем…' : null;
+    final serviceIssue = healthy && data.httpsProbe.state == PokrovHttpsProbeState.degraded;
     return SingleChildScrollView(child: ui.StatusSheet(
-      actionLabel: progress ?? (stopped ? 'Подключить' : null),
+      actionLabel: progress ?? (stale || serviceIssue ? 'Проверить ещё раз' : stopped ? 'Подключить' : null),
       data: ui.StatusViewData(
-        phase: healthy ? ui.ConnectionPhase.on : ui.ConnectionPhase.off,
-        title: stopped ? 'VPN не подключён' : healthy ? data.dnsOnly ? 'SmartDNS работает' : 'Ты под защитой' : 'Защита не подтверждена',
-        subtitle: healthy ? data.dnsOnly
+        phase: stale || serviceIssue ? ui.ConnectionPhase.error
+            : healthy ? ui.ConnectionPhase.on : ui.ConnectionPhase.off,
+        title: stale ? 'Не удалось проверить VPN'
+            : stopped ? 'VPN не подключён'
+            : healthy ? data.dnsOnly ? 'SmartDNS работает' : 'VPN подключён'
+            : 'Защита не подтверждена',
+        subtitle: stale ? 'Состояние на устройстве не обновилось. Повтори проверку.'
+            : serviceIssue ? 'Не удалось связаться с POKROV. Проверь интернет.'
+            : healthy ? data.dnsOnly
             ? 'Для выбранных сервисов. Остальной трафик идёт напрямую.'
-            : 'POKROV работает на этом устройстве'
+            : 'Если сайт не открывается, попробуй другую страну.'
             : guard ? 'POKROV ограничивает доступ в интернет. Восстанови VPN или отключи защиту сети.'
             : stopped ? 'Подключись, чтобы проверить работу VPN.' : 'Проверь соединение или восстанови VPN.',
-        rows: [for (final check in checks.take(3)) ui.StatusRow(
+        rows: [for (final check in _protectionChecks(data, compact: true)) ui.StatusRow(
           title: check.title,
-          detail: check.tone == _ProtectionCheckTone.success ? 'Работает' : 'Пока не подтверждено',
+          detail: check.value,
           ok: check.tone == _ProtectionCheckTone.success,
         )],
       ),
-      connectionPath: path == null && widget.connectionSpeed.lastTest == null &&
+      connectionPath: stale || path == null && widget.connectionSpeed.lastTest == null &&
           !widget.connectionSpeed.running ? null : Column(children: [
         if (path != null) _ConnectionPathCard(path: path),
         _ConnectionSpeedCard(controller: widget.connectionSpeed),
       ]),
-      onPrimary: progress != null ? null : stopped ? widget.onConnect
+      onPrimary: progress != null ? null : stale ? _controller.refresh : stopped ? widget.onConnect
           : healthy ? _controller.refresh : _confirmRepair,
+      onChooseCountry: stale || stopped || data.dnsOnly || progress != null ? null : widget.onChooseCountry,
       onDetails: widget.onDetails,
       onDisconnect: widget.retainsProtection() && !_disconnecting ? _disconnect : null,
     ));
@@ -706,7 +725,21 @@ _ProtectionSummary _protectionSummary(
   required bool retainsProtection,
 }) {
   final snapshot = data.snapshot;
+  if (data.statusUnavailable) {
+    return const _ProtectionSummary(
+      title: 'Не удалось проверить VPN',
+      detail: 'Состояние на устройстве не обновилось. Повтори проверку.',
+      tone: _ProtectionSummaryTone.warning,
+    );
+  }
   if (!retainsProtection && (snapshot?.isCleanlyHealthy ?? false)) {
+    if (data.httpsProbe.state == PokrovHttpsProbeState.degraded) {
+      return const _ProtectionSummary(
+        title: 'Нет ответа от POKROV',
+        detail: 'Само соединение работает. Не удалось подтвердить связь с сервисом POKROV.',
+        tone: _ProtectionSummaryTone.warning,
+      );
+    }
     if (data.dnsOnly) {
       return const _ProtectionSummary(
         title: 'SmartDNS работает',
@@ -716,7 +749,7 @@ _ProtectionSummary _protectionSummary(
     }
     return const _ProtectionSummary(
       title: 'Защита работает',
-      detail: 'Защищённое соединение, адреса сайтов и выход через VPN проверены.',
+      detail: 'Проверочный адрес открылся через VPN.',
       tone: _ProtectionSummaryTone.success,
     );
   }
@@ -946,13 +979,13 @@ class _ProtectionDetailsMeta extends StatelessWidget {
   }
 }
 
-List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
+List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data, {bool compact = false}) {
   final snapshot = data.snapshot;
   final running = snapshot?.phase == RuntimePhase.running;
   final tunnel = !running
       ? _ProtectionCheck(
           title: 'Соединение',
-          value: snapshot == null ? 'Нет измерения' : 'Отключён',
+          value: snapshot == null ? 'Нет данных' : 'Отключено',
           detail: _consumerTunnelDetail(snapshot),
           icon: Icons.shield_outlined,
           tone: _ProtectionCheckTone.unknown,
@@ -960,7 +993,7 @@ List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
       : switch (snapshot!.hostHealth) {
           RuntimeHostHealth.healthy => const _ProtectionCheck(
               title: 'Соединение',
-              value: 'Активен',
+              value: 'Установлено',
               detail: 'Защищённое соединение работает.',
               icon: Icons.shield_rounded,
               tone: _ProtectionCheckTone.success,
@@ -974,7 +1007,7 @@ List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
             ),
           RuntimeHostHealth.unknown => const _ProtectionCheck(
               title: 'Соединение',
-              value: 'Активен, проверяем',
+              value: 'Проверяем',
               detail: 'Соединение запущено, свежий результат ещё не получен.',
               icon: Icons.shield_outlined,
               tone: _ProtectionCheckTone.unknown,
@@ -983,7 +1016,7 @@ List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
 
   final dns = !running
       ? const _ProtectionCheck(
-          title: 'Адреса сайтов',
+          title: 'Поиск адресов',
           value: 'Не проверялся',
           detail: 'Проверка начнётся после подключения.',
           icon: Icons.dns_outlined,
@@ -991,22 +1024,22 @@ List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
         )
       : switch (snapshot!.dnsState) {
           RuntimeDiagnosticState.healthy => const _ProtectionCheck(
-              title: 'Адреса сайтов',
-              value: 'Готов',
-              detail: 'POKROV может находить адреса сайтов и серверов.',
+              title: 'Поиск адресов',
+              value: 'Настроен на устройстве',
+              detail: 'Устройство получило настройки для поиска адресов. Доступность отдельных сайтов не проверялась.',
               icon: Icons.dns_rounded,
               tone: _ProtectionCheckTone.success,
             ),
           RuntimeDiagnosticState.degraded => const _ProtectionCheck(
-              title: 'Адреса сайтов',
+              title: 'Поиск адресов',
               value: 'Недоступен',
               detail: 'Не удалось получить адрес для подключения.',
               icon: Icons.dns_outlined,
               tone: _ProtectionCheckTone.danger,
             ),
           RuntimeDiagnosticState.unknown => const _ProtectionCheck(
-              title: 'Адреса сайтов',
-              value: 'Нет измерения',
+              title: 'Поиск адресов',
+              value: 'Пока нет данных',
               detail: 'Результат проверки пока не получен.',
               icon: Icons.dns_outlined,
               tone: _ProtectionCheckTone.unknown,
@@ -1024,7 +1057,7 @@ List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
       : snapshot!.coreEgressValidated == true
           ? const _ProtectionCheck(
               title: 'Выход через VPN',
-              value: 'Подтверждён',
+              value: 'Проверочный адрес открылся',
               detail: 'Тестовый адрес открылся через выбранный сервер.',
               icon: Icons.public_rounded,
               tone: _ProtectionCheckTone.success,
@@ -1089,7 +1122,32 @@ List<_ProtectionCheck> _protectionChecks(_ProtectionCenterData data) {
                   icon: Icons.alt_route_rounded,
                   tone: _ProtectionCheckTone.warning,
                 );
-  return <_ProtectionCheck>[tunnel, dns, data.dnsOnly ? serviceConnection : https, routes];
+  // The app can reach its own API outside the tunnel. Keep this result
+  // separate from the Core's check of the selected VPN route.
+  final service = _ProtectionCheck(
+    title: 'Связь с POKROV',
+    value: switch (data.httpsProbe.state) {
+      PokrovHttpsProbeState.healthy => 'Сервис отвечает',
+      PokrovHttpsProbeState.degraded => 'Не удалось подтвердить',
+      PokrovHttpsProbeState.unknown => data.checkedAt == null ? 'Проверяем…' : 'Пока нет данных',
+    },
+    detail: data.httpsProbe.detail,
+    icon: Icons.cloud_outlined,
+    tone: switch (data.httpsProbe.state) {
+      PokrovHttpsProbeState.healthy => _ProtectionCheckTone.success,
+      PokrovHttpsProbeState.degraded => _ProtectionCheckTone.warning,
+      PokrovHttpsProbeState.unknown => _ProtectionCheckTone.unknown,
+    },
+  );
+  if (data.statusUnavailable) return [service];
+  if (compact && !running) return [tunnel];
+  return [
+    if (!compact || snapshot?.isCleanlyHealthy != true) tunnel,
+    dns,
+    data.dnsOnly ? serviceConnection : https,
+    service,
+    if (!compact) routes,
+  ];
 }
 
 String _consumerTunnelDetail(RuntimeSnapshot? snapshot) {

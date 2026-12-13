@@ -5983,6 +5983,65 @@ void main() {
     expect(nativeConnects, 0);
   });
 
+  testWidgets('a working VPN and an unreachable POKROV service remain separate checks', (tester) async {
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final methods = <String>[];
+    var readable = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      methods.add(call.method);
+      if (call.method == 'runtimeEngine.snapshot' && !readable) throw PlatformException(code: 'unavailable');
+      return {'phase': 'running', 'supportsLiveConnect': true, 'canConnect': true,
+        'hostHealth': 'healthy', 'dnsState': 'healthy', 'uplinkState': 'healthy',
+        'dnsReady': true, 'coreEgressValidated': true};
+    });
+    final response = Completer<PokrovHttpsProbeResult>();
+    var calls = 0;
+    tester.view.physicalSize = const Size(1280, 960);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      messenger.setMockMethodCallHandler(channel, null);
+      tester.view.reset();
+    });
+    await tester.pumpWidget(MaterialApp(home: PokrovSeedShell(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.windows),
+      bootstrapper: _StartupAccountBootstrapper(), firstLaunchStore: _FirstLaunchStore(),
+      clientExperienceStore: _ExperienceStore(), themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
+      protectionProbe: (_) async => ++calls == 1
+          ? const PokrovHttpsProbeResult.degraded(detail: 'Сервис не ответил.') : await response.future,
+    )));
+    await tester.pumpAndSettle();
+    tester.widget<ui.HomeScreen>(find.byType(ui.HomeScreen)).onOpenStatus!();
+    await tester.pumpAndSettle();
+    ui.StatusSheet status() => tester.widget<ui.StatusSheet>(find.byType(ui.StatusSheet));
+    ui.StatusRow row(String name) => status().data.rows.singleWhere((r) => r.title == name);
+    expect(row('Связь с POKROV').ok, isFalse);
+    expect(row('Выход через VPN').ok, isTrue);
+    expect(row('Поиск адресов').detail, 'Настроен на устройстве');
+    status().onPrimary!();
+    await tester.pump();
+    expect(status().onPrimary, isNull);
+    response.complete(const PokrovHttpsProbeResult.healthy());
+    await tester.pumpAndSettle();
+    expect(row('Связь с POKROV').ok, isTrue);
+    readable = false;
+    status().onPrimary!();
+    await tester.pumpAndSettle();
+    expect(status().data.title, 'Не удалось проверить VPN');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    final home = tester.widget<ui.HomeScreen>(find.byType(ui.HomeScreen));
+    expect(home.data.statusLabel, 'Статус VPN неизвестен');
+    expect(home.data.actionLabel, 'Проверить снова');
+    readable = true;
+    home.onToggle!();
+    await tester.pumpAndSettle();
+    expect(row('Выход через VPN').ok, isTrue);
+    expect(methods, isNot(contains('runtimeEngine.disconnect')));
+    expect(methods, isNot(contains('runtimeEngine.connect')));
+  });
+
   testWidgets('Home preserves disconnect while protection is retained', (tester) async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
