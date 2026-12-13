@@ -87,6 +87,13 @@ class CountryOption {
   final int? pingMs;
   final bool available;
   final List<LocationServerOption> servers;
+
+  bool get connected => servers.any((server) => server.connected);
+
+  String? get selectionNote {
+    if (connected) return available ? 'Сейчас подключено' : 'Сейчас подключено · Выбрать вручную нельзя';
+    return available ? null : 'Сейчас недоступна';
+  }
 }
 
 enum LocationServerState { operational, unavailable, degraded, maintenance, unknown }
@@ -111,6 +118,22 @@ class LocationServerOption {
   final bool connected;
   final int? pingMs;
   final VoidCallback? onTap;
+
+  // The catalog controls new selections. Only the live tunnel tells us
+  // which server is connected, even if it is no longer offered.
+  String get description => [
+    if (connected) 'Подключён' else if (selected) 'Выбран',
+    if (state == LocationServerState.maintenance) 'Техработы'
+    else if (state == LocationServerState.unavailable && !connected) 'Недоступен'
+    else ...[
+      if (state == LocationServerState.degraded) 'Есть сбои'
+      else if (!connected && state == LocationServerState.operational && onTap != null) 'Работает'
+      else if (!connected && state == LocationServerState.unknown) 'Статус неизвестен',
+      if (onTap == null) 'Выбрать вручную нельзя',
+    ],
+    if (detail != null) detail!,
+    if (pingMs != null) '$pingMs мс',
+  ].join(' · ');
 }
 
 class LocationsViewData {

@@ -77,12 +77,41 @@ class _LocationsSection extends StatefulWidget {
   State<_LocationsSection> createState() => _LocationsSectionState();
 }
 
+extension _LocationVariants on ClientLocationCity {
+  bool supportsVariant(String variantId) => variants.isEmpty
+      ? variantId == 'direct'
+      : variants.any((variant) => variant.available && variant.id == variantId);
+}
+
+extension _LocationDisplay on ClientLocationsCatalog {
+  ClientLocationCity? cityForNode(String code) => code.isEmpty ? null : countries
+      .expand((country) => country.cities)
+      .where((city) => city.code.trim().toLowerCase() == code)
+      .firstOrNull;
+
+  // Browsing the list must not replace a chosen bridge with a direct route.
+  String? variantNotice(String code, String variantId) =>
+      cityForNode(code)?.supportsVariant(variantId) == false
+          ? 'Этот способ подключения больше недоступен. Выбери сервер заново.'
+          : null;
+
+  // A working node can still be in the status list after it stops being
+  // offered for new connections. Its label does not grant selection.
+  ClientServerStatus? statusForNode(String code) =>
+      serverStatuses.where((server) => server.code == code).firstOrNull;
+
+  String? countryForNode(String code) {
+    if (code.isEmpty) return null;
+    return countries.where((country) => country.cities.any((city) => city.code == code))
+        .firstOrNull?.code ?? statusForNode(code)?.countryCode;
+  }
+}
+
 List<ui.CountryOption> _countryOptions(
   BuildContext context, {
   required ClientLocationsCatalog? locationsCatalog,
   required SmartConnectProfile? smartConnectProfile,
   required bool locationsUsingCache,
-  required bool nodePreferenceBusy,
   required String preferredNodeCode,
   required String activeNode,
   required void Function(String, String) onPreferredNodeSelected,
@@ -114,7 +143,7 @@ List<ui.CountryOption> _countryOptions(
     final details = workActive
         ? 'до ${timeLabel(ends)}'
         : starts != null && starts.isAfter(now) ? 'Техработы с ${timeLabel(starts)}' : null;
-    final selectable = server.selectable && !nodePreferenceBusy &&
+    final selectable = server.selectable &&
         state != ui.LocationServerState.maintenance &&
         state != ui.LocationServerState.unavailable && city != null &&
         (city.variants.isEmpty || city.variants.any((variant) => variant.available));
@@ -287,7 +316,6 @@ class _LocationsSectionState extends State<_LocationsSection> {
       locationsCatalog: widget.locationsCatalog,
       smartConnectProfile: widget.smartConnectProfile,
       locationsUsingCache: widget.locationsUsingCache,
-      nodePreferenceBusy: widget.nodePreferenceBusy,
       preferredNodeCode: widget.preferredNodeCode,
       activeNode: widget.activeNode,
       onPreferredNodeSelected: widget.onPreferredNodeSelected,
@@ -298,8 +326,7 @@ class _LocationsSectionState extends State<_LocationsSection> {
     final whitelist = whitelistProfile(widget.preferredCandidateRef);
     final protocolAvailable = widget.transportCatalog?.candidates
         .any((candidate) => !candidate.usesWhitelistTransport) ?? false;
-    final selectedNodeCountry = widget.locationsCatalog?.countries.where((country) =>
-        country.cities.any((city) => city.code == widget.preferredNodeCode)).firstOrNull?.code;
+    final selectedNodeCountry = widget.locationsCatalog?.countryForNode(widget.preferredNodeCode);
     final data = ui.LocationsViewData(
         selectedCode: automatic ? null : _selectedCountryCode.isNotEmpty
             ? _selectedCountryCode : selectedNodeCountry?.toUpperCase(),
@@ -309,8 +336,8 @@ class _LocationsSectionState extends State<_LocationsSection> {
             : (widget.locationsCatalogError ?? '').isNotEmpty
                 ? widget.locationsCatalogError
                 : countries.isEmpty ? 'Пока доступен автоматический выбор.'
-                : widget.pending ? 'Страна изменится вместе с настройками. Примени изменения на главной.'
-                : null,
+                : widget.locationsCatalog?.variantNotice(widget.preferredNodeCode, widget.preferredVariantId) ??
+                    (widget.pending ? 'Страна изменится вместе с настройками. Примени изменения на главной.' : null),
       );
     if (widget.onShowAll case final show?) {
       final recent = <String>{

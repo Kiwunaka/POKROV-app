@@ -91,9 +91,9 @@ class _TvShellState extends State<_TvShell> {
   bool get hasChanges => manager.hasPendingSettings || manager._settingsFailed;
 
   _TvPage page = _TvPage.home;
-  int index = 0;
+  String? focusId;
   String expanded = '';
-  final trail = <(_TvPage, int)>[];
+  final trail = <(_TvPage, String?)>[];
   final highlighted = GlobalKey();
   String check = '';
   bool checking = false;
@@ -122,16 +122,19 @@ class _TvShellState extends State<_TvShell> {
 
   void _open(_TvPage next) {
     setState(() {
-      trail.add((page, index));
+      trail.add((page, focusId));
       page = next;
       if (next == _TvPage.help && !checking) check = '';
-      index = 0;
+      focusId = null;
     });
-    if (page == _TvPage.countries && shell._locationsCatalog == null) {
-      unawaited(shell._refreshLocationsCatalog());
-    }
+    if (page == _TvPage.countries) unawaited(_refreshCountries());
     if (page == _TvPage.access) unawaited(_refreshAccess());
     _showFocus();
+  }
+
+  Future<void> _refreshCountries({bool force = false}) async {
+    await shell._refreshLocationsCatalog(forceTransportCatalog: force);
+    if (mounted && page == _TvPage.countries) _showFocus();
   }
 
   void _back() {
@@ -139,7 +142,7 @@ class _TvShellState extends State<_TvShell> {
     final previous = trail.removeLast();
     setState(() {
       page = previous.$1;
-      index = previous.$2;
+      focusId = previous.$2;
     });
     _showFocus();
   }
@@ -148,7 +151,7 @@ class _TvShellState extends State<_TvShell> {
     setState(() {
       trail.clear();
       page = _TvPage.home;
-      index = 0;
+      focusId = null;
     });
   }
 
@@ -321,7 +324,6 @@ class _TvShellState extends State<_TvShell> {
         locationsCatalog: shell._locationsCatalog,
         smartConnectProfile: shell._smartConnectProfile,
         locationsUsingCache: shell._locationsUsingCache,
-        nodePreferenceBusy: busy,
         preferredNodeCode: manager._editing.profile.preferredNodeCode,
         activeNode: status.isVerified ? shell._activeNodeCode : '',
         onPreferredNodeSelected: (node, variant) => _select(() => manager.chooseServer(node, variant)),
@@ -344,11 +346,7 @@ class _TvShellState extends State<_TvShell> {
       for (final country in countries)
         _TvAction('country-${country.code}', country.name, Icons.public_rounded,
             !country.available || busy ? null : () => _select(() => manager.chooseCountry(country.code)),
-            detail: !country.available
-                ? 'Сейчас недоступна'
-                : country.servers.isNotEmpty
-                    ? 'Вправо — серверы'
-                    : '',
+            detail: country.selectionNote ?? (country.servers.isNotEmpty ? 'Вправо — серверы' : ''),
             chosen: !automatic &&
                 (draft.preferredCountryCode == country.code || country.servers.any((s) => s.selected)),
             country: country.code,
@@ -364,7 +362,7 @@ class _TvShellState extends State<_TvShell> {
           Icons.refresh_rounded,
           shell._locationsCatalogBusy || busy
               ? null
-              : () => shell._refreshLocationsCatalog(forceTransportCatalog: true)),
+              : () => _refreshCountries(force: true)),
     ];
   }
 
@@ -372,22 +370,11 @@ class _TvShellState extends State<_TvShell> {
         if (country != null)
           _TvAction('best', 'Выбрать автоматически', Icons.bolt_rounded,
               !country.available || busy ? null : () => _select(() => manager.chooseCountry(country.code)),
+              detail: country.available ? '' : 'Сейчас выбрать нельзя',
               chosen: manager._editing.profile.preferredCountryCode == country.code),
         for (final server in country?.servers ?? const <ui.LocationServerOption>[])
-          _TvAction('server-${server.code}', server.name, Icons.dns_outlined, server.onTap,
-              chosen: server.selected,
-              detail: [
-                if (server.connected) 'Подключён',
-                if (server.detail != null) server.detail!,
-                if (server.state == ui.LocationServerState.maintenance)
-                  'Техработы'
-                else if (server.onTap == null && !busy)
-                  'Недоступен'
-                else if (server.state == ui.LocationServerState.degraded)
-                  'Возможны перебои'
-                else if (server.pingMs != null)
-                  '${server.pingMs} мс',
-              ].join(' · ')),
+          _TvAction('server-${server.code}', server.name, Icons.dns_outlined, busy ? null : server.onTap,
+              chosen: server.selected, detail: server.description),
         if (country == null) _TvAction('back', 'Вернуться к странам', Icons.arrow_back_rounded, _back),
       ];
 
@@ -452,18 +439,31 @@ class _TvShellState extends State<_TvShell> {
     ];
   }
 
-  String _pageText() {
+  String _pageText(_TvAction focus, ui.CountryOption? country) {
     final result = shell._connectionSpeed.lastTest?.result;
     final changes = manager.hasPendingSettings
         ? shell._compareSettings(manager._savedSettings, manager._editing)
         : const <String>[];
     return switch (page) {
+      _TvPage.countries when !busy && focus.country != null && focus.run == null =>
+        focus.expand != null
+            ? 'Нажми вправо, чтобы посмотреть серверы, или выбери другую страну.'
+            : 'Выбери другую страну или обнови список.',
       _TvPage.countries => shell._locationsCatalogError ??
+          shell._locationsCatalog?.variantNotice(manager._editing.profile.preferredNodeCode,
+              manager._editing.profile.preferredVariantId) ??
           (manager.hasPendingSettings
               ? 'Страна изменится вместе с настройками. Примени изменения на главной.'
               : running
                   ? 'При смене страны VPN переподключится.'
                   : 'Выбери страну или оставь автоматический выбор.'),
+      _TvPage.servers when country == null => 'Список изменился. Вернись к выбору страны.',
+      _TvPage.servers when country != null && !country.available && !country.servers.any((s) => s.onTap != null) =>
+        country.connected
+            ? 'VPN работает. Чтобы сменить сервер, нажми «Назад» и выбери другую страну.'
+            : 'Сейчас здесь нет доступных серверов. Нажми «Назад» и выбери другую страну.',
+      _TvPage.servers when !busy && focus.run == null =>
+        'Выбери доступный сервер или нажми «Назад», чтобы вернуться к странам.',
       _TvPage.servers => 'Нажми ОК, чтобы выбрать сервер. Кнопка «Назад» вернёт к странам.',
       _TvPage.settings => changes.isNotEmpty
           ? 'После применения\n${changes.map((line) => line.split(" → ").last).join("\n")}'
@@ -521,7 +521,7 @@ class _TvShellState extends State<_TvShell> {
       if (left && event is KeyDownEvent) _back();
     }
     if (target != current) {
-      setState(() => index = target);
+      setState(() => focusId = items[target].id);
       _showFocus();
     }
     return KeyEventResult.handled;
@@ -555,8 +555,8 @@ class _TvShellState extends State<_TvShell> {
             _TvPage.access => _accessActions(),
             _ => _helpActions(),
           };
-          final current =
-              page == _TvPage.home && index >= items.length ? 0 : index.clamp(0, items.length - 1);
+          // A refresh may reorder the countries or servers while a key is held.
+          final current = items.indexWhere((item) => item.id == focusId).clamp(0, items.length - 1);
           return PopScope(
             canPop: page == _TvPage.home,
             onPopInvokedWithResult: (popped, _) {
@@ -591,10 +591,18 @@ class _TvShellState extends State<_TvShell> {
                             const SizedBox(width: 8),
                             Text('Стрелки', style: _tvText(18, color: _tvSecondary)),
                             const SizedBox(width: 26),
-                            Text('ОК', style: _tvText(18, weight: FontWeight.w700)),
-                            const SizedBox(width: 10),
-                            Text('Выбрать', style: _tvText(18, color: _tvSecondary)),
-                            const SizedBox(width: 26),
+                            if (items[current].run != null) ...[
+                              Text('ОК', style: _tvText(18, weight: FontWeight.w700)),
+                              const SizedBox(width: 10),
+                              Text('Выбрать', style: _tvText(18, color: _tvSecondary)),
+                              const SizedBox(width: 26),
+                            ],
+                            if (items[current].expand != null) ...[
+                              const Icon(Icons.arrow_forward_rounded, size: 22, color: _tvWhite),
+                              const SizedBox(width: 8),
+                              Text('Серверы', style: _tvText(18, color: _tvSecondary)),
+                              const SizedBox(width: 26),
+                            ],
                             const Icon(Icons.keyboard_return_rounded, size: 22, color: _tvSecondary),
                             const SizedBox(width: 8),
                             Text('Назад', style: _tvText(18, color: _tvSecondary)),
@@ -704,7 +712,8 @@ class _TvShellState extends State<_TvShell> {
             const SizedBox(height: 20),
             Semantics(
                 liveRegion: true,
-                child: Text(_pageText(), style: _tvText(24, color: _tvSecondary).copyWith(height: 1.36))),
+                child: Text(_pageText(items[current], country),
+                    style: _tvText(24, color: _tvSecondary).copyWith(height: 1.36))),
             if (page == _TvPage.help) ...[
               const SizedBox(height: 28),
               Row(children: [

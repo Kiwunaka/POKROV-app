@@ -310,6 +310,25 @@ void main() {
     expect(selected, isTrue);
   });
 
+  testWidgets('a connected server can be missing from the list for new selections', (tester) async {
+    const data = LocationsViewData(selectedCode: 'DE', countries: [
+      CountryOption(code: 'DE', name: 'Германия', available: false, servers: [
+        LocationServerOption(code: 'de3', name: 'Германия 3', connected: true, state: LocationServerState.operational),
+      ]),
+    ]);
+    void choose(String _) => fail('the working route is not open for manual selection');
+    await _pump(tester, QuickCountries(data: data, recent: const {}, onAuto: _noop,
+      onOpen: _noop, onSelect: choose, connected: true));
+    expect(find.text('Германия'), findsOneWidget);
+    await tester.tap(find.text('Германия'));
+    await _pump(tester, LocationsScreen(data: data, onAuto: _noop, onSelect: choose));
+    expect(find.text('Сейчас подключено · Выбрать вручную нельзя'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('expand-servers-DE')));
+    await tester.pump();
+    expect(find.text('Подключён · Выбрать вручную нельзя'), findsOneWidget);
+    await tester.tap(find.text('Германия 3'));
+  });
+
   testWidgets('access tab keeps every account action and stays usable at 200%', (tester) async {
     final opened = <String>[];
     Widget screen() => AccessScreen(

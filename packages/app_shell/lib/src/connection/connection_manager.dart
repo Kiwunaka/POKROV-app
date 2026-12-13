@@ -7222,28 +7222,11 @@ class ConnectionManager extends ChangeNotifier {
     final smartConnect = _smartConnectProfile;
     final normalized = nodeCode.trim().toLowerCase();
     final normalizedVariant = normalizeClientLocationVariantId(variantId);
-    ClientLocationCity? catalogCity;
-    for (final country
-        in _locationsCatalog?.countries ?? const <ClientLocationCountry>[]) {
-      for (final city in country.cities) {
-        if (city.code.trim().toLowerCase() == normalized) {
-          catalogCity = city;
-          break;
-        }
-      }
-      if (catalogCity != null) {
-        break;
-      }
-    }
+    final catalogCity = _locationsCatalog?.cityForNode(normalized);
     final knownCatalogCode = catalogCity != null;
     final catalogConfirmsVariant = catalogCity == null
         ? normalizedVariant == 'direct'
-        : catalogCity.variants.isEmpty
-            ? normalizedVariant == 'direct'
-            : catalogCity.variants.any(
-                (variant) =>
-                    variant.id == normalizedVariant && variant.available,
-              );
+        : normalizedVariant != null && catalogCity.supportsVariant(normalizedVariant);
     if (normalized.isEmpty ||
         normalizedVariant == null ||
         !catalogConfirmsVariant ||
@@ -7585,79 +7568,4 @@ class ConnectionManager extends ChangeNotifier {
     _observability?.recordAndroidRoutingAppCount(_selectedAppIds.length);
   }
 
-  void reconcilePreferredVariantAfterCatalogRefresh(
-    ClientLocationsCatalog catalog,
-  ) {
-    if (_nodePreferenceBusy) {
-      return;
-    }
-    final preferredCode = _preferredNodeCode.trim().toLowerCase();
-    final preferredVariant =
-        normalizeClientLocationVariantId(_preferredVariantId) ?? 'direct';
-    if (preferredCode.isEmpty || preferredVariant == 'direct') {
-      return;
-    }
-
-    ClientLocationCity? selectedCity;
-    for (final country in catalog.countries) {
-      for (final city in country.cities) {
-        if (city.code.trim().toLowerCase() == preferredCode) {
-          selectedCity = city;
-          break;
-        }
-      }
-      if (selectedCity != null) {
-        break;
-      }
-    }
-    if (selectedCity == null) {
-      return;
-    }
-    final variants = selectedCity.variants;
-    final selectedStillAvailable = variants.any(
-      (variant) => variant.id == preferredVariant && variant.available,
-    );
-    final directAvailable = variants.isEmpty ||
-        variants.any(
-          (variant) => variant.id == 'direct' && variant.available,
-        );
-    if (selectedStillAvailable || !directAvailable) {
-      return;
-    }
-
-    final wasConnected = _runtimeSnapshot?.phase == RuntimePhase.running;
-    _update(() {
-      _preferredVariantId = 'direct';
-      _stagedNodeCode = '';
-      _stagedVariantId = 'direct';
-      if (_activeNodeCode.trim().toLowerCase() == preferredCode &&
-          normalizeClientLocationVariantId(_activeVariantId) ==
-              preferredVariant) {
-        _activeNodeCode = '';
-        _activeVariantId = 'direct';
-      }
-      _managedProfileDirty = true;
-      _cachedProfileFallbackGate.markUserChange();
-      _runtimeHeadline = wasConnected
-          ? 'Вариант подключения изменился. Переподключаем POKROV…'
-          : 'Выбранный вариант больше недоступен. Используется «Обычный».';
-      _clientExperience = _clientExperience.copyWith(
-        preferredVariantId: 'direct',
-      );
-    });
-    _invalidateQuickSettingsProfile();
-    _queueClientExperienceWrite();
-    _notify(
-      'Выбранный вариант больше недоступен. Включён «Обычный».',
-      tone: PokrovSnackTone.info,
-    );
-    if (wasConnected) {
-      unawaited(
-        _reconnectAfterManagedProfileChange(
-          progressMessage: 'Обновляем вариант подключения…',
-          successMessage: 'Вариант подключения обновлён.',
-        ),
-      );
-    }
-  }
 }

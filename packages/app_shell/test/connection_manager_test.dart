@@ -2599,8 +2599,23 @@ void main() {
     }
     focused('power');
     await key(LogicalKeyboardKey.arrowDown);
+    final update = Completer<ClientLocationsCatalog>();
+    bootstrapper.locationsGate = update.future;
     await key(LogicalKeyboardKey.select);
     await key(LogicalKeyboardKey.arrowDown);
+    focused('country-DE');
+    // While the remote is on Germany the new list puts another country first.
+    update.complete(ClientLocationsCatalog.fromJson({
+      'countries': [
+        {'code': 'PL', 'country': 'Poland', 'cities': [{'code': 'pl', 'city': 'Poland'}]},
+        {'code': 'DE', 'country': 'Germany', 'cities': [{'code': 'de', 'city': 'Germany'}]},
+      ],
+      'serverStatuses': [
+        {'code': 'de', 'countryCode': 'DE', 'number': 1, 'selectable': true, 'status': 'operational'},
+      ],
+    }));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tv-country-PL')), findsOneWidget);
     focused('country-DE');
     await key(LogicalKeyboardKey.arrowRight);
     await key(LogicalKeyboardKey.arrowDown);
@@ -6428,6 +6443,25 @@ void main() {
     stalled.complete(ClientLocationsCatalog.fromJson({'countries': []}));
     await tester.pumpAndSettle();
     expect(find.text('Исландия'), findsOneWidget, reason: 'late responses cannot replace a successful retry');
+    final ordinary = bootstrapper.locationsCatalog;
+    bootstrapper.locationsCatalog = ClientLocationsCatalog.fromJson({
+      'countries': [{'code': 'IS', 'country': 'Iceland', 'cities': [
+        {'code': 'is', 'city': 'Reykjavik', 'variants': [{'id': 'ru-spb', 'label': 'Через мост'}]},
+      ]}],
+      'serverStatuses': [{'code': 'is', 'countryCode': 'IS', 'number': 1, 'selectable': true, 'status': 'operational'}],
+    });
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('expand-servers-IS')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Исландия 1').last);
+    await tester.pumpAndSettle();
+    expect(experience.saved.preferredVariantId, 'ru-spb');
+    bootstrapper.locationsCatalog = ordinary;
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(experience.saved.preferredVariantId, 'ru-spb', reason: 'refresh must never switch a bridge to direct');
+    expect(find.textContaining('Выбери сервер заново'), findsOneWidget);
     expect(nativeMutations, isEmpty);
   });
 

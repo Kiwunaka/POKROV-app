@@ -394,7 +394,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   void _applyRuAppPreset(RouteMode mode, List<String> apps, bool verified) { PokrovHaptics.tap(); _connectionManager.stageApps(apps, preset: mode, verified: verified); }
   Future<void> _setAutomaticLocation() { PokrovHaptics.tap(); return _connectionManager.chooseAuto(); }
   void _recordAndroidSelectedAppCount() => _connectionManager._recordAndroidSelectedAppCount();
-  void _reconcilePreferredVariantAfterCatalogRefresh(ClientLocationsCatalog catalog) => _connectionManager.reconcilePreferredVariantAfterCatalogRefresh(catalog);
 
   Future<void> _toggleRuntime({bool reconnectAfterDisconnect = false}) async {
     if (_runtimeBusy) return _connectionManager.toggle(reconnectAfterDisconnect: reconnectAfterDisconnect);
@@ -1361,7 +1360,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         );
       });
       _queueClientExperienceWrite();
-      _reconcilePreferredVariantAfterCatalogRefresh(catalog);
     } on Object catch (error) {
       if (!current()) return;
       setState(() {
@@ -4291,6 +4289,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     String code, {
     String variantId = 'direct',
   }) {
+    final status = _locationsCatalog?.statusForNode(code);
     for (final country
         in _locationsCatalog?.countries ?? const <ClientLocationCountry>[]) {
       for (final city in country.cities) {
@@ -4298,7 +4297,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           continue;
         }
         final cityName = _locationCityDisplayName(city, country);
-        final status = _locationsCatalog?.serverStatuses.where((server) => server.code == city.code).firstOrNull;
         final countryName = _locationCountryDisplayName(country.code, country.country);
         final cityLabel = status != null && status.number > 0
             ? ['$countryName ${status.number}', if (cityName != countryName) cityName].join(' · ')
@@ -4315,6 +4313,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       }
     }
 
+    if (status != null && status.number > 0) {
+      final name = _locationCountryDisplayName(status.countryCode, status.country);
+      if (name.isNotEmpty) return '$name ${status.number}';
+    }
     for (final node
         in _smartConnectProfile?.shortlist ?? const <SmartConnectNode>[]) {
       if (node.code.trim().toLowerCase() == code) {
@@ -4386,8 +4388,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       openLocations: () => _selectTab(SeedTab.locations),
       openRules: _openRulesPage,
     );
-    String? countryFor(String node) => _locationsCatalog?.countries.where((country) =>
-        country.cities.any((city) => city.code == node)).firstOrNull?.code;
+    String? countryFor(String node) => _locationsCatalog?.countryForNode(node);
     final selectedCountry = connectionPresentation.isVerified
         ? countryFor(_activeNodeCode) ?? (_connectionManager.previousSettingsActive
             ? _connectionManager._workingSettings!.profile.preferredCountryCode

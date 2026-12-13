@@ -127,9 +127,12 @@ class QuickCountries extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final available = {for (final c in data.countries) if (c.available) c.code: c};
+    final listed = {for (final c in data.countries) if (c.available || c.connected) c.code: c};
     // Recent picks decide membership, never move the clicked row under the pointer.
-    final visible = {...recent.where(available.containsKey), ...available.keys}.take(3).toSet();
+    final visible = {
+      for (final c in listed.values) if (c.connected) c.code,
+      ...recent.where(listed.containsKey), ...listed.keys,
+    }.take(3).toSet();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(child: Text('Страна', style: pokrovTextStyle(context, PokrovText.heading),
@@ -138,9 +141,9 @@ class QuickCountries extends StatelessWidget {
           mainAxisSize: MainAxisSize.min, children: [Text('Все страны'), Icon(Icons.chevron_right_rounded, size: 20)])),
       ]),
       _CountryRow(selected: data.selectedCode == null, onTap: onAuto),
-      for (final code in available.keys.where(visible.contains))
-        _CountryRow(country: available[code], selected: data.selectedCode == code,
-          onTap: onSelect == null ? null : () => onSelect!(code)),
+      for (final c in listed.values.where((c) => visible.contains(c.code)))
+        _CountryRow(country: c, selected: data.selectedCode == c.code,
+          onTap: !c.available || onSelect == null ? null : () => onSelect!(c.code)),
       const SizedBox(height: 8),
       Text(data.notice ?? (connected ? 'При смене страны VPN переподключится.'
           : 'Выбор сохранится до подключения.'),
@@ -250,7 +253,8 @@ class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMix
                 heading,
                 if (widget.protocol != null && c.code == selected)
                   Padding(padding: const EdgeInsets.only(left: 14, bottom: 10), child: widget.protocol),
-                if (open) for (final server in c.servers) _ServerStatusRow(server: server),
+                if (open) for (final server in c.servers)
+                  _ServerStatusRow(server: server, busy: widget.onSelect == null),
               ]);
             }),
           ],
@@ -270,11 +274,11 @@ class _CountryRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = country;
     final ping = c?.pingMs;
-    final connected = c != null && c.servers.any((server) => server.connected);
     final caption = [
       if (c == null) 'POKROV выберет страну',
-      if (connected) 'Сейчас подключено' else if (selected && c != null) 'Выбрано',
-      if (c != null && !c.available) 'Недоступна' else if (ping != null) '$ping мс',
+      if (c != null && selected && !c.connected) 'Выбрано',
+      if (c?.selectionNote case final note?) note,
+      if (ping != null && c!.available) '$ping мс',
     ].join(' · ');
     return Semantics(
       key: ValueKey(c == null ? 'quick-auto' : 'locations-country-${c.code}'),
@@ -303,24 +307,25 @@ class _CountryRow extends StatelessWidget {
   }
 }
 class _ServerStatusRow extends StatelessWidget {
-  const _ServerStatusRow({required this.server});
+  const _ServerStatusRow({required this.server, required this.busy});
 
   final LocationServerOption server;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
-    final (label, color) = switch (server.state) {
-      LocationServerState.operational => ('Работает', pokrovColor(context, PokrovColors.connected)),
-      LocationServerState.maintenance => ('Техработы', pokrovColor(context, PokrovColors.warnDot)),
-      LocationServerState.degraded => ('Есть сбои', pokrovColor(context, PokrovColors.warnDot)),
-      LocationServerState.unavailable => ('Недоступен', Theme.of(context).colorScheme.error),
-      LocationServerState.unknown => ('Статус неизвестен', pokrovColor(context, PokrovColors.soft)),
+    final color = switch (server.state) {
+      LocationServerState.maintenance || LocationServerState.degraded => pokrovColor(context, PokrovColors.warnDot),
+      _ when server.connected => pokrovColor(context, PokrovColors.connected),
+      LocationServerState.operational => pokrovColor(context, PokrovColors.connected),
+      LocationServerState.unavailable => Theme.of(context).colorScheme.error,
+      LocationServerState.unknown => pokrovColor(context, PokrovColors.soft),
     };
     return Semantics(
       selected: server.selected,
       child: InkWell(
         key: ValueKey('location-server-${server.code}'),
-        onTap: server.onTap,
+        onTap: busy ? null : server.onTap,
         borderRadius: BorderRadius.circular(12),
         child: Container(
           constraints: const BoxConstraints(minHeight: 48),
@@ -334,13 +339,7 @@ class _ServerStatusRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(server.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    Text(
-                      [if (server.connected) 'Подключён' else if (server.selected) 'Выбран',
-                       if (!server.connected || server.state != LocationServerState.operational) label,
-                       if (server.detail != null) server.detail!,
-                       if (server.pingMs != null) '${server.pingMs} мс'].join(' · '),
-                      style: pokrovTextStyle(context, PokrovText.caption),
-                    ),
+                    Text(server.description, style: pokrovTextStyle(context, PokrovText.caption)),
                   ],
                 ),
               ),

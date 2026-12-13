@@ -100,12 +100,7 @@ extension ConnectionChanges on ConnectionManager {
     final prefs = previous.profile;
     final catalog = _locationsCatalog;
     if (prefs.preferredNodeCode.isNotEmpty) {
-      return catalog != null &&
-          catalog.countries.any((country) => country.cities.any((city) =>
-              city.code == prefs.preferredNodeCode &&
-              (city.variants.isEmpty
-                  ? prefs.preferredVariantId == 'direct'
-                  : city.variants.any((variant) => variant.available && variant.id == prefs.preferredVariantId))));
+      return catalog?.cityForNode(prefs.preferredNodeCode) != null;
     }
     if (prefs.preferredCountryCode.isNotEmpty && (catalog == null || catalog.countries.isEmpty)) {
       return _transportCatalog?.candidates.any((choice) => choice.countryCode == prefs.preferredCountryCode) ??
@@ -306,7 +301,7 @@ extension ConnectionChanges on ConnectionManager {
       return 'Эта страна сейчас недоступна. Выбери другую.';
     }
     if (node.isNotEmpty && catalog != null) {
-      final status = catalog.serverStatuses.where((s) => s.code == node).firstOrNull;
+      final status = catalog.statusForNode(node);
       final now = DateTime.now();
       if (status != null &&
           (!status.selectable ||
@@ -315,6 +310,7 @@ extension ConnectionChanges on ConnectionManager {
                   status.maintenanceUntil?.isAfter(now) == true))) {
         return 'Этот сервер недоступен. Выбери другой.';
       }
+      if (catalog.variantNotice(node, choice.profile.preferredVariantId) case final notice?) return notice;
     }
     if (candidate.isNotEmpty &&
         candidate != _clientExperience.preferredCandidateRef &&

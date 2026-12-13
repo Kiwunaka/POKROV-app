@@ -38,8 +38,10 @@ The TV shows the access period and hands renewal and device management to a phon
   «Для опытных» expanded.
 - Locations shows Auto, search and API countries, with an explicit refresh.
   A country row selects the country. Its independent server button expands
-  the list without changing the route. Country
-  selection retains existing admission, manual pin and bridge policies.
+  the list without changing the route. Refreshing the list preserves both
+  the active session and the manual choice, including the bridge. If that
+  option disappears, explain that the user needs to select a server again.
+  A connected server can still be unavailable for new connections.
   Missing measurements never become fabricated ping or speed labels.
 - Selecting a country or server switches the active connection immediately.
   Route and app edits share a draft with the other connection settings. Back
