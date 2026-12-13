@@ -1313,7 +1313,8 @@ class _SelectedAppsPickerSheetState extends State<_SelectedAppsPickerSheet> {
                               : () => Navigator.of(context)
                                   .pop(_pendingAppIds.toList()),
                           child: Text(_pendingAppIds.isEmpty
-                              ? 'Убрать все приложения' : 'Выбрать (${_pendingAppIds.length})'),
+                              ? widget.selectedAppIds.isEmpty ? 'Выбери приложения' : 'Убрать все приложения'
+                              : 'Выбрать (${_pendingAppIds.length})', textAlign: TextAlign.center),
                         ),
                       ),
                     ],

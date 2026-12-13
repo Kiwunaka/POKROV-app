@@ -98,24 +98,20 @@ class PokrovRow extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Expanded(child: Text(title, style: TextStyle(fontSize: 16, color: pokrovColor(context, PokrovColors.ink)))),
-          if (value != null) ...[
-            SizedBox(width: 12),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: 170),
-              child: Text(
-                value!,
-                textAlign: TextAlign.right,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  color: valueColor ?? pokrovColor(context, PokrovColors.muted),
-                  fontWeight: valueBold ? FontWeight.w700 : FontWeight.w400,
-                ),
-              ),
+          Expanded(child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween, spacing: 12, overflowSpacing: 4,
+              children: [
+                Text(title, style: TextStyle(fontSize: 16, color: pokrovColor(context, PokrovColors.ink))),
+                if (value != null) Text(value!, style: TextStyle(
+                    fontSize: 14,
+                    color: valueColor ?? pokrovColor(context, PokrovColors.muted),
+                    fontWeight: valueBold ? FontWeight.w700 : FontWeight.w400,
+                  )),
+              ],
             ),
-          ],
+          )),
           if (trailing != null) ...[SizedBox(width: 8), trailing!],
           if (onTap != null && trailing == null) ...[
             SizedBox(width: 4),

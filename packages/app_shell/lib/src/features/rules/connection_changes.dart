@@ -566,7 +566,7 @@ extension _SettingsPresentation on _PokrovSeedShellState {
     final app = _labelForSingleApp(to);
     final explainRoute = from.mode != to.mode || to.requiresApps && !listEquals(from.apps, to.apps);
     final effect = switch (to.mode) {
-      RouteMode.selectedApps when app != null => '«$app» пойдёт через VPN. Остальные приложения — напрямую.',
+      RouteMode.selectedApps when app != null => '«$app» будет работать через VPN. Остальные приложения — напрямую.',
       RouteMode.excludedApps when app != null => '«$app» будет работать без VPN. Остальные приложения — через VPN.',
       _ => _routeModeRowSummary(to.mode, hostPlatform: widget.appContext.hostPlatform),
     };

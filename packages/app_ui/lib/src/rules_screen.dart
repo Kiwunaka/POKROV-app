@@ -142,6 +142,9 @@ class RulesScreen extends StatelessWidget {
             (onApply != null && data.hasPendingChange
                 ? PrimaryButton(label: 'Сохранить настройки', icon: Icons.check_rounded, onPressed: onApply)
                 : null);
+        // A second scroll region hides the decision buttons at large text
+        // sizes. Keep the whole review in the normal reading order there.
+        final inline = MediaQuery.textScalerOf(context).scale(16) > 24 || size.maxHeight < 420;
         final controls = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -151,11 +154,12 @@ class RulesScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                 children: [
                   ...modes,
+                  if (inline && changes != null) changes,
                   if (!split && expertContent != null) expertContent!,
                 ],
               ),
             ),
-            if (changes != null)
+            if (!inline && changes != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: ConstrainedBox(
