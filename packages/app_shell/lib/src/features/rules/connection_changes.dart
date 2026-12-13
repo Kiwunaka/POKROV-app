@@ -558,7 +558,18 @@ extension _SettingsPresentation on _PokrovSeedShellState {
     final running = _runtimeSnapshot?.phase == RuntimePhase.running;
     final busy = applying || _runtimeBusy || _nodePreferenceBusy || _warpPolicyBusy;
     final saved = manager._savedSettings;
-    final changes = _compareSettings((failed || applying) && working != null && draft == null ? working : saved, draft ?? saved);
+    final from = (failed || applying) && working != null && draft == null ? working : saved;
+    final to = draft ?? saved;
+    final changes = _compareSettings(from, to);
+    final needsApps = draft != null && draft.requiresApps && draft.apps.isEmpty &&
+        widget.appContext.hostPlatform == HostPlatform.android;
+    final app = _labelForSingleApp(to);
+    final explainRoute = from.mode != to.mode || to.requiresApps && !listEquals(from.apps, to.apps);
+    final effect = switch (to.mode) {
+      RouteMode.selectedApps when app != null => '«$app» пойдёт через VPN. Остальные приложения — напрямую.',
+      RouteMode.excludedApps when app != null => '«$app» будет работать без VPN. Остальные приложения — через VPN.',
+      _ => _routeModeRowSummary(to.mode, hostPlatform: widget.appContext.hostPlatform),
+    };
     final restore = manager.canRestoreWorkingSettings;
     final heading = manager._restoringSettings
         ? 'Восстанавливаем соединение…'
@@ -575,15 +586,23 @@ extension _SettingsPresentation on _PokrovSeedShellState {
           Semantics(liveRegion: true, child: Text(heading, style: ui.pokrovTextStyle(context, ui.PokrovText.rowTitle))),
           for (final change in changes)
             Padding(padding: const EdgeInsets.only(top: 5), child: _changeLine(change)),
+          if (needsApps || explainRoute && !rules && draft != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(needsApps ? 'Выбери хотя бы одно приложение или смени маршрут.' : effect,
+                  style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
+            ),
           if (failed && draft == null && !applying) ...[
             const SizedBox(height: 6),
             Text(manager._settingsFailureHint, style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
-          ] else if (manager.presentation.isVerified && !applying) ...[
+          ] else if (manager.presentation.isVerified && !applying && !needsApps) ...[
             const SizedBox(height: 6),
             Text('Связь может ненадолго прерваться.', style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
           ],
           const SizedBox(height: 10),
-          if (draft != null || running || applying)
+          if (needsApps && !applying)
+            FilledButton(onPressed: busy ? null : _pickAndroidApps, child: const Text('Выбрать приложения'))
+          else if (draft != null || running || applying)
             FilledButton(
               key: ValueKey(sheet != null
                   ? 'profile-local-dpi-apply'

@@ -20,7 +20,7 @@ class PokrovPageColumns extends StatelessWidget {
     child: LayoutBuilder(builder: (context, size) {
       final split = size.maxWidth >= (MediaQuery.textScalerOf(context).scale(16) > 24 ? 1000 : 780);
       if (!split) return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 112),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [...leading, ...trailing],
       );
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

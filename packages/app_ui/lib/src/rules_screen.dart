@@ -138,7 +138,6 @@ class RulesScreen extends StatelessWidget {
       bottom: false,
       child: LayoutBuilder(builder: (context, size) {
         final split = size.maxWidth >= (MediaQuery.textScalerOf(context).scale(16) > 24 ? 1000 : 830);
-        final compactNav = MediaQuery.sizeOf(context).width < 610;
         final changes = pendingChanges ??
             (onApply != null && data.hasPendingChange
                 ? PrimaryButton(label: 'Сохранить настройки', icon: Icons.check_rounded, onPressed: onApply)
@@ -149,7 +148,7 @@ class RulesScreen extends StatelessWidget {
             Expanded(
               child: ListView(
                 key: const PageStorageKey('routing-controls'),
-                padding: EdgeInsets.fromLTRB(16, 16, 16, compactNav && changes == null ? 112 : 24),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                 children: [
                   ...modes,
                   if (!split && expertContent != null) expertContent!,
@@ -158,7 +157,7 @@ class RulesScreen extends StatelessWidget {
             ),
             if (changes != null)
               Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, compactNav ? 92 : 8),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(maxHeight: size.maxHeight * (split ? .47 : .38)),
                   child: SingleChildScrollView(primary: false, child: changes),

@@ -5648,6 +5648,18 @@ class ConnectionManager extends ChangeNotifier {
     }
   }
 
+  String? get _connectionDelay {
+    if (!_connectionCoordinator.slowStageVisible || !_runtimeBusy) return null;
+    return switch (_connectionDiagnostic?.stage) {
+      ConnectionDiagnosticStage.profile => 'Подбираем рабочий сервер. Это занимает дольше обычного.',
+      ConnectionDiagnosticStage.permission => 'Ждём разрешения на подключение к VPN.',
+      ConnectionDiagnosticStage.core => 'Запуск VPN занимает дольше обычного. Подключение ещё не подтверждено.',
+      ConnectionDiagnosticStage.egress => 'Проверяем, открываются ли сайты через VPN.',
+      ConnectionDiagnosticStage.routeSwitch => 'Проверяем другой способ подключения.',
+      null => 'Подключение занимает дольше обычного. Продолжаем проверку.',
+    };
+  }
+
   void _handleSlowConnectionStage() {
     if (_disposed || !_connectionCoordinator.slowStageVisible) {
       return;

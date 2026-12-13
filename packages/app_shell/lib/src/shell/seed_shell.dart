@@ -354,6 +354,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   void _queueClientExperienceWrite() => _connectionManager._queueClientExperienceWrite();
   bool get _selectedAppsRouteNeedsSelection => _connectionManager._selectedAppsRouteNeedsSelection;
+  ({int owner, String id, String label})? _namedApp;
   Future<void> _reportClientLifecycle(String phase, {bool connected = false, String errorCode = '', bool? retryable}) => _connectionManager._reportClientLifecycle(phase, connected: connected, errorCode: errorCode, retryable: retryable);
   Future<void> _reportClientRuntimeError(String code, {String failureKind = '', String? failureOperation, int? failureHttpStatus,
       PortalFailureReason? failureReason, String? failureRequestId}) =>
@@ -4335,7 +4336,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       slowConnectionVisible: _connectionManager._connectionCoordinator.slowStageVisible,
       vpnPermissionRecoveryVisible:
           _firstSessionCoordinator.vpnPermissionDenied,
-      runtimeNotice: _runtimeHeadline,
+      runtimeNotice: _connectionManager._connectionDelay,
     );
     final protectionIntents = ProtectionIntents(
       toggleConnection: _toggleRuntimeFromHome,
@@ -4638,10 +4639,11 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             draftMode: draft.mode,
             pendingChanges: _settingsPanel(rules: true),
             selectedAppIds: draft.apps,
+            singleAppLabel: _labelForSingleApp(draft),
+            onPickAndroidApps: _pickAndroidApps,
             routingPreferences: draft.routing,
             onRouteModeSelected: _connectionManager.stageRoute,
-            onSelectedAppsAdded: (ids) => _connectionManager.stageApps(ids,
-              replace: widget.appContext.hostPlatform == HostPlatform.android),
+            onSelectedAppsAdded: _connectionManager.stageApps,
             onSelectedAppRemoved: _connectionManager.unstageApp,
             onRuAppPresetApplied: _applyRuAppPreset,
             loadVerifiedCatalogApps: _routingCatalogEnabled && widget.appContext.hostPlatform == HostPlatform.android

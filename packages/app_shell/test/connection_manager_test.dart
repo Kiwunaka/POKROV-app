@@ -3058,6 +3058,7 @@ void main() {
     await tester.tap(find.text('Выбрать (1)'));
     await tester.pumpAndSettle();
     expect(store.saved.selectedAppIds, unorderedEquals([disk, music]));
+    expect(find.text('Музыка'), findsOneWidget, reason: 'review the app by name before applying its route');
     await _saveSettings(tester);
     expect(store.saved.selectedAppIds, [music]);
   });
@@ -6109,9 +6110,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(nativeMutations, isEmpty);
     final checkbox = find.byKey(const ValueKey('home-auto-whitelist'));
+    await tester.scrollUntilVisible(checkbox, 150,
+        scrollable: find.descendant(of: find.byType(ui.HomeScreen), matching: find.byType(Scrollable)).first);
     expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
-    await Scrollable.ensureVisible(tester.element(checkbox), alignment: .5);
     await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(checkbox).dy, lessThanOrEqualTo(tester.getTopLeft(find.byType(ui.PokrovTabBar)).dy));
     await tester.tap(checkbox);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(checkbox, 150,

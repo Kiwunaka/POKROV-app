@@ -21,7 +21,7 @@ String _routeModeRowSummary(RouteMode mode, {
       : 'Российские сервисы работают напрямую, остальное через POKROV VPN.',
     RouteMode.fullTunnel => windows
       ? 'По умолчанию трафик идёт через POKROV VPN. Steam скачивает игры напрямую.'
-      : 'Весь трафик идет через POKROV VPN.',
+      : 'Весь трафик идёт через POKROV VPN.',
     RouteMode.selectiveServices => smartDnsActive
       ? 'Умный DNS для поддерживаемых сервисов, VPN при сбое. Остальное — напрямую.'
       : 'Защищённый маршрут только для выбранных сервисов. Остальное — напрямую.',

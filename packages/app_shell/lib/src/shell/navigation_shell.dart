@@ -113,19 +113,21 @@ class _MobileShell extends StatelessWidget {
     child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
-        child: Stack(children: [
-          Positioned.fill(child: _TabTransition(
+        // TalkBack scrolls a focused item into the viewport. Keep that
+        // viewport above the bottom bar, including at larger text sizes.
+        child: Column(children: [
+          Expanded(child: _TabTransition(
             index: selectedIndex,
             child: _LazyIndexedStack(index: selectedIndex, builders: sectionBuilders),
           )),
-          if (!pokrovPrivateClient) Align(alignment: Alignment.bottomCenter, child: ui.PokrovTabBar(
+          if (!pokrovPrivateClient) ui.PokrovTabBar(
             current: ui.PokrovTab.values[tabIndex],
             onSelect: (tab) {
               if (tab.index == selectedIndex) return;
               PokrovHaptics.tap();
               onSelected(tab.index);
             },
-          )),
+          ),
         ]),
       ),
     ),

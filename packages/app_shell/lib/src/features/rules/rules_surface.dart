@@ -1,5 +1,41 @@
 part of pokrov_app_shell;
 
+extension _AndroidRoutePicker on _PokrovSeedShellState {
+  // Keep the label from the picker in memory for the preview. Neither the
+  // installed app list nor display names are part of saved VPN settings.
+  Future<void> _pickAndroidApps() async {
+    final manager = _connectionManager;
+    final owner = manager._settingsOwner;
+    final before = manager._editing;
+    var candidates = _loadSelectedAppCandidates(HostPlatform.android);
+    final result = await showModalBottomSheet<List<String>>(
+      context: context, isScrollControlled: true, showDragHandle: true,
+      sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
+      builder: (_) => _SelectedAppsPickerSheet(
+        hostPlatform: HostPlatform.android, routeMode: before.mode,
+        candidatesFuture: candidates, selectedAppIds: before.apps,
+        onCandidatesRefreshed: (next) => candidates = next,
+      ),
+    );
+    if (!mounted || result == null || owner != manager._settingsOwner) return;
+    if (result.length == 1) {
+      final label = _selectedAppDisplayLabels(await candidates)[result.single];
+      if (!mounted || owner != manager._settingsOwner) return;
+      if (label != null) _namedApp = (owner: owner, id: result.single, label: label);
+    }
+    manager.stageApps(result, replace: true);
+  }
+
+  String? _labelForSingleApp(_VpnSettings target) {
+    if (target.apps.length != 1) return null;
+    final id = target.apps.single;
+    final chosen = _namedApp;
+    if (chosen != null && chosen.owner == _connectionManager._settingsOwner && chosen.id == id) return chosen.label;
+    final name = _friendlySelectedAppName(id);
+    return name == id ? null : name;
+  }
+}
+
 class _RulesSection extends StatefulWidget {
   const _RulesSection({
     required this.appContext,
@@ -9,6 +45,8 @@ class _RulesSection extends StatefulWidget {
     required this.draftMode,
     required this.pendingChanges,
     required this.selectedAppIds,
+    required this.singleAppLabel,
+    required this.onPickAndroidApps,
     required this.routingPreferences,
     required this.onRouteModeSelected,
     required this.onSelectedAppsAdded,
@@ -40,6 +78,8 @@ class _RulesSection extends StatefulWidget {
   final RouteMode draftMode;
   final Widget? pendingChanges;
   final List<String> selectedAppIds;
+  final String? singleAppLabel;
+  final VoidCallback onPickAndroidApps;
   final PokrovRoutingPreferences routingPreferences;
   final ValueChanged<RouteMode> onRouteModeSelected;
   final bool Function(List<String>) onSelectedAppsAdded;
@@ -68,18 +108,9 @@ class _RulesSection extends StatefulWidget {
 class _RulesSectionState extends State<_RulesSection> {
   RouteMode get _draftMode => widget.draftMode;
 
-  Future<void> _apps() async {
+  void _apps() {
     if (widget.appContext.hostPlatform == HostPlatform.android) {
-      final result = await showModalBottomSheet<List<String>>(
-        context: context, isScrollControlled: true, showDragHandle: true,
-        sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
-        builder: (_) => _SelectedAppsPickerSheet(
-          hostPlatform: widget.appContext.hostPlatform, routeMode: _draftMode,
-          candidatesFuture: _loadSelectedAppCandidates(HostPlatform.android),
-          selectedAppIds: widget.selectedAppIds,
-        ),
-      );
-      if (mounted && result != null) widget.onSelectedAppsAdded(result);
+      widget.onPickAndroidApps();
       return;
     }
     var selected = List<String>.of(widget.selectedAppIds);
@@ -140,7 +171,8 @@ class _RulesSectionState extends State<_RulesSection> {
         )],
         selectedId: _draftMode.name,
         appliedId: widget.selectedRouteMode.name,
-        appsSummary: widget.selectedAppIds.isEmpty ? 'не выбраны' : widget.selectedAppIds.length.toString(),
+        appsSummary: widget.selectedAppIds.isEmpty ? 'не выбраны' :
+            widget.singleAppLabel ?? widget.selectedAppIds.length.toString(),
         presetsSummary: 'Российские сервисы',
       ),
       onSelect: (id) => widget.onRouteModeSelected(choices.firstWhere((mode) => mode.name == id)),

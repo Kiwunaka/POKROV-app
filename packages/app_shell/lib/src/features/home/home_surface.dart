@@ -100,7 +100,14 @@ class _QuickConnectSection extends StatelessWidget {
       desktop: desktop,
       dnsOnly: dnsOnly,
       statistics: statistics,
-      pendingChanges: pendingChanges,
+      pendingChanges: pendingChanges ?? (protectionState.slowConnectionVisible &&
+              presentation.discMotionBusy && protectionState.runtimeNotice != null
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+              child: Semantics(liveRegion: true, child: Text(protectionState.runtimeNotice!,
+                  style: ui.pokrovTextStyle(context, ui.PokrovText.body))),
+            )
+          : null),
       showErrorCard: !settingsFailed,
       locations: locations,
       locationsOpen: locationsOpen,

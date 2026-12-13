@@ -132,18 +132,23 @@ void main() {
   });
 
   testWidgets('home stays readable at 200% text', (tester) async {
-    await _pump(tester, Stack(children: [
-      HomeScreen(
+    await _pump(tester, Column(children: [
+      Expanded(child: HomeScreen(
         data: HomeViewData(phase: ConnectionPhase.off, tiles: _tiles(), autoWhitelistEnabled: true),
         onToggle: _noop, onOpenStatus: _noop, onOpenAccess: _noop, onEditTiles: _noop,
         onAutoWhitelistChanged: (_) {},
-      ),
-      Align(alignment: Alignment.bottomCenter, child: PokrovTabBar(current: PokrovTab.protection, onSelect: (_) {})),
+      )),
+      PokrovTabBar(current: PokrovTab.protection, onSelect: (_) {}),
     ]), textScale: 2);
     expect(tester.takeException(), isNull);
     final label = find.descendant(of: find.byType(PokrovConnectButton), matching: find.text('Подключить'));
     expect(tester.renderObject<RenderParagraph>(label).didExceedMaxLines, isFalse,
       reason: 'the connect label must stay one word at 200% text');
+    await tester.scrollUntilVisible(find.text('Автоматический обход'), 230,
+        scrollable: find.descendant(of: find.byType(HomeScreen), matching: find.byType(Scrollable)).first);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(find.text('Автоматический обход')).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(PokrovTabBar)).dy));
     final checkbox = tester.renderObject<RenderParagraph>(find.text('Автоматический обход'));
     expect(checkbox.didExceedMaxLines, isFalse);
     for (final tab in ['Защита', 'Доступ', 'Помощь', 'Настройки']) {

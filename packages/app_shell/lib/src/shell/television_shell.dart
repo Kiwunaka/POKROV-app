@@ -235,6 +235,7 @@ class _TvShellState extends State<_TvShell> {
 
   String _caption() {
     if (manager._restoringSettings) return 'Возвращаем рабочие настройки…';
+    if (manager._connectionDelay case final message?) return message;
     if (manager._applyingSettings) return 'Применяем настройки…';
     if (manager.hasPendingSettings) return 'Изменения не применены.';
     if (manager._settingsFailed) return '${manager._settingsFailureTitle}. ${manager._settingsFailureHint}';

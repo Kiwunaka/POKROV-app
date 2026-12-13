@@ -81,7 +81,7 @@ class HomeScreen extends StatelessWidget {
       bottom: false,
       child: ListView(
         key: const PageStorageKey('mobile-connection'),
-        padding: const EdgeInsets.fromLTRB(14, 4, 14, 112),
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
         children: [
           _Header(accessBadge: data.accessBadge, onAccess: onOpenAccess, onNotifications: onNotifications, unread: data.notificationsUnread),
           const SizedBox(height: 8),
