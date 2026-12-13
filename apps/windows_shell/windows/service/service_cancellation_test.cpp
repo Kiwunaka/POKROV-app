@@ -22,6 +22,31 @@ bool StopWindowsLocalDpiChild(HANDLE& job, HANDLE& process);
 
 class RuntimeDispatcherRetryTestAccess {
  public:
+  static RuntimeResult ReadDuringMaintenance(RuntimeDispatcher& dispatcher, const Frame& request) {
+    auto owner = std::make_shared<RuntimeDispatcher::ActiveConnect>();
+    owner->local_dpi_owner = true;
+    owner->cleanup_attempted = true;
+    std::unique_lock<std::mutex> execution(dispatcher.execution_lock_);
+    {
+      std::lock_guard<std::mutex> state(dispatcher.state_lock_);
+      owner->local_dpi_maintenance_active = true;
+      dispatcher.active_connect_ = owner;
+    }
+    RuntimeResult result;
+    std::thread reader([&] {
+      result = dispatcher.Execute(request, nullptr, ::GetTickCount64() + 1000, nullptr);
+    });
+    ::Sleep(100);
+    {
+      std::lock_guard<std::mutex> state(dispatcher.state_lock_);
+      owner->local_dpi_maintenance_active = false;
+      execution.unlock();
+      dispatcher.watch_changed_.notify_all();
+    }
+    reader.join();
+    return result;
+  }
+
   static void HoldProof(RuntimeDispatcher& dispatcher, HANDLE entered, HANDLE job, HANDLE child,
                         std::atomic<bool>& cancelled, std::atomic<bool>& child_stopped) {
     auto owner = std::make_shared<RuntimeDispatcher::ActiveConnect>();
@@ -184,6 +209,7 @@ class CommitBarrier final : public ServiceEventSink {
 void TestRecoveryReadsDuringEgress(const std::wstring& root) {
   struct RecoveryReadCore final : FakeCore {
     int SmartAccessRuntimeControlVersion() const override { return 1; }
+    std::string ReadTunnelTraffic() override { return "1024;2048;1000"; }
     std::string ReadSmartAccessRestrictions() override { return R"({"entries":[]})"; }
     std::string ReadSmartAccessLeases() override { return R"({"lease_ids":[]})"; }
   };
@@ -213,6 +239,12 @@ void TestRecoveryReadsDuringEgress(const std::wstring& root) {
            "recovery read cancelled the active egress proof or lost its result to runtime_busy");
     finish_probe.join();
   }
+  check->released = generation + 10;
+  const Frame traffic{FrameKind::kRequest, Command::kReadTunnelTraffic, Status::kNone,
+                      NewId(), NewId(), NewId(), Now() + 1000, 0, ""};
+  const auto totals = RuntimeDispatcherRetryTestAccess::ReadDuringMaintenance(dispatcher, traffic);
+  Expect(totals.status == Status::kOk && totals.body == "1024;2048;1000",
+         "a brief maintenance check interrupted the live traffic chart");
 }
 
 void TestStopDuringLocalDpiProof(const std::wstring& root) {

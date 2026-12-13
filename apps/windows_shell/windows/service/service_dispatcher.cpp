@@ -166,23 +166,11 @@ void RuntimeDispatcher::WatchBoundConnect() {
     }
     if (watch_dpi || watch_telegram) {
         RefreshBoundNetwork(operation);
+        std::unique_lock<std::mutex> execution(execution_lock_, std::defer_lock);
         {
           std::lock_guard<std::mutex> state(state_lock_);
-          if (active_connect_ != operation || closing_) continue;
+          if (active_connect_ != operation || closing_ || !execution.try_lock()) continue;
           operation->local_dpi_maintenance_active = watch_dpi;
-        }
-        std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
-        if (!execution.owns_lock()) {
-          std::lock_guard<std::mutex> state(state_lock_);
-          operation->local_dpi_maintenance_active = false;
-          continue;
-        }
-        {
-          std::lock_guard<std::mutex> state(state_lock_);
-          if (active_connect_ != operation || closing_) {
-            operation->local_dpi_maintenance_active = false;
-            continue;
-          }
         }
         const bool had_dpi = runtime_->HasWindowsLocalDpi();
         if (watch_telegram) runtime_->MaintainTelegramWS([operation] {
@@ -220,6 +208,8 @@ void RuntimeDispatcher::WatchBoundConnect() {
           RetireConnect();
           watch_bound = false;
         }
+        execution.unlock();
+        if (watch_dpi) watch_changed_.notify_all();
     }
     if (!watch_bound) {
       CheckRunningEgress();
@@ -282,6 +272,25 @@ void RuntimeDispatcher::CheckRunningEgress() {
   egress_traffic_ = nullptr;
   egress_check_cancelled_.reset();
   watch_changed_.notify_all();
+}
+
+// The helper's regular health check can stop an expired tunnel. Join that
+// check for at most part of a sample period, then read the current Core.
+// Never queue behind a user connection change or cancel maintenance.
+void RuntimeDispatcher::WaitForMaintenance(std::unique_lock<std::mutex>& execution, ULONGLONG deadline) {
+  if (execution.owns_lock()) return;
+  std::unique_lock<std::mutex> state(state_lock_);
+  const auto owner = active_connect_;
+  const auto now = ::GetTickCount64();
+  if (!owner || !owner->local_dpi_maintenance_active || closing_ || now >= deadline) return;
+  const auto budget = (std::min)(deadline - now, ULONGLONG{650});
+  watch_changed_.wait_for(state, std::chrono::milliseconds(budget), [&] {
+    return closing_ || owner != active_connect_ || !owner->local_dpi_maintenance_active;
+  });
+  if (!closing_ && active_connect_ == owner && !owner->local_dpi_maintenance_active &&
+      ::GetTickCount64() < deadline) {
+    (void)execution.try_lock();
+  }
 }
 
 // Readers that require the final verified state may join a periodic check.
@@ -355,6 +364,7 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
                                          ULONGLONG deadline, HANDLE client_pipe) {
   if (request.command == Command::kReadTunnelTraffic) {
     std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
+    WaitForMaintenance(execution, deadline);
     std::unique_lock<std::mutex> state(state_lock_, std::defer_lock);
     CoreRuntime* core = nullptr;
     if (execution.owns_lock()) {
@@ -464,6 +474,10 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
   std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
   const bool control_read = request.command == Command::kReadSmartAccessRestrictions ||
                             request.command == Command::kReadSmartAccessLeases;
+  if (control_read || request.command == Command::kAcknowledgeSmartAccessRestrictions ||
+      request.command == Command::kReplaceManagedProfile) {
+    WaitForMaintenance(execution, deadline);
+  }
   if (!execution.owns_lock() && control_read) {
     WaitForEgressRead(execution, deadline);
   } else if (!execution.owns_lock()) {

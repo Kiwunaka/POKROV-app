@@ -102,6 +102,7 @@ class RuntimeDispatcher {
   void WatchBoundConnect();
   void CheckRunningEgress();
   void WaitForEgressRead(std::unique_lock<std::mutex>& execution, ULONGLONG deadline);
+  void WaitForMaintenance(std::unique_lock<std::mutex>& execution, ULONGLONG deadline);
   void RefreshBoundNetwork(const std::shared_ptr<ActiveConnect>& operation);
   RuntimeResult ProjectBoundState(RuntimeResult result);  // state_lock_ held
   RuntimeHost* runtime_;
