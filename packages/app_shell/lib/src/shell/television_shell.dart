@@ -237,11 +237,7 @@ class _TvShellState extends State<_TvShell> {
     if (manager._restoringSettings) return 'Возвращаем рабочие настройки…';
     if (manager._applyingSettings) return 'Применяем настройки…';
     if (manager.hasPendingSettings) return 'Изменения не применены.';
-    if (manager._settingsFailed) {
-      return status.isVerified
-          ? 'Не все изменения применены. Проверь настройки.'
-          : manager._connectionFailureMessage ?? 'Не удалось подтвердить новый маршрут. Повтори подключение.';
-    }
+    if (manager._settingsFailed) return '${manager._settingsFailureTitle}. ${manager._settingsFailureHint}';
     if (expired && !running) return 'Продли доступ на телефоне, чтобы снова подключить VPN.';
     if (shell._firstSessionCoordinator.vpnPermissionDenied && !running) {
       return 'Нажми «Разрешить» и подтверди запрос на телевизоре.';
@@ -311,7 +307,7 @@ class _TvShellState extends State<_TvShell> {
       _TvAction('country', 'Страна', Icons.public_rounded, () => _open(_TvPage.countries),
           detail: shell._homeLocationLabel),
       _TvAction('settings', 'Настройки', Icons.settings_outlined, () => _open(_TvPage.settings),
-          detail: hasChanges ? 'Есть изменения' : _routeModeShortLabel(shell._selectedRouteMode)),
+          detail: hasChanges ? 'Есть изменения' : manager._routeCaption),
       _TvAction('access', 'Доступ', Icons.key_rounded, () => _open(_TvPage.access), detail: expiry),
       _TvAction('help', 'Помощь', Icons.support_outlined, () => _open(_TvPage.help),
           detail: 'Проверка соединения'),

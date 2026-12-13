@@ -50,9 +50,10 @@ extension on _PokrovSeedShellState {
         ? _locationLabelForNodeCode(_activeNodeCode,
             variantId: _activeVariantId)
         : '';
+    final mode = _connectionManager._displayedRoute;
     final scope =
-        !_managedProfileDirty && _selectedRouteMode != RouteMode.fullTunnel
-            ? _routeModeShortLabel(_selectedRouteMode)
+        (!_managedProfileDirty || _connectionManager.previousSettingsActive) && mode != null && mode != RouteMode.fullTunnel
+            ? _routeModeShortLabel(mode)
             : null;
     if (helper == null && confirmed == null && location.isEmpty) {
       return _ConnectionPath('Выход через VPN подтверждён',

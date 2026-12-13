@@ -124,13 +124,73 @@ extension ConnectionChanges on ConnectionManager {
     _restoringSettings = false;
     _pendingSettings = null;
     _workingSettings = null;
+    _verifiedPreviousDigest = null;
     _settingsFailed = false;
     _applyingSettings = false;
   }
 
-  void _rememberWorking() {
+  String? get _verifiedSettingsIdentity {
+    final snapshot = _runtimeSnapshot;
+    if (snapshot == null || _runtimeBusy || _accessDenialPending ||
+        _cachedProfileFallbackGate.authorizationDenied || !_isConnectionProven(snapshot) ||
+        snapshot.connectionPending || snapshot.lastFailureKind != null) return null;
+    final origin = switch (_appContext.hostPlatform) {
+      HostPlatform.windows => _windowsServiceProfileIdentityOrigin,
+      HostPlatform.android => 'android_private_stage_request_sha256',
+      _ => null,
+    };
+    if (origin == null || snapshot.profileIdentityOrigin != origin) return null;
+    return snapshot.effectiveProfileDigest;
+  }
+
+  bool get previousSettingsActive => _settingsFailed && _workingSettings != null &&
+      _verifiedPreviousDigest != null && _verifiedPreviousDigest == _verifiedSettingsIdentity;
+
+  RouteMode? get _displayedRoute {
+    if (previousSettingsActive) return _workingSettings!.mode;
+    if (_settingsFailed && _runtimeSnapshot?.phase == RuntimePhase.running) return null;
+    return _selectedRouteMode;
+  }
+
+  String get _routeCaption => _displayedRoute == null
+      ? 'Маршрут не подтверждён' : _routeModeShortLabel(_displayedRoute!);
+
+  String get _settingsFailureTitle {
+    if (previousSettingsActive) return 'Пока действуют прежние настройки';
+    if (presentation.isVerified) return 'VPN подключён. Не все изменения применены';
+    if (_runtimeSnapshot?.phase == RuntimePhase.running) return 'Не удалось подтвердить подключение';
+    return 'Настройки сохранены. VPN не подключён';
+  }
+
+  String get _settingsFailureHint => switch (_handoffIssue) {
+    'API-011' => 'Сервер ещё готовит подключение. Попробуй чуть позже.',
+    'catalog_unavailable' => 'Не удалось обновить список серверов. Проверь интернет и повтори попытку.',
+    'request_timeout' => 'Сервер не ответил вовремя. Попробуй ещё раз.',
+    'protected_handoff_unavailable' => 'Не удалось безопасно переключить соединение. Попробуй ещё раз.',
+    _ => 'Попробуй ещё раз или выбери другой сервер.',
+  };
+
+  String? _rememberWorking() {
     if (!_managedProfileDirty && presentation.isVerified && !_runtimeBusy && !_settingsFailed) {
       _workingSettings = _savedSettings;
+      return _verifiedSettingsIdentity;
+    }
+    return previousSettingsActive ? _verifiedPreviousDigest : null;
+  }
+
+  // Only a new host observation can establish that the exact original
+  // profile survived. Never treat it as acceptance of the proposed settings.
+  Future<void> _checkPreviousProfile(String? digest, int command) async {
+    if (digest == null || !_settingsFailed || _runtimeSnapshot?.phase != RuntimePhase.running) return;
+    final owner = _settingsOwner;
+    try {
+      await readSnapshot();
+    } on Object {
+      return;
+    }
+    if (!_disposed && owner == _settingsOwner && command == _settingsCommand &&
+        _settingsFailed && digest == _verifiedSettingsIdentity) {
+      _update(() => _verifiedPreviousDigest = digest);
     }
   }
 
@@ -190,7 +250,7 @@ extension ConnectionChanges on ConnectionManager {
       _stage(next);
       return;
     }
-    _rememberWorking();
+    final original = _rememberWorking();
     final owner = _settingsOwner;
     final command = ++_settingsCommand;
     final wasConnected = _runtimeSnapshot?.phase == RuntimePhase.running;
@@ -198,7 +258,11 @@ extension ConnectionChanges on ConnectionManager {
     await select();
     if (_disposed || owner != _settingsOwner || command != _settingsCommand || before.sameAs(_savedSettings))
       return;
-    _update(() => _settingsFailed = wasConnected && (_managedProfileDirty || !presentation.isVerified));
+    _update(() {
+      _verifiedPreviousDigest = null;
+      _settingsFailed = wasConnected && (_managedProfileDirty || !presentation.isVerified);
+    });
+    await _checkPreviousProfile(original, command);
   }
 
   Future<void> chooseCountry(String code) =>
@@ -275,7 +339,7 @@ extension ConnectionChanges on ConnectionManager {
     final owner = _settingsOwner;
     final command = ++_settingsCommand;
     bool current() => !_disposed && _settingsOwner == owner && command == _settingsCommand;
-    _rememberWorking();
+    final original = _rememberWorking();
     final previous = _savedSettings;
     final wasConnected = _runtimeSnapshot?.phase == RuntimePhase.running;
     _update(() {
@@ -315,6 +379,7 @@ extension ConnectionChanges on ConnectionManager {
         markUserProfileChange();
         _pendingSettings = null;
         _settingsFailed = false;
+        _verifiedPreviousDigest = null;
         _startAndroidNetworkPolicyObservation();
       });
       if (!listEquals(previous.apps, next.apps)) _recordAndroidSelectedAppCount();
@@ -342,6 +407,7 @@ extension ConnectionChanges on ConnectionManager {
         _settingsFailed = !verified;
         if (verified) _workingSettings = _savedSettings;
       });
+      if (!verified) await _checkPreviousProfile(original, command);
       return verified;
     } finally {
       if (!_disposed && owner == _settingsOwner)
@@ -487,17 +553,13 @@ extension _SettingsPresentation on _PokrovSeedShellState {
     final running = _runtimeSnapshot?.phase == RuntimePhase.running;
     final busy = applying || _runtimeBusy || _nodePreferenceBusy || _warpPolicyBusy;
     final saved = manager._savedSettings;
-    final changes = _compareSettings(failed && working != null && draft == null ? working : saved, draft ?? saved);
+    final changes = _compareSettings((failed || applying) && working != null && draft == null ? working : saved, draft ?? saved);
     final restore = manager.canRestoreWorkingSettings;
     final heading = manager._restoringSettings
         ? 'Восстанавливаем соединение…'
         : applying
             ? 'Применяем настройки…'
-            : failed && manager.presentation.isVerified
-                ? 'VPN подключён. Не все изменения применены'
-                : failed
-                    ? 'Настройки сохранены. VPN не подтвердил подключение'
-                    : 'Изменения не применены';
+            : failed && draft == null ? manager._settingsFailureTitle : 'Изменения не применены';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: ui.PokrovCard(
@@ -505,17 +567,20 @@ extension _SettingsPresentation on _PokrovSeedShellState {
         borderColor: failed ? ui.PokrovColors.warnDot : ui.PokrovColors.accent,
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          Text(heading, style: ui.pokrovTextStyle(context, ui.PokrovText.rowTitle)),
+          Semantics(liveRegion: true, child: Text(heading, style: ui.pokrovTextStyle(context, ui.PokrovText.rowTitle))),
           for (final change in changes)
             Padding(padding: const EdgeInsets.only(top: 5), child: _changeLine(change)),
-          if (manager.presentation.isVerified && !applying) ...[
+          if (failed && draft == null && !applying) ...[
+            const SizedBox(height: 6),
+            Text(manager._settingsFailureHint, style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
+          ] else if (manager.presentation.isVerified && !applying) ...[
             const SizedBox(height: 6),
             Text('Связь может ненадолго прерваться.', style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
           ],
           const SizedBox(height: 10),
-          if (applying && manager._restoringSettings)
-            const LinearProgressIndicator()
-          else if (draft != null || running || applying)
+          if (applying)
+            const Padding(padding: EdgeInsets.symmetric(vertical: 20), child: LinearProgressIndicator())
+          else if (draft != null || running)
             FilledButton(
               key: ValueKey(sheet != null
                   ? 'profile-local-dpi-apply'
@@ -530,13 +595,13 @@ extension _SettingsPresentation on _PokrovSeedShellState {
                       if (ok && sheet != null && sheet.mounted && !manager.hasPendingSettings)
                         Navigator.of(sheet).pop();
                     },
-              child: Text(applying ? 'Применяем…' : failed && draft == null && !manager.presentation.isVerified
+              child: Text(failed && draft == null && !manager.presentation.isVerified
                   ? 'Подключить' : running ? 'Применить и переподключить' : 'Сохранить настройки',
                   textAlign: TextAlign.center),
             ),
-          if (draft != null)
-            TextButton(onPressed: applying ? null : manager.discardSettings, child: const Text('Отменить изменения'))
-          else if (failed) ...[
+          if (!applying && draft != null)
+            TextButton(onPressed: manager.discardSettings, child: const Text('Отменить изменения'))
+          else if (!applying && failed) ...[
             if (restore)
               TextButton(
                   onPressed: busy ? null : () => _confirmWorkingSettings(working!),
@@ -553,6 +618,13 @@ extension _SettingsPresentation on _PokrovSeedShellState {
             if (!manager.presentation.isVerified)
               TextButton(
                   onPressed: busy ? null : _openProtectionCenter, child: const Text('Проверить соединение')),
+            if (manager._handoffIssue case final issue?)
+              ExpansionTile(
+                title: Text('Код для поддержки', style: ui.pokrovTextStyle(context, ui.PokrovText.caption)),
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 10),
+                children: [SelectableText(issue)],
+              ),
           ],
         ]),
       ),

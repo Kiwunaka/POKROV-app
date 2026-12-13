@@ -8022,6 +8022,30 @@ void main() {
     expect(runtime.handoffCalls, 2);
   });
 
+  test('a rejected settings change keeps only the freshly verified previous route on screen', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows)..profileDigest = 'a' * 64;
+    final account = _Bootstrapper();
+    final manager = _manager(runtime, account,
+        authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+    addTearDown(manager.dispose);
+    manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+      firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.fullTunnel), const {});
+    await manager.connect();
+    expect(manager.presentation.isVerified, isTrue);
+    manager.stageRoute(RouteMode.allExceptRu);
+    account.failure = const BootstrapFailure('test offline');
+    expect(await manager.applyPendingSettings(), isFalse);
+    expect(runtime.handoffCalls, 0);
+    expect(manager.presentation.isVerified, isTrue);
+    expect(manager.presentation.primaryActionLabel, 'Отключить');
+    expect(manager.status.routes.profileDirty, isTrue);
+    expect(manager.canRestoreWorkingSettings, isTrue);
+    runtime.profileDigest = 'b' * 64;
+    await manager.readSnapshot();
+    expect(manager.presentation.isVerified, isFalse, reason: 'a different profile cannot inherit that proof');
+    expect(runtime.calls, isNot(contains('disconnect')));
+  });
+
   test('connection draft restores only a verified selection for the current account', () async {
     final runtime = _Runtime();
     final store = _ExperienceStore();

@@ -113,6 +113,7 @@ class ConnectionManager extends ChangeNotifier {
   final trafficSession = TunnelSession();
   _VpnSettings? _pendingSettings;
   _VpnSettings? _workingSettings;
+  String? _verifiedPreviousDigest;
   bool _applyingSettings = false;
   bool _settingsFailed = false;
   int _settingsCommand = 0;
@@ -884,6 +885,7 @@ class ConnectionManager extends ChangeNotifier {
   }
   Future<void> disconnect() {
     _settingsFailed = false;
+    _verifiedPreviousDigest = null;
     _settingsCommand++;
     _suppressAutomaticAndroidNetwork();
     return _replaceCommand(() async {
@@ -1515,7 +1517,7 @@ class ConnectionManager extends ChangeNotifier {
         message,
         tone: PokrovSnackTone.success,
       );
-    } else {
+    } else if (!_applyingSettings && _workingSettings?.sameLocation(_savedSettings) != false) {
       _notify(
         presentation.isVerified
             ? 'VPN подключён. Не все изменения применены.'
@@ -5749,13 +5751,16 @@ class ConnectionManager extends ChangeNotifier {
         _connectionExperience,
         primaryConnectEnabled: _canPrimaryConnect(_runtimeSnapshot),
         canCancelConnect: canCancel,
-        retainsProtection: retainsProtection,
+        // A failed proposal may still own the recovery machinery while the
+        // host proves the previous tunnel. Do not release that ownership.
+        retainsProtection: retainsProtection && !previousSettingsActive,
         canResumeProtection: _canResumeWindowsGuard,
       );
 
   void _finalizeProvenConnection(RuntimeSnapshot snapshot) {
     if (_isConnectionProven(snapshot) && !_managedProfileDirty) {
       _workingSettings = _savedSettings;
+      _verifiedPreviousDigest = null;
       _settingsFailed = false;
     }
     if (_runtimeStatsSnapshotAttempt == _connectionAttemptNumber && _isConnectionProven(snapshot)) {
@@ -6552,7 +6557,7 @@ class ConnectionManager extends ChangeNotifier {
       }
     } on ConnectionOperationSuperseded {
       return;
-    } on Object catch (error) {
+    } on Object catch (error, stack) {
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
       final offlineMessage = error is TimeoutException || error is BootstrapFailure &&
           error.operationalErrorCode != 'API-011' && _isTransientProfileFailure(error)
@@ -6561,7 +6566,7 @@ class ConnectionManager extends ChangeNotifier {
       terminalCode = error is BootstrapFailure ? error.operationalErrorCode
           : _runtimeSnapshot?.lastFailureKind ?? 'connect_unexpected';
       _handoffIssue = _connectionPlatformFailureCode(error) ?? switch (error) {
-        BootstrapFailure() => error.operationalErrorCode,
+        BootstrapFailure() when KnownOperationalErrorCodes.contains(error.operationalErrorCode) => error.operationalErrorCode,
         RoutingCatalogFailure() when const {
           'smart_access_recovery_requires_stopped_runtime', 'smart_access_native_recovery_required',
           'smart_access_stage_revoked', 'smart_access_native_recovery_unsupported',
@@ -6573,6 +6578,12 @@ class ConnectionManager extends ChangeNotifier {
         TimeoutException() => 'request_timeout',
         _ => 'connect_unexpected',
       };
+      _recordProtectionEvent(
+        kind: 'connect_unexpected_switch',
+        title: 'Не удалось переключить соединение',
+        detail: _unexpectedConnectionDiagnostic('settings_apply', error, stack),
+        tone: PokrovProtectionEventTone.warning,
+      );
       if (_protectedHandoffActive && _appContext.hostPlatform == HostPlatform.windows &&
           error is PlatformException && error.code == 'smart_access_restriction_ack_unconfirmed') {
         _recordProtectionEvent(

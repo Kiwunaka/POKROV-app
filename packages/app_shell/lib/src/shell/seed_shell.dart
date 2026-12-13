@@ -4224,11 +4224,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       if (!_connectionPresentation.isVerified) {
         return 'Локация проверяется';
       }
-      if (_connectionManager.materialCandidate?.warpMode == 'warp_direct') {
+      final exitMode = _connectionManager.previousSettingsActive
+          ? _connectionManager._activeHelperPath?.mode : _connectionManager.materialCandidate?.warpMode;
+      if (exitMode == 'warp_direct') {
         return 'WARP · бесплатный · страна выхода неизвестна';
       }
-      if (_connectionManager.materialCandidate?.warpMode ==
-          'warp_over_proxy') {
+      if (exitMode == 'warp_over_proxy') {
         return 'WARP · страна выхода неизвестна';
       }
       if (activeCode.isEmpty) {
@@ -4351,7 +4352,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final selectedCountry = connectionPresentation.isVerified
         ? _locationsCatalog?.countries.where((country) => country.cities.any((city) =>
             city.code == _activeNodeCode)).firstOrNull?.code ??
-            _connectionManager.materialCandidate?.countryCode ?? ''
+            (_connectionManager.previousSettingsActive
+                ? _connectionManager._workingSettings!.profile.preferredCountryCode
+                : _connectionManager.materialCandidate?.countryCode ?? '')
         : chosenCountry;
     if (_television case final platform?) {
       return _TvViewport(
@@ -4399,7 +4402,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             locations: _desktop ? sectionBuilders[SeedTab.locations.index](context) : null,
             locationsOpen: _selectedIndex == SeedTab.locations.index && _pageReturnIndex == 0,
             countryCode: selectedCountry,
-            routeLabel: _routeModeShortLabel(_selectedRouteMode),
+            routeLabel: _connectionManager._routeCaption,
             tiles: _homeTileViews(context, selectedCountry),
             onEditTiles: () => _openHomeTilesSheet(context),
             autoWhitelistEnabled: supportsWhitelist ? draft.profile.autoWhitelistEnabled : null,

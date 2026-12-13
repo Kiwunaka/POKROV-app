@@ -127,7 +127,8 @@ class QuickCountries extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final available = {for (final c in data.countries) if (c.available) c.code: c};
-    final codes = {...recent.where(available.containsKey), ...available.keys}.take(3);
+    // Recent picks decide membership, never move the clicked row under the pointer.
+    final visible = {...recent.where(available.containsKey), ...available.keys}.take(3).toSet();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(child: Text('Страна', style: pokrovTextStyle(context, PokrovText.heading),
@@ -136,7 +137,7 @@ class QuickCountries extends StatelessWidget {
           mainAxisSize: MainAxisSize.min, children: [Text('Все страны'), Icon(Icons.chevron_right_rounded, size: 20)])),
       ]),
       _CountryRow(selected: data.selectedCode == null, onTap: onAuto),
-      for (final code in codes)
+      for (final code in available.keys.where(visible.contains))
         _CountryRow(country: available[code], selected: data.selectedCode == code,
           onTap: onSelect == null ? null : () => onSelect!(code)),
       const SizedBox(height: 8),
@@ -252,6 +253,12 @@ class _CountryRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = country;
     final ping = c?.pingMs;
+    final connected = c != null && c.servers.any((server) => server.connected);
+    final caption = [
+      if (c == null) 'POKROV выберет страну',
+      if (connected) 'Сейчас подключено',
+      if (c != null && !c.available) 'Недоступна' else if (ping != null) '$ping мс',
+    ].join(' · ');
     return Semantics(
       key: ValueKey(c == null ? 'quick-auto' : 'locations-country-${c.code}'),
       selected: selected, button: true, enabled: onTap != null,
@@ -268,9 +275,7 @@ class _CountryRow extends StatelessWidget {
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(c?.name ?? 'Авто', style: TextStyle(fontSize: 16,
                 fontWeight: selected ? FontWeight.w800 : FontWeight.w600)),
-              if (c == null || !c.available || ping != null)
-                Text(c == null ? 'POKROV выберет страну' : !c.available ? 'Недоступна' : '$ping мс',
-                  style: pokrovTextStyle(context, PokrovText.caption)),
+              if (caption.isNotEmpty) Text(caption, style: pokrovTextStyle(context, PokrovText.caption)),
             ])),
             if (selected) Icon(Icons.check_rounded, color: pokrovColor(context, PokrovColors.accent), size: 20),
           ]),

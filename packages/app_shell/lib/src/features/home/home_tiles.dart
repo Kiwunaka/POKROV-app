@@ -43,6 +43,7 @@ extension _HomeTiles on _PokrovSeedShellState {
   List<ui.HomeTile> _homeTileViews(BuildContext context, String selectedCountry) {
     final country = selectedCountry.trim();
     final location = _homeLocationLabel.split(' · ').first;
+    final active = _connectionManager.previousSettingsActive ? _connectionManager._workingSettings : null;
     ui.HomeTile tile(String id, String value, VoidCallback onTap, {bool? toggled}) {
       final title = _tileTitle(id);
       final icon = _homeTileOptions[id]!.$3;
@@ -52,8 +53,9 @@ extension _HomeTiles on _PokrovSeedShellState {
       for (final id in _shownHomeTileIds) switch (id) {
         'country' => tile(id, country.isNotEmpty ? _locationCountryDisplayName(country, country)
             : _connectionPresentation.isVerified ? 'Авто · $location' : 'Авто', () => _selectTab(SeedTab.locations)),
-        'route' => tile(id, _routeModeShortLabel(_selectedRouteMode), _openRulesPage),
-        'bypass' => tile(id, _clientExperience.routingPreferences.localDpiEnabled ? 'Включён' : 'Выключен', _openLocalDpiControl),
+        'route' => tile(id, _connectionManager._routeCaption, _openRulesPage),
+        'bypass' => tile(id, _connectionManager._displayedRoute == null ? 'Проверяем настройки' :
+            (active?.routing ?? _clientExperience.routingPreferences).localDpiEnabled ? 'Включён' : 'Выключен', _openLocalDpiControl),
         'warp' => tile(id, _connectionManager._editing.warp ? 'Выбран запасной путь' : 'Если сайты не открываются', () {
             if (_managedWarpPolicy.canOfferRuntime && !_warpPolicyBusy) {
               unawaited(_setWarpRuntimeConsent(!_connectionManager._editing.warp));
