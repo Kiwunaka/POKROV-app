@@ -66,7 +66,11 @@ class SmartAccessRuntimeStore {
 
   Future<T> _serialize<T>(Future<T> Function() operation) {
     final next = (_queues[_key] ?? Future<void>.value()).then((_) => operation());
-    _queues[_key] = next.then<void>((_) {}, onError: (Object _) {});
+    final tail = next.then<void>((_) {}, onError: (Object _) {});
+    _queues[_key] = tail;
+    tail.then((_) {
+      if (identical(_queues[_key], tail)) _queues.remove(_key);
+    });
     return next;
   }
 

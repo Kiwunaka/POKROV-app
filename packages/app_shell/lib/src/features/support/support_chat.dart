@@ -9,11 +9,14 @@ class _SupportChatScreen extends StatefulWidget {
     required this.extraDiagnostics,
     required this.supportTicketService,
     required this.observability,
-    required this.askAssistant,
+    required this.showDiagnostics,
+    required this.onHistory,
+    required this.onNewQuestion,
     required this.onOpenHandoff,
     required this.promoSlot,
     required this.onPromoEvent,
     this.initialTicketId,
+    this.incidentId,
     this.diagnosticsReport,
     this.initialQuestion,
     this.startWithHuman = false,
@@ -27,20 +30,18 @@ class _SupportChatScreen extends StatefulWidget {
   final Map<String, Object?> extraDiagnostics;
   final SupportTicketService supportTicketService;
   final int? initialTicketId;
+  final String? incidentId;
   final PokrovDiagnosticsReport? diagnosticsReport;
 
-  /// A topic picked on the Help tab, asked as the first question.
+  /// A prefilled draft. Opening a topic never submits it.
   final String? initialQuestion;
   final bool startWithHuman;
   final bool openFeedback;
   final PokrovClientObservability? observability;
 
-  /// Knowledge-base question -> answer lane for the AI assistant sheet.
-  /// `null` hides the entry point (no client data service available).
-  final Future<ClientSupportAssistantReply> Function(
-    String message,
-    String? assistantSessionId,
-  )? askAssistant;
+  final bool showDiagnostics;
+  final VoidCallback onHistory;
+  final VoidCallback onNewQuestion;
   final void Function(String label, String value) onOpenHandoff;
   final AppFirstPromoSlot? promoSlot;
   final void Function(AppFirstPromoSlot slot, String eventName) onPromoEvent;
@@ -57,7 +58,8 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
   late final SupportConversationController _conversation;
   bool _attachDiagnosticsToNextMessage = false;
   bool _sendingBundle = false;
-  late bool _humanMode = widget.initialTicketId != null || widget.askAssistant == null || widget.startWithHuman;
+  bool _reviewing = false;
+  String? _handoffDraft;
 
   @override
   void initState() {
@@ -68,6 +70,8 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
       service: widget.supportTicketService,
       hostPlatform: widget.appContext.hostPlatform,
       initialTicketId: widget.initialTicketId,
+      incidentId: widget.incidentId,
+      startWithHuman: widget.startWithHuman,
       foreground:
           lifecycleState == null || lifecycleState == AppLifecycleState.resumed,
       onMessagesChanged: _scrollToLatestMessage,
@@ -76,12 +80,17 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
         _attachDiagnosticsToNextMessage = false;
       },
     )..addListener(_onConversationChanged);
-    _composer = TextEditingController(text: _humanMode ? widget.initialQuestion : null);
+    _composer = TextEditingController(text: widget.initialQuestion);
     _composerFocusNode = FocusNode(debugLabel: 'support-composer');
     _messageListController = ScrollController(
       debugLabel: 'support-message-list',
     );
     unawaited(_conversation.loadInitialThread());
+    if (widget.showDiagnostics) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showDiagnosticsPreview();
+      });
+    }
     if (widget.openFeedback) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_openFeedbackForm());
@@ -207,51 +216,89 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
     return 'Не включен';
   }
 
-  void _prepareOperatorDraft(String question) {
-    if (_composer.text.trim().isEmpty && question.isNotEmpty) {
-      _composer.value = TextEditingValue(text: question, selection: TextSelection.collapsed(offset: question.length));
-    }
-    if (!_humanMode) setState(() => _humanMode = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _composerFocusNode.requestFocus();
-    });
+  Future<void> _reviewAssistantDiagnostics() async {
+    final report = widget.diagnosticsReport;
+    final checks = [
+      for (final item in report?.evidence ?? const <PokrovDiagnosticEvidence>[])
+        if (const {'tunnel', 'routes', 'dns', 'egress'}.contains(item.key)) item,
+    ];
+    final state = switch (report?.summaryKey) {
+      PokrovDiagnosticMessageKey.verified => 'connected',
+      PokrovDiagnosticMessageKey.checking => 'connecting',
+      PokrovDiagnosticMessageKey.attention || PokrovDiagnosticMessageKey.blocked => 'failed',
+      _ => 'disconnected',
+    };
+    final question = _composer.text.trim();
+    final body = question.isEmpty ? 'Что проверить по результатам диагностики?' : question;
+    final send = await showModalBottomSheet<bool>(
+      context: context, showDragHandle: true, isScrollControlled: true, useSafeArea: true,
+      builder: (context) => SafeArea(child: SingleChildScrollView(
+        key: const ValueKey('assistant-diagnostics-preview'),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Что увидит помощник', style: ui.pokrovTextStyle(context, ui.PokrovText.heading)),
+          const SizedBox(height: 12),
+          Text(body),
+          const SizedBox(height: 12),
+          ui.PokrovCard(padding: const EdgeInsets.all(14), child: Column(children: [
+            _KeyValueLine(label: 'Система', value: widget.appContext.hostPlatform.label),
+            _KeyValueLine(label: 'Версия', value: '$pokrovClientVersion ($pokrovClientBuildNumber)'),
+            _KeyValueLine(label: 'Маршрут', value: _routeModeShortLabel(widget.selectedRouteMode)),
+            _KeyValueLine(label: 'Статус VPN', value: switch (state) {
+              'connected' => 'Подключён', 'connecting' => 'Проверяем',
+              'failed' => 'Ошибка', _ => 'Отключён',
+            }),
+            for (final item in checks) _KeyValueLine(
+              label: item.key == 'dns' ? 'Адреса сайтов' : item.label, value: switch (item.state) {
+                PokrovDiagnosticEvidenceState.confirmed => 'Работает',
+                PokrovDiagnosticEvidenceState.attention => 'Нужна проверка',
+                PokrovDiagnosticEvidenceState.pending => 'Проверяем',
+                PokrovDiagnosticEvidenceState.unknown => 'Не проверено',
+              }),
+            if (report?.errorCode case final code?) _KeyValueLine(label: 'Код ошибки', value: code),
+          ])),
+          const SizedBox(height: 12),
+          const Text('В сводке нет истории посещений, содержимого трафика и ключей доступа. Специалисту она не передаётся.'),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Отправить помощнику')),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Продолжить без диагностики')),
+        ]))),
+    );
+    if (send != true || !mounted || !_conversation.assistantOnly) return;
+    await _conversation.send(text: body, routeMode: widget.selectedRouteMode, statusLabel: state,
+      attachDiagnostics: true, diagnostics: {
+        if (report?.errorCode case final code?) 'error_code': code,
+        for (final item in checks) '${item.key == 'routes' ? 'uplink' : item.key}_health': item.state.name,
+      });
   }
 
-  Future<void> _openAssistantSheet() async {
-    final askAssistant = widget.askAssistant;
-    if (askAssistant == null) {
-      return;
-    }
-    PokrovHaptics.tap();
-    String? draft;
-    var diagnosticsRequested = false;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
-      builder: (sheetContext) {
-        return _AssistantChatSheet(
-          askAssistant: askAssistant,
-          onEscalate: (question) {
-            draft = question;
-            Navigator.of(sheetContext).maybePop();
-          },
-          onAttachDiagnostics: (question) {
-            draft = question;
-            diagnosticsRequested = true;
-            Navigator.of(sheetContext).maybePop();
-          },
-        );
-      },
-    );
-    if (!mounted) {
-      return;
-    }
-    if (diagnosticsRequested) {
-      _showDiagnosticsPreview(draft ?? '');
-    } else if (draft != null) {
-      _prepareOperatorDraft(draft!);
+  Future<void> _reviewHandoff() async {
+    if (_reviewing || !_conversation.canSubmit) return;
+    _reviewing = true;
+    try {
+      final summary = _conversation.ticketId == null ? null : await _conversation.summary();
+      if (!mounted) return;
+      final original = _composer.text;
+      final draft = _handoffDraft ?? [
+        if (summary != null) summary.summary,
+        if (_composer.text.trim().isNotEmpty) _composer.text.trim(),
+      ].join('\n');
+      final text = await showModalBottomSheet<String>(
+        context: context, showDragHandle: true, isScrollControlled: true, useSafeArea: true,
+        builder: (context) => _HandoffReview(initial: draft),
+      );
+      if (!mounted || text == null) return;
+      _handoffDraft = text;
+      await _conversation.send(text: text, routeMode: widget.selectedRouteMode, handoff: true,
+        expectedVersion: summary?.version, attachDiagnostics: false, diagnostics: const {}, statusLabel: '');
+      if (mounted && _conversation.sendError == null) {
+        _handoffDraft = null;
+        if (_composer.text == original && _conversation.pending == null) _composer.clear();
+      }
+    } catch (_) {
+      if (mounted) showPokrovSnack(context, 'Не удалось подготовить сводку. Проверь связь и повтори.');
+    } finally {
+      _reviewing = false;
     }
   }
 
@@ -279,7 +326,12 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
             : const <String, Object?>{},
       );
 
-  void _showDiagnosticsPreview([String question = '']) {
+  void _showDiagnosticsPreview() {
+    if (!_conversation.canSubmit) return;
+    if (_conversation.assistantOnly) {
+      unawaited(_reviewAssistantDiagnostics());
+      return;
+    }
     late final PreparedSupportBundle prepared;
     try {
       prepared = _prepareSupportBundlePreview();
@@ -360,7 +412,7 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
                 onPressed: () {
                   setState(() => _attachDiagnosticsToNextMessage = true);
                   Navigator.of(context).pop();
-                  _prepareOperatorDraft(question);
+                  _composerFocusNode.requestFocus();
                 },
               ),
               const SizedBox(height: 10),
@@ -477,16 +529,71 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
     }
   }
 
+  Future<void> _changeStatus() async {
+    if (_conversation.closed) {
+      await _conversation.changeStatus(close: false);
+      return;
+    }
+    final confirm = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: Text('Закрыть обращение №${_conversation.ticketId}?'),
+      content: const Text('Переписка останется в «Моих обращениях». Если у вопроса есть тема в Telegram, она будет удалена вместе с сообщениями.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Закрыть обращение')),
+      ],
+    ));
+    if (confirm == true && mounted) await _conversation.changeStatus(close: true);
+  }
+
+  String get _subtitle {
+    final id = _conversation.ticketId;
+    if (id == null) return _conversation.assistantOnly ? 'Отвечает ИИ POKROV' : 'Здесь ответит специалист';
+    final title = _conversation.statusTitle;
+    return '№$id · ${title.isNotEmpty ? title : _conversation.assistantOnly ? 'Отвечает ИИ' : 'Ответ придёт сюда'}';
+  }
+
+  Widget _threadActions() {
+    final action = _conversation.proposedAction;
+    final pending = _conversation.pending;
+    final busy = _conversation.sending || _conversation.loadingThread;
+    if (pending != null) {
+      return ui.PokrovCard(padding: const EdgeInsets.all(14), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(pending.status, style: ui.pokrovTextStyle(context, ui.PokrovText.heading)),
+          Text(pending.text),
+          if (!pending.rejected) const Text('Сообщение сохранено на устройстве. Повторим отправку, когда появится связь.'),
+          if (!pending.rejected) TextButton(onPressed: _conversation.retry, child: const Text('Проверить сейчас')),
+          OutlinedButton(onPressed: _conversation.cancelPending, child: const Text('Отменить отправку')),
+        ]));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (action != null && !_conversation.closed)
+        ui.PokrovCard(padding: const EdgeInsets.all(14), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(action.label, style: ui.pokrovTextStyle(context, ui.PokrovText.heading)),
+            Text(action.detail),
+            const SizedBox(height: 10),
+            if (_conversation.verification case final verification?)
+              _ActionVerification(key: ValueKey(verification.id), verification: verification, busy: busy,
+                  onConfirm: (code) => _conversation.changeStatus(actionId: action.id, confirm: true, code: code))
+            else
+              FilledButton(onPressed: busy ? null : () => _conversation.changeStatus(actionId: action.id, confirm: true),
+                  child: Text(action.confirmLabel)),
+            TextButton(onPressed: busy ? null : () => _conversation.changeStatus(actionId: action.id),
+                child: const Text('Отмена')),
+          ])),
+      if (_conversation.waitingOn == 'operator') const Text('Специалист ответит здесь. Можно закрыть чат.'),
+      if (_conversation.assistantOnly && !_conversation.closed && _conversation.verification == null)
+        TextButton.icon(icon: const Icon(Icons.monitor_heart_outlined), label: const Text('Показать сводку диагностики'),
+          onPressed: busy ? null : _showDiagnosticsPreview),
+      if (_conversation.ticketId != null && _conversation.verification == null)
+        TextButton(onPressed: busy ? null : _changeStatus,
+          child: Text(_conversation.closed ? 'Возобновить' : 'Закрыть обращение')),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!_humanMode && widget.askAssistant != null) {
-      return _AssistantChatSheet(
-        askAssistant: widget.askAssistant!,
-        initialQuestion: widget.initialQuestion,
-        onEscalate: _prepareOperatorDraft,
-        onAttachDiagnostics: _showDiagnosticsPreview,
-      );
-    }
     return Shortcuts(
       shortcuts: const <ShortcutActivator, Intent>{
         SingleActivator(LogicalKeyboardKey.keyK, control: true): _FocusSupportComposerIntent(),
@@ -498,8 +605,8 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
       }, child: ui.SupportScreen(
         key: const ValueKey('support-chat-screen'),
         data: ui.SupportViewData(
-          subtitle: _conversation.ticketId == null ? 'Здесь ответит оператор' : 'Обращение №${_conversation.ticketId} · ответ придёт сюда',
-          topics: const [],
+          subtitle: _subtitle,
+          topics: const ['Сколько дней осталось?', 'Какие есть бонусы?', 'Статус оплаты', 'Сколько мест для устройств?'],
           messages: [for (final message in _conversation.messages)
             message.role == SupportChatRole.user
                 ? ui.ChatMessage.user(message.body)
@@ -510,7 +617,7 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
           busyLabel: _conversation.loadingThread ? 'Загружаем переписку…' : 'Отправляем…',
           notice: _conversation.sendError ?? switch (_conversation.lifecycle) {
             SupportConversationLifecycle.offline => 'Не удалось обновить переписку. Проверь соединение.',
-            SupportConversationLifecycle.closed => 'Обращение закрыто. Можешь написать снова.',
+            SupportConversationLifecycle.closed => 'Обращение закрыто. История сохранена.',
             _ => null,
           },
         ),
@@ -527,8 +634,17 @@ class _SupportChatScreenState extends State<_SupportChatScreen>
         onDraftChanged: _conversation.editDraft,
         onRetry: _conversation.sendError == null && _conversation.lifecycle == SupportConversationLifecycle.offline
             ? _conversation.retry : null,
-        onAssistant: widget.askAssistant == null ? null : () => unawaited(_openAssistantSheet()),
-        onReport: _showDiagnosticsPreview,
+        threadActions: _threadActions(),
+        onTopic: _conversation.assistantOnly && widget.initialQuestion == null && _conversation.ticketId == null && _conversation.pending == null
+            ? (topic) {
+                _composer.text = topic;
+                unawaited(_sendMessage());
+              } : null,
+        onTickets: widget.onHistory,
+        onNewQuestion: widget.onNewQuestion,
+        hideComposer: _conversation.closed || _conversation.pending != null || _conversation.verification != null,
+        onHuman: _conversation.assistantOnly && _conversation.canSubmit ? _reviewHandoff : null,
+        onReport: _conversation.canSubmit ? _showDiagnosticsPreview : null,
         onFeedback: () => unawaited(_openFeedbackForm()),
         onBack: () => Navigator.of(context).maybePop(),
       )),
@@ -777,325 +893,6 @@ class _SupportFeedbackSheetState extends State<_SupportFeedbackSheet> {
 /// Honest AI mini chat over the POKROV knowledge base. The header names the
 /// automation, the escape row to a human stays pinned below the composer,
 /// and a missing answer is admitted instead of improvised.
-class _AssistantChatSheet extends StatefulWidget {
-  const _AssistantChatSheet({
-    required this.askAssistant,
-    required this.onEscalate,
-    required this.onAttachDiagnostics,
-    this.initialQuestion,
-  });
-
-  final Future<ClientSupportAssistantReply> Function(
-    String message,
-    String? assistantSessionId,
-  ) askAssistant;
-  final ValueChanged<String> onEscalate;
-  final ValueChanged<String> onAttachDiagnostics;
-  final String? initialQuestion;
-
-  @override
-  State<_AssistantChatSheet> createState() => _AssistantChatSheetState();
-}
-
-class _AssistantChatSheetState extends State<_AssistantChatSheet> {
-  late final TextEditingController _composer;
-  late final FocusNode _composerFocusNode;
-  late final ScrollController _listController;
-  final List<PokrovAssistantMessage> _messages = <PokrovAssistantMessage>[];
-  String? _assistantSessionId;
-  String? _failedQuestion;
-  bool _thinking = false;
-  bool _shouldEscalate = false;
-  int _messageSeq = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _composer = TextEditingController();
-    _composerFocusNode = FocusNode(debugLabel: 'assistant-sheet-composer');
-    _listController = ScrollController(
-      debugLabel: 'assistant-sheet-message-list',
-    );
-    final question = widget.initialQuestion?.trim() ?? '';
-    if (question.isNotEmpty) {
-      _composer.text = question;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_send());
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _listController.dispose();
-    _composerFocusNode.dispose();
-    _composer.dispose();
-    super.dispose();
-  }
-
-  void _scrollToLatest() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_listController.hasClients) {
-        return;
-      }
-      _listController.jumpTo(_listController.position.maxScrollExtent);
-    });
-  }
-
-  Future<void> _send({String? retryQuestion, String? suggestedQuestion}) async {
-    final isRetry = retryQuestion != null;
-    final text = (retryQuestion ?? suggestedQuestion ?? _composer.text).trim();
-    if (text.isEmpty || _thinking) {
-      return;
-    }
-    PokrovHaptics.tap();
-    setState(() {
-      _failedQuestion = null;
-      if (!isRetry) {
-        _messageSeq += 1;
-        _messages.add(
-          PokrovAssistantMessage(
-            id: 'user-$_messageSeq',
-            role: PokrovAssistantRole.user,
-            body: text,
-          ),
-        );
-      }
-      _thinking = true;
-    });
-    if (!isRetry && suggestedQuestion == null) {
-      _composer.clear();
-    }
-    _scrollToLatest();
-
-    String answer;
-    var answerLabel = ClientSupportAssistantSource.localFallback.consumerLabel;
-    final attemptedAssistantSessionId = _assistantSessionId;
-    String? returnedAssistantSessionId;
-    var shouldEscalate = false;
-    var actions = const <PokrovAssistantSafeAction>[];
-    try {
-      final reply = await widget.askAssistant(
-        text,
-        attemptedAssistantSessionId,
-      );
-      returnedAssistantSessionId = reply.assistantSessionId;
-      answerLabel = reply.source.consumerLabel;
-      shouldEscalate = reply.shouldEscalate;
-      actions = _supportAssistantActions(reply.suggestedActions);
-      answer = reply.reply.trim();
-      if (answer.isEmpty) throw const FormatException('empty_reply');
-    } catch (_) {
-      if (!mounted) {
-        return;
-      }
-      setState(() {
-        if (attemptedAssistantSessionId != null) {
-          _assistantSessionId = null;
-        }
-        _thinking = false;
-        _failedQuestion = text;
-      });
-      _scrollToLatest();
-      return;
-    }
-    if (!mounted) {
-      return;
-    }
-    _messageSeq += 1;
-    setState(() {
-      if (returnedAssistantSessionId != null) {
-        _assistantSessionId = returnedAssistantSessionId;
-      }
-      _thinking = false;
-      _shouldEscalate = shouldEscalate;
-      _messages.add(
-        PokrovAssistantMessage.assistant(
-          id: 'assistant-$_messageSeq',
-          body: answer,
-          sourceLabel: answerLabel,
-          actions: actions,
-        ),
-      );
-    });
-    _scrollToLatest();
-  }
-
-  @override
-  Widget build(BuildContext context) => ui.SupportScreen(
-    data: ui.SupportViewData(
-      subtitle: _shouldEscalate ? 'Передай вопрос оператору, если нужна проверка' : 'Отвечает ИИ POKROV',
-      topics: const ['Не подключается', 'Медленно', 'Сайт не открывается'],
-      messages: [for (final message in _messages) _assistantViewMessage(message)],
-      busy: _thinking,
-      notice: _failedQuestion == null ? null : 'Не удалось получить ответ',
-    ),
-    composer: _composer, composerFocus: _composerFocusNode, scrollController: _listController,
-    onSend: (_) => unawaited(_send()),
-    onTopic: (topic) {
-      if (_composer.text.trim().isNotEmpty) {
-        _composerFocusNode.requestFocus();
-        return;
-      }
-      unawaited(_send(suggestedQuestion: topic));
-    },
-    onHuman: _openHumanSupport,
-    retryLabel: 'Запросить ответ ещё раз',
-    onRetry: _failedQuestion == null || _thinking ? null : () => unawaited(_send(retryQuestion: _failedQuestion)),
-    onAnswerAction: (key) {
-      for (final message in _messages.reversed) {
-        for (final action in message.actions) {
-          if (action.key == key) { _activateAction(action); return; }
-        }
-      }
-    },
-    onBack: () => Navigator.of(context).maybePop(),
-  );
-
-  String get _operatorDraft {
-    final last = _messages.reversed.where((m) => m.role == PokrovAssistantRole.user).firstOrNull;
-    return _composer.text.trim().isNotEmpty ? _composer.text.trim() : last?.safeBody ?? '';
-  }
-
-  void _openHumanSupport() {
-    PokrovHaptics.tap();
-    widget.onEscalate(_operatorDraft);
-  }
-
-  void _activateAction(PokrovAssistantSafeAction action) {
-    PokrovHaptics.tap();
-    switch (action.effect) {
-      case PokrovAssistantSafeActionEffect.attachDiagnostics:
-        widget.onAttachDiagnostics(_operatorDraft);
-        return;
-      case PokrovAssistantSafeActionEffect.openHandoff:
-        _openHumanSupport();
-        return;
-      case PokrovAssistantSafeActionEffect.none:
-      case PokrovAssistantSafeActionEffect.navigate:
-        final prompt = switch (action.key) {
-          'retry_connect' => 'Как безопасно переподключить POKROV?',
-          'open_subscription' => 'Как проверить доступ и подписку?',
-          _ => '',
-        };
-        if (prompt.isNotEmpty && !_thinking) {
-          unawaited(_send(suggestedQuestion: prompt));
-        }
-        return;
-    }
-  }
-}
-
-ui.ChatMessage _assistantViewMessage(PokrovAssistantMessage message) {
-  if (message.role == PokrovAssistantRole.user) return ui.ChatMessage.user(message.safeBody);
-  final sections = _assistantAnswerSections(message.safeBody);
-  String section(_AssistantSentencePair? value) => value == null ? ''
-      : [value.primary, if (value.details != null) value.details!].join(' ');
-  return ui.ChatMessage.assistant(
-    short: sections.isStructured
-        ? [section(sections.summary), ...sections.extra].where((value) => value.isNotEmpty).join('\n\n')
-        : message.safeBody,
-    steps: sections.action == null ? const [] : [section(sections.action)],
-    author: message.sourceLabel ?? 'ИИ-помощник',
-    actions: [for (final action in message.actions)
-      if (action.effect != PokrovAssistantSafeActionEffect.openHandoff) (id: action.key, label: action.label)],
-  );
-}
-
-class _AssistantAnswerSections {
-  const _AssistantAnswerSections({
-    required this.summary,
-    required this.action,
-    required this.extra,
-  });
-
-  final _AssistantSentencePair? summary;
-  final _AssistantSentencePair? action;
-  final List<String> extra;
-
-  bool get isStructured => summary != null || action != null;
-  bool get hasDetails => summary?.details != null || action?.details != null;
-}
-
-class _AssistantSentencePair {
-  const _AssistantSentencePair({required this.primary, this.details});
-
-  final String primary;
-  final String? details;
-}
-
-_AssistantAnswerSections _assistantAnswerSections(String body) {
-  String? summary;
-  String? action;
-  final extra = <String>[];
-  var sawEscalation = false;
-  final paragraphs = body
-      .trim()
-      .split(RegExp(r'\n\s*\n+'))
-      .map((paragraph) => paragraph.trim())
-      .where((paragraph) => paragraph.isNotEmpty);
-
-  for (final paragraph in paragraphs) {
-    final short = _assistantSectionBody(paragraph, 'Коротко');
-    if (short != null) {
-      summary = short;
-      continue;
-    }
-    final next = _assistantSectionBody(paragraph, 'Что сделать');
-    if (next != null) {
-      action = next;
-      continue;
-    }
-    if (_assistantSectionBody(paragraph, 'Если не поможет') != null) {
-      sawEscalation = true;
-      continue;
-    }
-    extra.add(paragraph);
-  }
-
-  if (summary == null && action == null && sawEscalation) {
-    return _AssistantAnswerSections(
-      summary: null,
-      action: null,
-      extra: <String>[body],
-    );
-  }
-  return _AssistantAnswerSections(
-    summary: summary == null ? null : _assistantSentencePair(summary),
-    action: action == null ? null : _assistantSentencePair(action),
-    extra: List<String>.unmodifiable(extra),
-  );
-}
-
-_AssistantSentencePair _assistantSentencePair(String value) {
-  final trimmed = value.trim();
-  if (RegExp(r'^\d+\.\s').hasMatch(trimmed)) {
-    return _AssistantSentencePair(primary: trimmed);
-  }
-  final match =
-      RegExp(r'^(.+?[.!?])(?:\s+|$)(.+)$', dotAll: true).firstMatch(trimmed);
-  if (match == null) {
-    return _AssistantSentencePair(primary: trimmed);
-  }
-  final details = match.group(2)?.trim();
-  return _AssistantSentencePair(
-    primary: match.group(1)!.trim(),
-    details: details == null || details.isEmpty ? null : details,
-  );
-}
-
-String? _assistantSectionBody(String paragraph, String label) {
-  final plain = paragraph.replaceAll('**', '').trim();
-  if (!plain.toLowerCase().startsWith(label.toLowerCase())) {
-    return null;
-  }
-  var value = plain.substring(label.length).trimLeft();
-  if (value.startsWith(':')) {
-    value = value.substring(1).trimLeft();
-  }
-  return value.trim();
-}
-
 String _diagnosticCategoryLabel(DiagnosticCategory category) =>
     switch (category) {
       DiagnosticCategory.build => 'сборка',
@@ -1106,43 +903,75 @@ String _diagnosticCategoryLabel(DiagnosticCategory category) =>
       DiagnosticCategory.redaction => 'очистка',
     };
 
+class _HandoffReview extends StatefulWidget {
+  const _HandoffReview({required this.initial});
+  final String initial;
+  @override
+  State<_HandoffReview> createState() => _HandoffReviewState();
+}
 
-List<PokrovAssistantSafeAction> _supportAssistantActions(
-  List<ClientSupportAssistantAction> suggestedActions,
-) {
-  final actions = <PokrovAssistantSafeAction>[];
-  final seen = <String>{};
-  for (final suggestedAction in suggestedActions) {
-    final key = suggestedAction.key.trim().toLowerCase();
-    if (!seen.add(key)) {
-      continue;
-    }
-    final action = switch (key) {
-      'retry_connect' => const PokrovAssistantSafeAction(
-          key: 'retry_connect',
-          label: 'Как переподключить',
-          effect: PokrovAssistantSafeActionEffect.none,
-        ),
-      'send_diagnostics' => const PokrovAssistantSafeAction(
-          key: 'send_diagnostics',
-          label: 'Приложить диагностику',
-          effect: PokrovAssistantSafeActionEffect.attachDiagnostics,
-        ),
-      'open_subscription' => const PokrovAssistantSafeAction(
-          key: 'open_subscription',
-          label: 'Как проверить доступ',
-          effect: PokrovAssistantSafeActionEffect.none,
-        ),
-      'create_ticket' => const PokrovAssistantSafeAction(
-          key: 'create_ticket',
-          label: 'Позвать оператора',
-          effect: PokrovAssistantSafeActionEffect.openHandoff,
-        ),
-      _ => null,
-    };
-    if (action != null) {
-      actions.add(action);
-    }
+class _HandoffReviewState extends State<_HandoffReview> {
+  late final _draft = TextEditingController(text: widget.initial);
+  @override
+  void dispose() { _draft.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(child: SingleChildScrollView(
+    padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Позвать человека', style: ui.pokrovTextStyle(context, ui.PokrovText.heading)),
+      const SizedBox(height: 8),
+      const Text('Проверь описание и добавь детали. Специалист получит только этот текст. Диагностика останется у помощника.'),
+      const SizedBox(height: 12),
+      TextField(controller: _draft, minLines: 3, maxLines: 8, maxLength: 2000,
+        decoration: const InputDecoration(labelText: 'Описание проблемы', border: OutlineInputBorder())),
+      ValueListenableBuilder(valueListenable: _draft, builder: (context, value, _) =>
+        FilledButton(onPressed: value.text.trim().isEmpty || value.text.length > 2000 ? null
+            : () => Navigator.pop(context, value.text.trim()), child: const Text('Отправить специалисту'))),
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
+    ])));
+}
+
+class _ActionVerification extends StatefulWidget {
+  const _ActionVerification({
+    super.key, required this.verification, required this.busy, required this.onConfirm,
+  });
+  final SupportVerification verification;
+  final bool busy;
+  final ValueChanged<String> onConfirm;
+
+  @override
+  State<_ActionVerification> createState() => _ActionVerificationState();
+}
+
+class _ActionVerificationState extends State<_ActionVerification> {
+  final _code = TextEditingController();
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
   }
-  return List<PokrovAssistantSafeAction>.unmodifiable(actions);
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    Text(widget.verification.via == 'telegram' ? 'Код отправлен в Telegram.' : 'Код отправлен на почту.'),
+    const Text('Введи его здесь. В переписку код не попадёт.'),
+    const SizedBox(height: 12),
+    TextField(
+      key: const ValueKey('support-action-verification'),
+      controller: _code, enabled: !widget.busy, maxLength: 6,
+      keyboardType: TextInputType.number, obscureText: true,
+      enableSuggestions: false, autocorrect: false,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      decoration: const InputDecoration(labelText: 'Код из 6 цифр', border: OutlineInputBorder()),
+    ),
+    ValueListenableBuilder(valueListenable: _code, builder: (context, value, _) => FilledButton(
+      onPressed: widget.busy || value.text.length != 6 ? null : () {
+        widget.onConfirm(value.text);
+        _code.clear();
+      },
+      child: const Text('Подтвердить код'),
+    )),
+  ]);
 }

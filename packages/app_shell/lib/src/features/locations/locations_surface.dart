@@ -32,6 +32,9 @@ class _LocationsSection extends StatefulWidget {
     required this.onAutomaticLocationSelected,
     required this.onPreferredNodeSelected,
     required this.favoriteNodeCodes,
+    required this.favoriteCountryCodes,
+    required this.onFavoriteCountryToggle,
+    required this.onIncident,
     required this.recentNodeCodes,
     required this.onFavoriteNodeToggle,
     this.onMtsBridge,
@@ -72,6 +75,9 @@ class _LocationsSection extends StatefulWidget {
   final void Function(String nodeCode, String variantId)
       onPreferredNodeSelected;
   final List<String> favoriteNodeCodes;
+  final List<String> favoriteCountryCodes;
+  final ValueChanged<String> onFavoriteCountryToggle;
+  final Future<void> Function(ClientIncident, {String? nodeCode, String? countryCode}) onIncident;
   final List<String> recentNodeCodes;
   final ValueChanged<String> onFavoriteNodeToggle;
   final VoidCallback? onMtsBridge;
@@ -199,12 +205,71 @@ List<ui.CountryOption> _countryOptions(
   }
   return [for (final country in countries.entries) ui.CountryOption(
       code: country.key, name: country.value.$1,
-      available: country.value.$2,
+      available: country.value.$2 && !(servers[country.key]?.isNotEmpty == true &&
+          servers[country.key]!.every((server) => server.state == ui.LocationServerState.maintenance ||
+              server.state == ui.LocationServerState.unavailable)),
       servers: servers[country.key] ?? const [],
     )];
 }
 
 class _LocationsSectionState extends State<_LocationsSection> {
+  Future<void> _unavailable(ui.CountryOption country, ui.LocationServerOption? server) async {
+    final catalog = widget.locationsCatalog;
+    final active = widget.activeNode;
+    final currentCountry = catalog?.countryForNode(active);
+    final replacement = server == null ? null : country.servers
+        .where((other) => other.onTap != null && other.code != server.code &&
+            other.state == ui.LocationServerState.operational)
+        .firstOrNull;
+    final incident = widget.locationsUsingCache ? null : catalog?.incidents.where((item) =>
+        !item.ended && (item.scope == 'global' || item.scope == 'location' && (server == null
+            ? country.servers.any((s) => item.nodeCodes.contains(s.code))
+            : item.nodeCodes.contains(server.code)))).firstOrNull;
+    final result = await ui.showPokrovSheet<String>(context, (sheet) =>
+      SingleChildScrollView(padding: const EdgeInsets.fromLTRB(20, 0, 20, 20), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          Text(server == null ? '${country.name} временно недоступна' : 'Сервер временно недоступен',
+              style: ui.pokrovTextStyle(sheet, ui.PokrovText.heading)),
+          if (currentCountry != null) Padding(padding: const EdgeInsets.only(top: 14), child:
+            ui.ConnectionChoiceTile(title: _countryLabel(currentCountry), subtitle: 'Текущее подключение',
+                leading: ui.FlagTile(code: currentCountry), trailing: const Icon(Icons.check_rounded))),
+          const SizedBox(height: 12),
+          if (server != null) Text('${server.name} · ${server.description}'),
+          if (incident != null) ...[
+            const SizedBox(height: 8),
+            Text(incident.title, style: ui.pokrovTextStyle(sheet, ui.PokrovText.body)),
+            if (incident.summary.isNotEmpty) Text(incident.summary),
+          ],
+          const SizedBox(height: 12),
+          Text(replacement == null
+              ? 'Выбери другую страну вручную. Избранное сохранится.'
+              : active.isEmpty ? 'Можно выбрать другой сервер в этой стране. Избранное сохранится.'
+              : 'При смене сервера VPN переподключится. Избранное сохранится.'),
+          const SizedBox(height: 16),
+          if (replacement != null && replacement.code != active)
+            ui.PrimaryButton(label: '${active.isEmpty ? 'Выбрать' : 'Подключиться'} · ${replacement.name}',
+                onPressed: () => Navigator.pop(sheet, 'replace')),
+          if (incident != null) TextButton.icon(
+            onPressed: () => Navigator.pop(sheet, 'incident'),
+            icon: const Icon(Icons.notifications_none_rounded),
+            label: Text(incident.subscribed ? 'Подробнее о сбое' : 'Сообщить, когда заработает'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(sheet),
+              child: Text(active.isEmpty ? 'Закрыть' : 'Оставить текущее подключение')),
+        ],
+      )));
+    if (!mounted || result == null) return;
+    if (result == 'incident' && incident != null) {
+      await widget.onIncident(incident, nodeCode: server?.code, countryCode: server == null ? country.code : null);
+      return;
+    }
+    if (widget.nodePreferenceBusy || widget.activeNode != active || widget.locationsCatalog != catalog) {
+      showPokrovSnack(context, 'Список серверов изменился. Выбери сервер ещё раз.');
+      return;
+    }
+    replacement?.onTap?.call();
+  }
+
   domain.TransportCandidate? get _preferredCandidate => widget.transportCatalog?.candidates
       .where((candidate) => candidate.candidateRef == widget.preferredCandidateRef).firstOrNull;
 
@@ -332,6 +397,11 @@ class _LocationsSectionState extends State<_LocationsSection> {
         .any((candidate) => !candidate.usesWhitelistTransport) ?? false;
     final selectedNodeCountry = widget.locationsCatalog?.countryForNode(widget.preferredNodeCode);
     final data = ui.LocationsViewData(
+        favoriteCountries: widget.favoriteCountryCodes,
+        favoriteNodes: widget.favoriteNodeCodes,
+        onFavoriteCountry: widget.onFavoriteCountryToggle,
+        onFavoriteNode: widget.onFavoriteNodeToggle,
+        onUnavailable: _unavailable,
         selectedCode: automatic ? null : _selectedCountryCode.isNotEmpty
             ? _selectedCountryCode : selectedNodeCountry?.toUpperCase(),
         countries: countries,

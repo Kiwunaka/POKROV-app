@@ -12,6 +12,7 @@ constexpr ULONG_PTR kPokrovAcquisitionCopyData = 0x504F4B52;
 constexpr wchar_t kPokrovWindowClass[] = L"POKROV_WINDOWS_UI_WINDOW_V1";
 constexpr wchar_t kPokrovUiMutexPrefix[] = L"Local\\POKROV.UI.";
 constexpr char kStartupArgument[] = "--startup";
+constexpr char kOpenUri[] = "pokrov://open/";
 
 bool HasArgument(const std::vector<std::string>& arguments,
                  const std::string& expected) {
@@ -92,8 +93,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       GetCommandLineArguments();
   const std::string acquisition_uri =
       FindAcquisitionUri(command_line_arguments);
+  for (const auto& argument : command_line_arguments) {
+    if (argument.rfind("pokrov:", 0) == 0 && argument != kOpenUri &&
+        argument != acquisition_uri) {
+      ::CoUninitialize();
+      return EXIT_FAILURE;
+    }
+  }
+  // A plain website launch uses kShow, never an account-bearing message.
   const bool start_hidden =
-      acquisition_uri.empty() &&
+      acquisition_uri.empty() && !HasArgument(command_line_arguments, kOpenUri) &&
       HasArgument(command_line_arguments, kStartupArgument);
 
   const auto mutex_name = CurrentSessionMutexName();

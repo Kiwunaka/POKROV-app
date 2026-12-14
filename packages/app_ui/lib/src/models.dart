@@ -141,9 +141,19 @@ class LocationsViewData {
     required this.countries,
     this.selectedCode,
     this.notice,
+    this.favoriteCountries = const [],
+    this.favoriteNodes = const [],
+    this.onFavoriteCountry,
+    this.onFavoriteNode,
+    this.onUnavailable,
   });
 
   final List<CountryOption> countries;
+  final List<String> favoriteCountries;
+  final List<String> favoriteNodes;
+  final ValueChanged<String>? onFavoriteCountry;
+  final ValueChanged<String>? onFavoriteNode;
+  final void Function(CountryOption, LocationServerOption?)? onUnavailable;
 
   /// null means «Авто».
   final String? selectedCode;
@@ -218,7 +228,8 @@ class SettingsEntry {
 }
 
 class PlanOption {
-  const PlanOption({required this.id, required this.short, required this.title, required this.price, required this.perMonth, required this.saving});
+  const PlanOption({required this.id, required this.short, required this.title, required this.price, required this.perMonth, required this.saving,
+    this.originalPrice = '', this.comparison = ''});
 
   final String id;
   final String short;
@@ -226,6 +237,8 @@ class PlanOption {
   final String price;
   final String perMonth;
   final String saving;
+  final String originalPrice;
+  final String comparison;
 }
 
 class RenewViewData {
@@ -236,7 +249,7 @@ class RenewViewData {
   final String selectedId;
   final String introOffer;
 
-  PlanOption? get selected => plans.isEmpty ? null : plans.firstWhere((p) => p.id == selectedId, orElse: () => plans.last);
+  PlanOption? get selected => plans.where((p) => p.id == selectedId).firstOrNull;
 }
 
 class ChatMessage {

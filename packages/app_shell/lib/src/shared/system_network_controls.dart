@@ -164,6 +164,7 @@ ClientLocationsCatalog applyPokrovDeviceLatencies(
   final timestamp = (measuredAt ?? DateTime.now()).toUtc().toIso8601String();
   return ClientLocationsCatalog(
     auto: catalog.auto,
+    incidents: catalog.incidents,
     countries: <ClientLocationCountry>[
       for (final country in catalog.countries)
         ClientLocationCountry(

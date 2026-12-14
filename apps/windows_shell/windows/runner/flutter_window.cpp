@@ -541,6 +541,7 @@ bool FlutterWindow::OnCreate() {
           result->NotImplemented();
           return;
         }
+        acquisition_links_ready_ = true;
         if (pending_acquisition_uri_.empty()) {
           result->Success();
           return;
@@ -1612,12 +1613,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       if (activation->command ==
           pokrov::activation::Command::kAcquisitionContinue) {
-        pending_acquisition_uri_ = activation->payload;
-        if (acquisition_links_channel_) {
+        if (acquisition_links_channel_ && acquisition_links_ready_) {
           acquisition_links_channel_->InvokeMethod(
               "uriChanged",
-              std::make_unique<flutter::EncodableValue>(
-                  pending_acquisition_uri_));
+              std::make_unique<flutter::EncodableValue>(activation->payload));
+        } else {
+          pending_acquisition_uri_ = activation->payload;
         }
       }
       ::ShowWindow(GetHandle(), SW_RESTORE);

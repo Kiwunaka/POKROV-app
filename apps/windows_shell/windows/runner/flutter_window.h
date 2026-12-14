@@ -63,6 +63,7 @@ class FlutterWindow : public Win32Window {
   std::map<UINT, std::string> notice_ids_;
   UINT next_notice_id_ = 100;
   std::string pending_acquisition_uri_;
+  bool acquisition_links_ready_ = false;
   std::string expected_profile_digest_;
   bool start_hidden_;
 };

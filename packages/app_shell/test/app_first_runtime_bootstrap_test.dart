@@ -4282,6 +4282,82 @@ void main() {
     ]);
   });
 
+  test('Android transfer encrypts the one-time settings and confirms with the saved session', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final root = await Directory.systemTemp.createTemp('pokrov-transfer-');
+    addTearDown(server.close);
+    addTearDown(() => root.delete(recursive: true));
+    const id = 'abcdefghijklmnopqrstuvwxyz123456';
+    const settings = {'theme': 'dark', 'apps': ['com.example.maps']};
+    String? targetKey, envelope;
+    var acknowledged = false;
+    var disconnectBeforeAck = false;
+    const pair = {
+      'ok': true, 'canonical_account_id': 'qa-account',
+      'access_token': 'qa-access', 'refresh_token': 'qa-refresh',
+      'session': {'session_id': 'qa-session', 'account_id': 'qa-account'},
+    };
+    server.listen((request) async {
+      final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map<String, dynamic>;
+      Map<String, Object?> response;
+      switch (request.uri.path.split('/').last) {
+        case 'claim':
+          response = pair;
+        case 'start':
+          targetKey = body['target_key'];
+          response = {'purpose': 'transfer', 'request_id': id, 'receiver': 'test-only',
+            'url': 'https://app.pokrov.space/device-link/#$id',
+            'phone_code': 'ABCD-2345', 'check_code': '1234', 'expires_in': 300};
+        case 'decide':
+          envelope = body['settings_box'];
+          response = {'status': 'approved'};
+        case 'poll':
+          response = body['operation'] == 'cancel' ? {'status': 'cancelled'}
+              : {...pair, 'status': 'delivered', 'install_id': 'android-receiver', 'settings_box': envelope};
+        case 'accept':
+          if (disconnectBeforeAck) request.response.statusCode = HttpStatus.serviceUnavailable;
+          acknowledged = request.headers.value(HttpHeaders.authorizationHeader) == 'Bearer qa-access';
+          response = {'status': 'completed'};
+        default:
+          request.response.statusCode = 404;
+          response = {};
+      }
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(jsonEncode(response));
+      await request.response.close();
+    });
+    AppFirstRuntimeBootstrapper app(String name) => AppFirstRuntimeBootstrapper(
+      apiBaseUrl: 'https://api.pokrov.test/', maxRequestAttempts: 1,
+      httpClientFactory: () => _QaLocalHttpClient(server.port),
+      supportDirectoryResolver: () => Directory('${root.path}/$name').create(),
+      sessionSecretStore: MemoryAppFirstSessionSecretStore(),
+    );
+    final old = app('old');
+    await old.claimDevicePairingCode(hostPlatform: HostPlatform.android, code: 'ABCD-2345');
+    final sender = DeviceLinkClient(old, HostPlatform.android);
+    final receiver = DeviceLinkClient(app('new'), HostPlatform.android);
+    final ticket = await receiver.start(platform: 'android', purpose: 'transfer');
+    final view = DeviceLinkReview.fromJson({
+      'purpose': 'transfer', 'review': 'fixture', 'target_key': targetKey,
+      'devices': [{'replace': 'selection', 'is_current': true}],
+    });
+    await sender.replaceDevice(id, view, view.replacements.single, settings: settings);
+    expect(utf8.decode(base64Url.decode(envelope!), allowMalformed: true), isNot(contains('com.example.maps')));
+    expect(acknowledged, isFalse);
+    expect((await receiver.receive(ticket))?.ok, isTrue);
+    expect(acknowledged, isTrue);
+    expect(ticket.settings, settings);
+
+    disconnectBeforeAck = true;
+    final otherPhone = DeviceLinkClient(app('abort'), HostPlatform.android);
+    final cancelled = await otherPhone.start(platform: 'android', purpose: 'transfer');
+    final metadata = File('${root.path}/abort/app-first-session-android.json');
+    final before = jsonDecode(await metadata.readAsString());
+    await expectLater(otherPhone.receive(cancelled), throwsA(isA<BootstrapFailure>()));
+    await otherPhone.cancel(cancelled);
+    expect(jsonDecode(await metadata.readAsString()), before);
+  });
+
   test('claims a one-time device code and reuses its current session on repeat login',
       () async {
     final tempDirectory = await Directory.systemTemp.createTemp(

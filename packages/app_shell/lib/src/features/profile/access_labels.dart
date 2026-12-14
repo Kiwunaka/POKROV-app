@@ -1,5 +1,18 @@
 part of pokrov_app_shell;
 
+String _trialTimeLeft(ClientSubscriptionInfo info, {bool sentence = false}) {
+  final remaining = DateTime.tryParse(info.expiresAt)?.difference(DateTime.now()) ?? Duration(days: info.daysLeft);
+  if (remaining <= Duration.zero) return 'Срок истёк';
+  if (remaining < const Duration(hours: 1)) return sentence ? 'Осталось меньше часа' : 'Меньше часа';
+  final hours = remaining <= const Duration(days: 1);
+  final count = (remaining.inMilliseconds / (hours ? Duration.millisecondsPerHour : Duration.millisecondsPerDay)).ceil();
+  final singular = count % 10 == 1 && count % 100 != 11;
+  final word = singular ? 'час' : count >= 11 && count <= 14 ? 'часов'
+      : count % 10 >= 2 && count % 10 <= 4 ? 'часа' : 'часов';
+  final value = hours ? '$count $word' : ruDays(count);
+  return sentence ? '${singular ? 'Остался' : 'Осталось'} $value' : value;
+}
+
 String _accessMainLabel(
   SeedAppContext appContext,
   AppFirstBonusSummary? bonus, [
@@ -43,8 +56,8 @@ String _accessShortValue(
   final lane = _effectiveAccessLane(appContext, subscriptionInfo);
   final liveDays = subscriptionInfo?.daysLeft ?? 0;
   return switch (lane) {
-    AccessLane.trialPremium => liveDays > 0 ? ruDays(liveDays) : 'Пробный',
-    AccessLane.bonusPremium => liveDays > 0 ? ruDays(liveDays) : 'Бонусный',
+    AccessLane.trialPremium => liveDays > 0 ? _trialTimeLeft(subscriptionInfo!) : 'Пробный',
+    AccessLane.bonusPremium => liveDays > 0 ? _trialTimeLeft(subscriptionInfo!) : 'Бонусный',
     AccessLane.paidUnlimited => liveDays > 0 ? ruDays(liveDays) : 'Премиум',
     AccessLane.freeMonthly => 'Базовый',
     AccessLane.freeSoftMode => 'Лимит',

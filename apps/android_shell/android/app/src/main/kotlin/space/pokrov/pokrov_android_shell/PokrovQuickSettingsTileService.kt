@@ -23,11 +23,9 @@ internal fun resolveQuickTileAction(
     hasStagedProfile: Boolean,
     quickSettingsEligible: Boolean = false,
     vpnPermissionRequired: Boolean,
-    notificationPermissionRequestRequired: Boolean = false,
 ): QuickTileAction = when {
     isRunning || connectionPending -> QuickTileAction.STOP
-    !hasStagedProfile || !quickSettingsEligible || vpnPermissionRequired ||
-        notificationPermissionRequestRequired -> QuickTileAction.OPEN_APP
+    !hasStagedProfile || !quickSettingsEligible || vpnPermissionRequired -> QuickTileAction.OPEN_APP
     else -> QuickTileAction.START
 }
 

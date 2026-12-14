@@ -14,6 +14,8 @@ class SupportConversationController extends ChangeNotifier {
     required SupportTicketService service,
     required HostPlatform hostPlatform,
     int? initialTicketId,
+    bool startWithHuman = false,
+    String? incidentId,
     bool foreground = true,
     VoidCallback? onMessagesChanged,
     void Function(String)? onMessageAccepted,
@@ -22,10 +24,16 @@ class SupportConversationController extends ChangeNotifier {
     SupportPollingClock? clock,
   })  : _service = service,
         _hostPlatform = hostPlatform,
-        _initialTicketId = initialTicketId,
+        _ticketId = initialTicketId,
+        _incidentId = incidentId,
+        _assistantOnly = !startWithHuman,
         _supportPollingForeground = foreground,
         _onMessagesChanged = onMessagesChanged,
         _onMessageAccepted = onMessageAccepted {
+    if (service is AppFirstSupportTicketService) {
+      _outbox = service.outbox;
+      _deliveries = service.outbox.events.listen(_onDelivery);
+    }
     _threadPolling = SupportPollingCoordinator(
       onPoll: () => _refreshActiveThread(pollingOwned: true),
       timerFactory: timerFactory,
@@ -36,7 +44,13 @@ class SupportConversationController extends ChangeNotifier {
 
   final SupportTicketService _service;
   final HostPlatform _hostPlatform;
-  final int? _initialTicketId;
+  final String? _incidentId;
+  SupportOutbox? _outbox;
+  StreamSubscription<SupportDelivery>? _deliveries;
+  PendingSupportMessage? _pending;
+  bool _assistantOnly;
+  SupportTicketThread? _thread;
+  SupportVerification? _verification;
   final VoidCallback? _onMessagesChanged;
   final void Function(String)? _onMessageAccepted;
   late final SupportPollingCoordinator _threadPolling;
@@ -52,11 +66,20 @@ class SupportConversationController extends ChangeNotifier {
   String _threadVersion = '';
   String? _threadError;
   String? _sendError;
-  ({String text, bool attached, String id})? _pendingDraft;
+  ({String text, bool attached, String id, bool human, int? version})? _pendingDraft;
   ({String subject, String text, bool attached, String id})? _pendingFeedback;
-  List<SupportChatMessage> _messages = _supportGreetingMessages();
+  late List<SupportChatMessage> _messages = _supportGreetingMessages(_assistantOnly);
 
+  bool get assistantOnly => _assistantOnly;
+  bool get closed => _threadClosed;
   bool get sending => _sending;
+  bool get canSubmit => !_sending && !_loadingThread && !_threadClosed && _pending == null && _verification == null;
+  String get statusTitle => _thread?.statusTitle ?? '';
+  String get waitingOn => _thread?.waitingOn ?? '';
+  SupportProposedAction? get proposedAction => _thread?.proposedAction;
+  SupportVerification? get verification => _verification;
+  PendingSupportMessage? get pending => _pending;
+  int? get version => _thread?.version;
   bool get loadingThread => _loadingThread;
   int? get ticketId => _ticketId;
   String? get sendError => _sendError;
@@ -83,6 +106,7 @@ class SupportConversationController extends ChangeNotifier {
   @override
   void dispose() {
     _active = false;
+    _deliveries?.cancel();
     _threadPolling.dispose();
     super.dispose();
   }
@@ -94,23 +118,7 @@ class SupportConversationController extends ChangeNotifier {
     });
 
     try {
-      var selectedTicketId = _initialTicketId;
-      if (selectedTicketId == null) {
-        final tickets = await _service.listTickets(
-          hostPlatform: _hostPlatform,
-          limit: 5,
-        );
-        SupportTicketThread? selected;
-        for (final ticket in tickets) {
-          if (!ticket.isClosed) {
-            selected = ticket;
-            break;
-          }
-        }
-        selected ??= tickets.isEmpty ? null : tickets.first;
-        selectedTicketId = selected?.id;
-      }
-
+      final selectedTicketId = _ticketId;
       if (selectedTicketId == null) {
         if (!_active) {
           return;
@@ -121,7 +129,7 @@ class SupportConversationController extends ChangeNotifier {
           _threadRefreshFailed = false;
           _hasOperatorReply = false;
           _loadingThread = false;
-          _messages = _supportGreetingMessages();
+          _messages = _supportGreetingMessages(_assistantOnly);
         });
         _syncThreadPolling();
         return;
@@ -169,9 +177,12 @@ class SupportConversationController extends ChangeNotifier {
     _threadVersion = nextVersion;
     _ticketId = thread.id;
     _threadClosed = thread.isClosed;
+    if (thread.proposedAction?.id != _thread?.proposedAction?.id || thread.isClosed) _verification = null;
+    _thread = thread;
+    _assistantOnly = thread.assistantOnly;
     final nextMessages = _messagesFromThread(thread);
     _messages =
-        nextMessages.isEmpty ? _supportGreetingMessages() : nextMessages;
+        nextMessages.isEmpty ? _supportGreetingMessages(_assistantOnly) : nextMessages;
     _hasOperatorReply = nextMessages.any(
       (message) => message.role == SupportChatRole.operator,
     );
@@ -283,7 +294,72 @@ class SupportConversationController extends ChangeNotifier {
     return SupportConversationLifecycle.ready;
   }
 
+  void _onDelivery(SupportDelivery event) {
+    final message = _pending;
+    if (!_active || message == null || message.id != event.id) return;
+    if (event.rejected) {
+      _change(() {
+        message.rejected = true;
+        _sendError = 'Обнови переписку и проверь сообщение перед повторной отправкой.';
+      });
+      return;
+    }
+    _change(() {
+      _pending = null;
+      _sendError = null;
+      if (event.ticketId != null) _ticketId = event.ticketId;
+    });
+    if (event.ticketId != null) {
+      _onMessageAccepted?.call(message.text);
+      unawaited(loadInitialThread());
+    }
+  }
+
+  Future<void> cancelPending() async {
+    final item = _pending;
+    if (item == null) return;
+    try {
+      await _outbox?.cancel(item);
+    } catch (_) {
+      if (_active) _change(() => _sendError = 'Сейчас проверяем доставку. Повтори через несколько секунд.');
+    }
+  }
+
+  Future<({String summary, int version})> summary() => _service.prepareHandoff(_hostPlatform, _ticketId!);
+
+  Future<void> changeStatus({bool? close, String? actionId, bool confirm = false, String? code}) async {
+    final id = _ticketId;
+    if (id == null || _sending || _loadingThread || _pending != null) return;
+    _change(() { _sending = true; _sendError = null; });
+    _syncThreadPolling();
+    try {
+      final result = close == null
+          ? await _service.decideTicketAction(_hostPlatform, id, actionId!, confirm,
+              confirmationId: confirm ? _verification?.id : null, code: code)
+          : (ticket: await _service.setTicketClosed(_hostPlatform, id, close), verification: null);
+      if (!_active) return;
+      _change(() {
+        _applyThread(result.ticket);
+        _verification = result.verification;
+      });
+      _onMessagesChanged?.call();
+    } catch (_) {
+      if (_active) _change(() => _sendError = code == null
+          ? 'Не удалось подтвердить действие. Обнови переписку.'
+          : 'Код не удалось подтвердить. Проверь код и соединение.');
+    } finally {
+      if (_active) {
+        _change(() => _sending = false);
+        _syncThreadPolling();
+      }
+    }
+  }
+
   void retry() {
+    if (_pending != null) {
+      unawaited(_outbox?.flush(_hostPlatform));
+      return;
+    }
     if (_ticketId == null) {
       unawaited(loadInitialThread());
       return;
@@ -300,9 +376,12 @@ class SupportConversationController extends ChangeNotifier {
     required bool attachDiagnostics,
     required String statusLabel,
     required Map<String, Object?> diagnostics,
+    bool handoff = false,
+    int? expectedVersion,
   }) async {
     text = text.trim();
-    if (text.isEmpty || _sending || _loadingThread) {
+    final human = !_assistantOnly || handoff;
+    if (text.isEmpty || !canSubmit) {
       return;
     }
     if (text.length > 2000) {
@@ -311,9 +390,10 @@ class SupportConversationController extends ChangeNotifier {
       return;
     }
     final previous = _pendingDraft;
-    final clientId = previous != null && previous.text == text && previous.attached == attachDiagnostics
+    final clientId = previous != null && previous.text == text && previous.attached == attachDiagnostics &&
+        previous.human == human && previous.version == expectedVersion
         ? previous.id : OperationalIdFactory().uuidV4();
-    _pendingDraft = (text: text, attached: attachDiagnostics, id: clientId);
+    _pendingDraft = (text: text, attached: attachDiagnostics, id: clientId, human: human, version: expectedVersion);
     final pendingMessage = SupportChatMessage(
       role: SupportChatRole.user,
       body: text,
@@ -334,7 +414,8 @@ class SupportConversationController extends ChangeNotifier {
           ticketId: activeTicketId,
           body: text,
           clientMessageId: clientId,
-          requestOperator: true,
+          requestOperator: handoff,
+          expectedVersion: expectedVersion,
           routeMode: attachDiagnostics ? routeMode : null,
           statusLabel: attachDiagnostics ? statusLabel : '',
           diagnostics: attachDiagnostics ? diagnostics : const {},
@@ -358,13 +439,15 @@ class SupportConversationController extends ChangeNotifier {
         hostPlatform: _hostPlatform,
         routeMode: routeMode,
         statusLabel: attachDiagnostics ? statusLabel : '',
-        subject: 'Обращение из приложения POKROV',
+        subject: text.split('\n').first,
         body: text,
         clientMessageId: clientId,
-        requestOperator: true,
+        requestOperator: human,
+        incidentId: _incidentId,
         diagnostics: attachDiagnostics ? diagnostics : const {},
       );
       _ticketId = receipt.ticketId;
+      _assistantOnly = !human;
       if (!_active) {
         return;
       }
@@ -379,7 +462,7 @@ class SupportConversationController extends ChangeNotifier {
             role: SupportChatRole.assistant,
             label: 'Поддержка',
             body:
-                'Обращение #${receipt.ticketId} создано. Ответ появится прямо в этом чате.',
+                'Обращение №${receipt.ticketId} принято. Ответ появится здесь.',
           ),
         );
       });
@@ -406,15 +489,22 @@ class SupportConversationController extends ChangeNotifier {
       } catch (_) {
         // Keep the local confirmation when the immediate refresh is unavailable.
       }
-    } catch (_) {
-      if (!_active) {
-        return;
-      }
+    } catch (error) {
+      if (!_active) return;
       _change(() {
         _sending = false;
         _messages.remove(pendingMessage);
-        _sendError = 'Отправка не подтверждена. Текст сохранён.';
+        if (error is SupportPendingFailure) {
+          _pending = error.messageToSend;
+          _sendError = null;
+        } else {
+          _sendError = error is SupportTicketFailure ? error.message :
+              'Отправка не подтверждена. Текст сохранён.';
+        }
       });
+      if (error is SupportTicketFailure && error.statusCode == 409) {
+        unawaited(_refreshActiveThread());
+      }
       _onMessagesChanged?.call();
       _syncThreadPolling();
     }
@@ -451,6 +541,8 @@ class SupportConversationController extends ChangeNotifier {
     }
 
     writeField(thread.id);
+    writeField(thread.version);
+    writeField(thread.assistantOnly);
     writeField(thread.status);
     writeField(thread.statusTitle);
     writeField(thread.updatedAt);
@@ -481,7 +573,7 @@ class SupportConversationController extends ChangeNotifier {
     return switch (role) {
       SupportChatRole.user => '',
       SupportChatRole.operator => 'Поддержка',
-      SupportChatRole.assistant => 'Помощник POKROV',
+      SupportChatRole.assistant => 'ИИ-помощник',
     };
   }
 
@@ -506,30 +598,22 @@ class SupportConversationController extends ChangeNotifier {
         routeMode: routeMode,
         statusLabel: statusLabel,
         subject: subject,
+        requestOperator: true,
         body: body,
         clientMessageId: clientId,
         diagnostics: diagnostics,
       );
       _pendingFeedback = null;
-      if (!_active) {
-        return null;
-      }
-      _change(() {
-        _ticketId = receipt.ticketId;
-        _threadClosed = false;
-        _threadRefreshFailed = false;
-        _threadError = null;
-        _messages.add(
-          SupportChatMessage(
-            role: SupportChatRole.assistant,
-            label: 'Поддержка',
-            body:
-                'Спасибо — отзыв #${receipt.ticketId} отправлен. Ответ, если он понадобится, появится в этом чате.',
-          ),
-        );
-      });
+      if (!_active) return null;
+      _change(() => _messages.add(SupportChatMessage(
+        role: SupportChatRole.assistant, label: 'Поддержка',
+        body: 'Спасибо! Отзыв №${receipt.ticketId} появится в «Моих обращениях».',
+      )));
       _onMessagesChanged?.call();
-      _syncThreadPolling();
+      return null;
+    } on SupportPendingFailure {
+      _pendingFeedback = null;
+      if (_active) _change(() => _sendError = 'Отзыв сохранён. Доставку можно проверить в «Моих обращениях».');
       return null;
     } catch (_) {
       return 'Не удалось отправить отзыв. Проверь интернет и повтори.';
@@ -551,13 +635,13 @@ class SupportChatMessage {
   final String label;
 }
 
-List<SupportChatMessage> _supportGreetingMessages() {
+List<SupportChatMessage> _supportGreetingMessages(bool assistant) {
   return <SupportChatMessage>[
     SupportChatMessage(
       role: SupportChatRole.assistant,
-      label: 'Поддержка',
-      body:
-          'Опиши, что случилось. Проверь текст перед отправкой. Если нужно, приложи сводку из диагностики.',
+      label: assistant ? 'ИИ-помощник' : 'Поддержка',
+      body: assistant ? 'Опиши, что случилось. Можешь спросить о подписке или оплате без диагностики.'
+          : 'Проверь текст перед отправкой. Специалист ответит здесь. Не присылай пароли и коды входа.',
     ),
   ];
 }

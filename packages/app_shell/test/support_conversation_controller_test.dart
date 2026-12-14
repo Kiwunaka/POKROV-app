@@ -38,6 +38,7 @@ void main() {
     final controller = SupportConversationController(
       service: service,
       hostPlatform: HostPlatform.android,
+      initialTicketId: 20,
       onMessagesChanged: () => messageChanges++,
       jitterSource: () => 0,
     );
@@ -61,6 +62,7 @@ void main() {
     final controller = SupportConversationController(
       service: service,
       hostPlatform: HostPlatform.windows,
+      initialTicketId: 20,
       jitterSource: () => 0,
     );
     addTearDown(controller.dispose);
@@ -174,6 +176,7 @@ class _TicketService implements SupportTicketService {
     required String statusLabel,
     required String body,
     required String clientMessageId,
+    String? incidentId,
     bool requestOperator = false,
     String subject = '',
     Map<String, Object?> diagnostics = const {},
@@ -200,6 +203,7 @@ class _TicketService implements SupportTicketService {
     required int ticketId,
     required String body,
     required String clientMessageId,
+    int? expectedVersion,
     bool requestOperator = false,
     RouteMode? routeMode,
     String statusLabel = '',

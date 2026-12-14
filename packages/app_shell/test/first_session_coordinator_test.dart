@@ -99,10 +99,19 @@ class _QrActions extends _PairingActions implements DeviceLinkClient, AppFirstCl
   @override
   Future<DeviceLinkTicket> start({String purpose = 'login', String platform = 'windows'}) async {
     requests++;
-    return DeviceLinkTicket.fromJson({
+    final ticket = DeviceLinkTicket.fromJson({
       'request_id': Uri.parse(link).fragment, 'url': link, 'receiver': 'test-only',
       'expires_in': 300, 'interval': 3, 'check_code': '2756',
+      'purpose': purpose,
+      if (purpose == 'transfer') 'phone_code': 'ABCD-2345',
     });
+    if (purpose == 'transfer') {
+      ticket.settings = {
+        'theme': 'dark', 'interface': 'simple', 'tiles': ['devices', 'help'],
+        'mode': 'selectedApps', 'apps': ['com.example.missing'], 'autoWhitelist': false, 'bypass': false,
+      };
+    }
+    return ticket;
   }
 
   @override
@@ -124,9 +133,44 @@ class _QrActions extends _PairingActions implements DeviceLinkClient, AppFirstCl
   });
 
   @override
+  Future<DeviceLinkReview> progress(String id) => review(id);
+
+  @override
   Future<DeviceLinkReview> decide(String id, DeviceLinkReview view, {required bool approve}) async {
     decisions++;
     return DeviceLinkReview.fromJson({'purpose': 'login', 'status': approve ? 'approved' : 'declined'});
+  }
+}
+
+class _VerifiedBackup implements DeviceReplacementLogin {
+  @override
+  final review = DeviceLinkReview.fromJson({'status': 'ready'});
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _RecoveryActions extends _QrActions {
+  String get fixture => 'PKR-${List.filled(3, 'TEST').join('-')}';
+  int issued = 0;
+  int checked = 0;
+
+  @override
+  Future<String> rotateRecoveryCode() async {
+    issued++;
+    return fixture;
+  }
+
+  @override
+  Future<DeviceReplacementLogin> replacementLogin({String? email, required String code}) async {
+    checked++;
+    if (checked == 1 || code != fixture) throw const BootstrapFailure('invalid', code: 'recovery_code_invalid');
+    return _VerifiedBackup();
+  }
+
+  @override
+  Future<DevicePairingClaimResult> completeLogin(DeviceReplacementLogin login, DeviceReplacement? selected) async {
+    claims++;
+    return const DevicePairingClaimResult(ok: true, accountId: 'target', installId: 'phone');
   }
 }
 
@@ -202,7 +246,7 @@ void main() {
         'home-tile-bonuses', 'home-tile-route', 'home-tile-devices']) {
       expect(find.byKey(ValueKey(key)), findsNothing);
     }
-    for (final text in ['У меня есть код', 'Доступ', 'Настройки', 'Бонусы']) {
+    for (final text in ['У меня уже есть доступ', 'Доступ', 'Настройки', 'Бонусы']) {
       expect(find.text(text), findsNothing);
     }
     await tester.tap(find.byKey(const ValueKey('home-tile-country')));
@@ -230,7 +274,7 @@ void main() {
     loaded.complete(true);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('connect-action')), findsOneWidget);
-    expect(find.text('У меня есть код'), findsNothing);
+    expect(find.text('У меня уже есть доступ'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -288,9 +332,9 @@ void main() {
     ));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.text('У меня есть код'));
+    await tester.tap(find.text('У меня уже есть доступ'));
     await tester.pump();
-    final emailAction = find.text('Восстановить по почте');
+    final emailAction = find.text('Войти по почте');
     await tester.ensureVisible(emailAction);
     await tester.tap(emailAction);
     await tester.pump();
@@ -335,24 +379,46 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  for (final platform in [HostPlatform.android, HostPlatform.windows]) {
+  test('an install handoff cannot carry another platform or account data', () {
+    const handle = 'site-attribution-fixture-for-a-cold-launch';
+    const link = 'pokrov://acquisition/continue?handle=$handle&purpose=ubuntu_install';
+    for (final candidate in [
+      link.replaceFirst('ubuntu_install', 'windows_install'),
+      link.replaceFirst('ubuntu_install', 'telegram_continue'),
+      link.replaceFirst('acquisition', 'user@acquisition'),
+      link.replaceFirst('acquisition', 'acquisition:42'),
+      '$link&handle=$handle',
+      '$link&purpose=ubuntu_install',
+      '$link&account=untrusted',
+      '$link#extra',
+    ]) {
+      expect(PokrovAcquisitionHandoff.tryParse(
+        Uri.parse(candidate), hostPlatform: HostPlatform.linux,
+      ), isNull);
+    }
+  });
+
+  for (final platform in [HostPlatform.android, HostPlatform.windows, HostPlatform.linux]) {
     testWidgets('cold acquisition waits for the selected account on ${platform.name}', (tester) async {
       final actions = _AcquisitionActions()..reuseCurrentDevice = true;
       final store = _MemoryFirstLaunchStore();
-      final purpose = '${platform.name}_install';
+      final purpose = platform == HostPlatform.linux ? 'ubuntu_install' : '${platform.name}_install';
       final link = Uri.parse('pokrov://acquisition/continue?handle=site-attribution-fixture-for-a-cold-launch&purpose=$purpose');
+      final links = StreamController<Uri>();
+      addTearDown(links.close);
       await tester.pumpWidget(PokrovSeedApp(
         appContext: buildSeedAppContext(hostPlatform: platform),
         bootstrapper: actions, firstLaunchStore: store,
         clientExperienceStore: _MemoryExperience(), initialAcquisitionUri: link,
+        acquisitionUriStream: links.stream,
       ));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(actions.claimsAtConsumption, isEmpty);
       if (platform == HostPlatform.android) {
-        await tester.tap(find.text('Начать бесплатно'));
+        await tester.tap(find.text('Подключиться бесплатно'));
       } else {
-        await tester.tap(find.text('У меня есть код'));
+        await tester.tap(find.text('У меня уже есть доступ'));
         await tester.pump();
         await tester.pump(const Duration(seconds: 1));
         expect(actions.claimsAtConsumption, isEmpty);
@@ -364,6 +430,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
       expect(store.completed, isTrue);
+      links.add(link);
+      await tester.pump();
       expect(actions.claimsAtConsumption, [platform == HostPlatform.android ? 0 : 1]);
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -378,7 +446,7 @@ void main() {
     ));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.text('У меня есть код'));
+    await tester.tap(find.text('У меня уже есть доступ'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     final field = find.byKey(const ValueKey('first-launch-restore-code-field'));
@@ -407,6 +475,49 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('backup login can retry and issuing a new code is explicit and shown once', (tester) async {
+    final service = _RecoveryActions();
+    final store = _MemoryFirstLaunchStore();
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      bootstrapper: service, firstLaunchStore: store, clientExperienceStore: _MemoryExperience(),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('У меня уже есть доступ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Войти по резервному коду'));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const ValueKey('recovery-code-input'));
+    final submit = find.byKey(const ValueKey('recovery-code-submit'));
+    expect(tester.widget<TextField>(input).obscureText, isTrue);
+    await tester.enterText(input, service.fixture.toLowerCase());
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(store.completed, isFalse);
+    expect(find.textContaining('Код не подошёл'), findsOneWidget);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(store.completed, isTrue);
+    expect((service.claims, service.redeems), (1, 0));
+    await tester.tap(find.byKey(const ValueKey('nav-access')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Telegram и почта'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Telegram и почта'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Резервный код'));
+    await tester.pumpAndSettle();
+    expect(service.issued, 0);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(service.issued, 1);
+    expect(find.byType(SelectableText), findsOneWidget);
+    await tester.tap(find.text('Готово'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Windows QR sign-in waits for approval and leaves VPN off', (tester) async {
     final service = _QrActions();
     final store = _MemoryFirstLaunchStore();
@@ -415,8 +526,12 @@ void main() {
       bootstrapper: service, firstLaunchStore: store, clientExperienceStore: _MemoryExperience(),
     ));
     await tester.pumpAndSettle();
+    expect(find.text('2756'), findsNothing);
+    await tester.tap(find.text('У меня уже есть доступ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Войти по QR-коду'));
+    await tester.pumpAndSettle();
     expect(find.text('2756'), findsOneWidget);
-    expect(find.text('У меня есть код'), findsOneWidget);
     expect(find.byKey(const ValueKey('connect-action')), findsNothing);
     await tester.pump(const Duration(seconds: 4));
     expect(service.claims, 0);
@@ -427,6 +542,39 @@ void main() {
     expect(service.claims, 1);
     expect(store.completed, isTrue);
     expect(find.byKey(const ValueKey('first-launch-gate-exited')), findsOneWidget);
+    expect(nativeCalls, isNot(contains('runtimeEngine.connect')));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('new Android keeps subscription when the settings preview is skipped', (tester) async {
+    final service = _QrActions();
+    final store = _MemoryFirstLaunchStore();
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      bootstrapper: service, firstLaunchStore: store, clientExperienceStore: _MemoryExperience(),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('У меня уже есть доступ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Перенести доступ'));
+    await tester.pumpAndSettle();
+    expect(find.text('ABCD-2345'), findsOneWidget);
+    expect(find.text('2756'), findsOneWidget);
+    expect(store.completed, isFalse);
+    service.approved = true;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Доступ перенесён'), findsOneWidget);
+    expect(find.textContaining('Совпадений нет'), findsOneWidget);
+    final skip = find.text('Пропустить настройки');
+    await tester.ensureVisible(skip);
+    await tester.tap(skip);
+    await tester.pumpAndSettle();
+    expect(store.completed, isTrue);
+    expect(service.claims, 1);
     expect(nativeCalls, isNot(contains('runtimeEngine.connect')));
     await tester.pumpWidget(const SizedBox.shrink());
   });

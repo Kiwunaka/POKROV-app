@@ -5,6 +5,26 @@ import 'package:pokrov_app_shell/app_shell.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
 
 void main() {
+  testWidgets('trial gives the main action to a purchase in the last day or after the bonus', (tester) async {
+    for (final (hours, claimed) in [(25, false), (24, false), (120, true)]) {
+      await tester.pumpWidget(PokrovSeedApp(
+        appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+        bootstrapper: _TrialClient(hours, claimed),
+        firstLaunchStore: _CompletedFirstLaunch(), clientExperienceStore: _MemoryExperience(),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-access')));
+      await tester.pumpAndSettle();
+      final bonusFirst = hours > 24 && !claimed;
+      final primary = find.widgetWithText(FilledButton,
+          bonusFirst ? 'Получить 5 дней за Telegram' : 'Выбрать тариф от 100 ₽');
+      expect(primary, findsOneWidget);
+      expect(find.text('Выбрать тариф от 100 ₽'), findsOneWidget);
+      expect(find.text('Ещё 5 дней за Telegram'), !bonusFirst && !claimed ? findsOneWidget : findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
   testWidgets('device actions show failures and remain retryable', (tester) async {
     final client = _DeviceClient();
     await tester.pumpWidget(PokrovSeedApp(
@@ -134,6 +154,29 @@ class _DeviceClient implements ManagedProfileBootstrapper, AppFirstClientDataSer
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _TrialClient extends _DeviceClient implements AppFirstBonusActionService {
+  _TrialClient(this.hours, this.claimed);
+  final int hours;
+  final bool claimed;
+
+  @override
+  Future<ClientSubscriptionInfo> fetchClientSubscription({required HostPlatform hostPlatform,
+      Duration? requestTimeout, Future<void>? cancelled}) async => ClientSubscriptionInfo.fromJson({
+    'lane': claimed ? 'bonusPremium' : 'trialPremium',
+    'daysLeft': (hours / 24).ceil(),
+    'expiresAt': DateTime.now().toUtc().add(Duration(hours: hours)).toIso8601String(),
+    'plans': [{'id': 'start_99', 'title': 'Первый месяц', 'price': '100 ₽'}],
+  });
+
+  @override
+  Future<AppFirstBonusSummary> fetchBonusSummary({required HostPlatform hostPlatform}) async => AppFirstBonusSummary(
+    referralCount: 0, referralCode: '', referralBonusDays: 10, channelBonusPremiumDays: 5,
+    channelBonusClaimedAt: claimed ? DateTime.now().toUtc().toIso8601String() : '',
+    openingBonusPremiumDays: 0, openingBonusClaimed: false, channelUsername: '',
+    tierKey: '', tierPercent: 0, paidReferrals: 0, nextTierKey: '', nextTierAt: null,
+  );
 }
 
 class _CompletedFirstLaunch implements PokrovFirstLaunchStore {

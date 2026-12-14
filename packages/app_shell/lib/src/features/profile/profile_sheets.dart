@@ -6,6 +6,7 @@ Future<void> _showRedeemSheet(
   required ValueChanged<String> onRedeem,
   VoidCallback? onTelegramCode,
   VoidCallback? onEmailRecovery,
+  VoidCallback? onBackupLogin,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -66,6 +67,14 @@ Future<void> _showRedeemSheet(
                 },
                 icon: const Icon(Icons.alternate_email_rounded),
                 label: const Text('Восстановить по почте'),
+              ),
+              if (onBackupLogin != null) TextButton.icon(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  onBackupLogin();
+                },
+                icon: const Icon(Icons.lock_open_rounded),
+                label: const Text('Войти по резервному коду'),
               ),
             ],
           ),
@@ -261,6 +270,9 @@ class _RedeemFieldsState extends State<_RedeemFields> {
         TextField(
           key: const ValueKey('profile-redeem-code-field'),
           controller: _controller,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => _submit(),
           onChanged: (value) {
@@ -294,6 +306,8 @@ typedef _RemoveDevice = Future<ClientDeviceConfirmation?> Function(
 
 Future<void> _showDevicesSheet(
   BuildContext context, {
+  VoidCallback? onTransfer,
+  VoidCallback? onInviteFamily,
   required VoidCallback onSupport,
   required Future<ClientDeviceList> Function() onFetchDevices,
   required _RemoveDevice onRevokeDevice,
@@ -306,6 +320,8 @@ Future<void> _showDevicesSheet(
     isScrollControlled: true,
     sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
     builder: (context) => _DevicesSheet(
+      onTransfer: onTransfer,
+      onInviteFamily: onInviteFamily,
       onSupport: onSupport,
       onFetchDevices: onFetchDevices,
       onRevokeDevice: onRevokeDevice,
@@ -318,6 +334,8 @@ Future<void> _showDevicesSheet(
 class _DevicesSheet extends StatefulWidget {
   const _DevicesSheet({
     super.key,
+    this.onTransfer,
+    this.onInviteFamily,
     this.embedded = false,
     required this.onSupport,
     required this.onFetchDevices,
@@ -327,6 +345,8 @@ class _DevicesSheet extends StatefulWidget {
   });
 
   final Future<ClientDeviceList> Function() onFetchDevices;
+  final VoidCallback? onTransfer;
+  final VoidCallback? onInviteFamily;
   final bool embedded;
   final _RemoveDevice onRevokeDevice;
   final VoidCallback onSupport;
@@ -480,6 +500,15 @@ class _DevicesSheetState extends State<_DevicesSheet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Мои устройства', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+              if (widget.onTransfer != null) ...[
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  key: const ValueKey('phone-transfer-out'),
+                  onPressed: widget.onTransfer,
+                  icon: const Icon(Icons.phonelink_setup_rounded),
+                  label: const Text('Перенести на новый телефон'),
+                ),
+              ],
               const SizedBox(height: 8),
               Text(
                 'Здесь видны устройства, на которых ты вошёл в POKROV.',
@@ -502,7 +531,7 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Вход по коду',
+                            widget.onInviteFamily == null ? 'Вход по коду' : 'Добавить своё устройство',
                             style: Theme.of(context).textTheme.titleSmall,
                           ),
                           const SizedBox(height: 4),
@@ -603,6 +632,17 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                 ),
               ],
               const SizedBox(height: 14),
+              if (widget.onInviteFamily != null) ...[
+                ui.PokrovEntryRow(
+                  icon: Icons.group_add_outlined, title: 'Пригласить близкого',
+                  hint: 'У близкого будет отдельный аккаунт. Код для входа передавать не нужно.',
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    widget.onInviteFamily!();
+                  },
+                ),
+                const SizedBox(height: 12),
+              ],
               FutureBuilder<ClientDeviceList>(
                 future: _future,
                 builder: (context, snapshot) {
@@ -648,7 +688,7 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                       ),
                       if (list.limit != null && list.limit! > 0) ...[
                         LinearProgressIndicator(
-                          value: (items.length / list.limit!).clamp(0, 1),
+                          value: (list.occupied / list.limit!).clamp(0, 1),
                           borderRadius: BorderRadius.circular(4),
                           backgroundColor: tokens.line,
                           color: tokens.accent,
@@ -659,8 +699,8 @@ class _DevicesSheetState extends State<_DevicesSheet> {
                       ],
                       if (list.full) Text(
                         items.length == 1 && items.first.current
-                            ? 'Место занято этим устройством. Чтобы заменить его, войди в тот же аккаунт в браузере на другом устройстве и открой «Устройства».'
-                            : 'Все места заняты. Чтобы освободить место, выбери старое устройство.',
+                            ? 'При входе на новом устройстве подтверди замену. До завершения входа доступ здесь сохранится.'
+                            : 'Все места заняты. При входе на новом устройстве выбери, какое из старых заменить.',
                         style: TextStyle(color: tokens.ink, fontWeight: FontWeight.w500),
                       ),
                       for (final device in items)
@@ -1105,7 +1145,9 @@ class _NotificationRow extends StatelessWidget {
     final created = _formatClientDate(item.createdAt);
     final href = item.ctaHref;
     final openAction = onOpenAction;
-    final internalAction = openAction != null && (item.action == 'renew' || item.action == 'servers' || item.action == 'update');
+    final internalAction = openAction != null &&
+        !(item.kind == 'support' && href != null) &&
+        const {'renew', 'servers', 'update', 'support', 'return', 'survey', 'checkout', 'requests', 'bonus', 'programs'}.contains(item.action);
     final showCta = (href != null || internalAction) && item.ctaLabel.trim().isNotEmpty;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),

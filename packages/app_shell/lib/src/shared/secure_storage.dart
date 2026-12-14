@@ -8,13 +8,18 @@ class PokrovSecureStorage {
       : _storage = storage ?? const FlutterSecureStorage();
 
   final FlutterSecureStorage _storage;
-  static Future<void> _windowsOperations = Future<void>.value();
+  static Future<void>? _windowsOperations;
 
   Future<T> _serialize<T>(Future<T> Function() operation) {
     if (!Platform.isWindows) return operation();
-    final next = _windowsOperations.then((_) => operation());
+    final next = (_windowsOperations ?? Future<void>.value()).then((_) => operation());
     // The caller receives the original failure; it must not poison later IO.
-    _windowsOperations = next.then<void>((_) {}, onError: (Object _) {});
+    final tail = next.then<void>((_) {}, onError: (Object _) {});
+    _windowsOperations = tail;
+    // Drop an idle queue so the next operation starts in its caller's zone.
+    tail.then((_) {
+      if (identical(_windowsOperations, tail)) _windowsOperations = null;
+    });
     return next;
   }
 

@@ -7,7 +7,7 @@ import 'widgets.dart';
 /// Welcome card shown before the account exists.
 class StartScreen extends StatefulWidget {
   const StartScreen({super.key, required this.onStart, required this.onHaveCode, this.onPrivacy,
-    this.offer = 'Начни бесплатно. Карта не нужна.\nВключается одной кнопкой.', this.notice, this.showPrivacyNotice = true});
+    this.offer = '5 дней без карты и регистрации.\nРазреши подключение VPN по запросу системы.', this.notice, this.showPrivacyNotice = true});
 
   final VoidCallback onStart;
   final VoidCallback onHaveCode;
@@ -29,8 +29,8 @@ class _StartScreenState extends State<StartScreen> with SingleTickerProviderStat
     final calm = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     if (calm) {
       _pulse.stop();
-    } else if (!_pulse.isAnimating) {
-      _pulse.repeat();
+    } else if (!_pulse.isAnimating && !_pulse.isCompleted) {
+      _pulse.repeat(count: 2);
     }
   }
 
@@ -43,17 +43,18 @@ class _StartScreenState extends State<StartScreen> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: Color(0xFFEEF2F0),
+      color: pokrovColor(context, PokrovColors.canvas),
       child: SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: EdgeInsets.all(16),
             child: Container(
-              padding: EdgeInsets.fromLTRB(22, 28, 22, 22),
+              constraints: const BoxConstraints(maxWidth: 480),
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
               decoration: BoxDecoration(
                 color: pokrovColor(context, PokrovColors.surface),
                 borderRadius: BorderRadius.circular(32),
-                boxShadow: [BoxShadow(color: Color(0x24103D2E), blurRadius: 60, offset: Offset(0, 20))],
+                boxShadow: const [BoxShadow(color: Color(0x10103D2E), blurRadius: 36, offset: Offset(0, 8))],
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -89,14 +90,14 @@ class _StartScreenState extends State<StartScreen> with SingleTickerProviderStat
                     ),
                   ),
                   SizedBox(height: 12),
-                  Text('Привет! Это POKROV', textAlign: TextAlign.center, style: pokrovTextStyle(context, PokrovText.title), textScaler: pokrovTitleScaler(context)),
+                  Text('POKROV VPN', textAlign: TextAlign.center, style: pokrovTextStyle(context, PokrovText.title), textScaler: pokrovTitleScaler(context)),
                   SizedBox(height: 6),
                   Text(widget.offer, textAlign: TextAlign.center, style: TextStyle(fontSize: 16, height: 1.45, color: pokrovColor(context, PokrovColors.soft))),
                   if (widget.notice != null) widget.notice!,
                   SizedBox(height: 24),
-                  PrimaryButton(key: ValueKey('first-launch-new-user'), label: 'Начать бесплатно', icon: Icons.bolt_rounded, onPressed: widget.onStart, height: 58),
+                  PrimaryButton(key: ValueKey('first-launch-new-user'), label: 'Подключиться бесплатно', onPressed: widget.onStart, height: 58),
                   SizedBox(height: 10),
-                  SecondaryButton(key: ValueKey('first-launch-returning-user'), label: 'У меня есть код', onPressed: widget.onHaveCode),
+                  SecondaryButton(key: ValueKey('first-launch-returning-user'), label: 'У меня уже есть доступ', onPressed: widget.onHaveCode),
                   SizedBox(height: 16),
                   if (widget.showPrivacyNotice) InkWell(
                     onTap: widget.onPrivacy,

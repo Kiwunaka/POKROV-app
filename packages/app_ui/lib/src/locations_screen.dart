@@ -127,7 +127,9 @@ class QuickCountries extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final listed = {for (final c in data.countries) if (c.available || c.connected) c.code: c};
+    final listed = {for (final c in data.countries)
+      if (c.connected || c.code == data.selectedCode ||
+          c.available && !data.favoriteCountries.contains(c.code)) c.code: c};
     // Recent picks decide membership, never move the clicked row under the pointer.
     final visible = {
       for (final c in listed.values) if (c.connected) c.code,
@@ -143,11 +145,71 @@ class QuickCountries extends StatelessWidget {
       _CountryRow(selected: data.selectedCode == null, onTap: onAuto),
       for (final c in listed.values.where((c) => visible.contains(c.code)))
         _CountryRow(country: c, selected: data.selectedCode == c.code,
-          onTap: !c.available || onSelect == null ? null : () => onSelect!(c.code)),
+          onTap: !c.available || onSelect == null ? null : () => onSelect!(c.code),
+          star: _FavoriteStar.country(data, c)),
+      _Favorites(data: data, onSelect: onSelect),
       const SizedBox(height: 8),
       Text(data.notice ?? (connected ? 'При смене страны VPN переподключится.'
           : 'Выбор сохранится до подключения.'),
         style: pokrovTextStyle(context, PokrovText.caption)),
+    ]);
+  }
+}
+
+class _FavoriteStar extends StatelessWidget {
+  const _FavoriteStar({required this.code, required this.name, required this.selected,
+      required this.onToggle, this.inList = false});
+
+  factory _FavoriteStar.country(LocationsViewData data, CountryOption country, {bool inList = false}) =>
+      _FavoriteStar(code: country.code, name: country.name, selected: data.favoriteCountries.contains(country.code),
+          onToggle: data.onFavoriteCountry, inList: inList);
+
+  final String code;
+  final String name;
+  final bool selected;
+  final bool inList;
+  final ValueChanged<String>? onToggle;
+
+  @override
+  Widget build(BuildContext context) => onToggle == null ? const SizedBox.shrink() : IconButton(
+    key: ValueKey('${inList ? 'unstar' : 'star'}-$code'),
+    tooltip: selected ? 'Убрать из избранного · $name' : 'В избранное · $name',
+    onPressed: () => onToggle!(code),
+    style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+    icon: Icon(selected ? Icons.star_rounded : Icons.star_border_rounded,
+        color: selected ? pokrovColor(context, PokrovColors.warnDot) : pokrovColor(context, PokrovColors.soft)),
+  );
+}
+
+class _Favorites extends StatelessWidget {
+  const _Favorites({required this.data, required this.onSelect});
+  final LocationsViewData data;
+  final ValueChanged<String>? onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    if (data.favoriteCountries.isEmpty && data.favoriteNodes.isEmpty) return const SizedBox.shrink();
+    final rows = <Widget>[
+      for (final country in data.countries)
+        if (data.favoriteCountries.contains(country.code))
+          _CountryRow(country: country, selected: data.selectedCode == country.code,
+            inList: true, star: _FavoriteStar.country(data, country, inList: true),
+            onTap: onSelect == null ? null : country.available ? () => onSelect!(country.code)
+                : () => data.onUnavailable?.call(country, null)),
+      for (final country in data.countries)
+        for (final server in country.servers)
+          if (data.favoriteNodes.contains(server.code))
+            _ServerStatusRow(data: data, country: country, server: server, busy: onSelect == null, inList: true),
+    ];
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SectionLabel('Избранное · ${rows.length}'),
+      PokrovCard(padding: const EdgeInsets.all(6), child: Column(children: [
+        for (final (index, row) in rows.indexed) ...[
+          if (index > 0) Divider(height: 1, color: pokrovColor(context, PokrovColors.line)),
+          row,
+        ],
+      ])),
     ]);
   }
 }
@@ -196,6 +258,7 @@ class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMix
       if (data.notice case final notice?) Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Text(notice, style: pokrovTextStyle(context, PokrovText.caption))),
+      if (!searching) _Favorites(data: data, onSelect: widget.onSelect),
       Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: TextField(
         key: const ValueKey('country-search'), controller: _query,
         autofocus: Theme.of(context).platform == TargetPlatform.windows,
@@ -225,14 +288,16 @@ class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMix
             if (i > 0) Divider(height: 1, color: pokrovColor(context, PokrovColors.line)),
             StatefulBuilder(key: ValueKey('country-group-${c.code}'), builder: (context, updateRow) {
               final row = _CountryRow(country: c, selected: c.code == selected,
-                onTap: !c.available || widget.onSelect == null ? null : () => widget.onSelect!(c.code));
+                onTap: widget.onSelect == null ? null : c.available ? () => widget.onSelect!(c.code)
+                    : data.onUnavailable == null ? null : () => data.onUnavailable!(c, null));
+              final star = _FavoriteStar.country(data, c);
               final open = _expanded.contains(c.code);
-              Widget heading = row;
+              Widget heading = Row(children: [Expanded(child: row), star]);
               if (c.servers.isNotEmpty) {
                 final count = c.servers.length;
                 final word = count % 100 >= 11 && count % 100 <= 14 ? 'серверов'
                     : switch (count % 10) { 1 => 'сервер', 2 || 3 || 4 => 'сервера', _ => 'серверов' };
-                final toggle = Semantics(expanded: open, label: c.name, child: TextButton(
+                Widget toggle(bool compact) => Semantics(expanded: open, label: c.name, child: TextButton(
                   key: ValueKey('expand-servers-${c.code}'),
                   onPressed: () => updateRow(() {
                     if (open) { _expanded.remove(c.code); } else { _expanded.add(c.code); }
@@ -241,20 +306,21 @@ class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMix
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     textStyle: const TextStyle(fontFamily: pokrovFontFamily, fontSize: 13, fontWeight: FontWeight.w600)),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Flexible(child: Text('$count $word')),
+                    Flexible(child: Text(compact ? '$count' : '$count $word', semanticsLabel: '$count $word')),
                     Icon(open ? Icons.expand_less : Icons.expand_more, size: 18),
                   ]),
                 ));
-                heading = many || MediaQuery.sizeOf(context).width < 370
-                    ? Column(children: [row, Align(alignment: Alignment.centerRight, child: toggle)])
-                    : Row(children: [Expanded(child: row), toggle]);
+                heading = LayoutBuilder(builder: (context, box) => many || box.maxWidth < 295
+                    ? Column(children: [Row(children: [Expanded(child: row), star]),
+                        Align(alignment: Alignment.centerRight, child: toggle(false))])
+                    : Row(children: [Expanded(child: row), toggle(box.maxWidth < 335), star]));
               }
               return Column(children: [
                 heading,
                 if (widget.protocol != null && c.code == selected)
                   Padding(padding: const EdgeInsets.only(left: 14, bottom: 10), child: widget.protocol),
                 if (open) for (final server in c.servers)
-                  _ServerStatusRow(server: server, busy: widget.onSelect == null),
+                  _ServerStatusRow(data: data, country: c, server: server, busy: widget.onSelect == null),
               ]);
             }),
           ],
@@ -265,7 +331,9 @@ class _CountriesState extends State<_Countries> with AutomaticKeepAliveClientMix
 }
 
 class _CountryRow extends StatelessWidget {
-  const _CountryRow({this.country, required this.selected, required this.onTap});
+  const _CountryRow({this.country, required this.selected, required this.onTap, this.star, this.inList = false});
+  final Widget? star;
+  final bool inList;
   final CountryOption? country;
   final bool selected;
   final VoidCallback? onTap;
@@ -276,12 +344,13 @@ class _CountryRow extends StatelessWidget {
     final ping = c?.pingMs;
     final caption = [
       if (c == null) 'POKROV выберет страну',
+      if (c != null && !selected && !c.connected && c.available && (inList || c.servers.isNotEmpty)) 'Автовыбор сервера',
       if (c != null && selected && !c.connected) 'Выбрано',
       if (c?.selectionNote case final note?) note,
       if (ping != null && c!.available) '$ping мс',
     ].join(' · ');
-    return Semantics(
-      key: ValueKey(c == null ? 'quick-auto' : 'locations-country-${c.code}'),
+    final row = Semantics(
+      key: ValueKey(c == null ? 'quick-auto' : inList ? 'favorite-country-${c.code}' : 'locations-country-${c.code}'),
       selected: selected, button: true, enabled: onTap != null,
       child: Ink(
         decoration: selected ? BoxDecoration(
@@ -304,11 +373,16 @@ class _CountryRow extends StatelessWidget {
         )),
       ),
     );
+    return star == null ? row : Row(children: [Expanded(child: row), star!]);
   }
 }
 class _ServerStatusRow extends StatelessWidget {
-  const _ServerStatusRow({required this.server, required this.busy});
+  const _ServerStatusRow({required this.data, required this.country, required this.server, required this.busy,
+      this.inList = false});
 
+  final LocationsViewData data;
+  final CountryOption country;
+  final bool inList;
   final LocationServerOption server;
   final bool busy;
 
@@ -321,18 +395,22 @@ class _ServerStatusRow extends StatelessWidget {
       LocationServerState.unavailable => Theme.of(context).colorScheme.error,
       LocationServerState.unknown => pokrovColor(context, PokrovColors.soft),
     };
-    return Semantics(
+    final unavailable = data.onUnavailable != null && (server.state == LocationServerState.maintenance ||
+        server.state == LocationServerState.unavailable || data.favoriteNodes.contains(server.code));
+    return Row(children: [
+      Expanded(child: Semantics(
       selected: server.selected,
       child: InkWell(
-        key: ValueKey('location-server-${server.code}'),
-        onTap: busy ? null : server.onTap,
+        key: ValueKey(inList ? 'favorite-server-${server.code}' : 'location-server-${server.code}'),
+        onTap: busy ? null : server.onTap ?? (unavailable ? () => data.onUnavailable!(country, server) : null),
         borderRadius: BorderRadius.circular(12),
         child: Container(
           constraints: const BoxConstraints(minHeight: 48),
           padding: const EdgeInsets.fromLTRB(12, 8, 2, 8),
           child: Row(
             children: [
-              Icon(Icons.circle, size: 7, color: color),
+              if (inList) FlagTile(code: country.code, size: 30)
+              else Icon(Icons.circle, size: 7, color: color),
               const SizedBox(width: 11),
               Expanded(
                 child: Column(
@@ -348,6 +426,9 @@ class _ServerStatusRow extends StatelessWidget {
           ),
         ),
       ),
-    );
+      )),
+      _FavoriteStar(code: server.code, name: server.name, inList: inList,
+          selected: data.favoriteNodes.contains(server.code), onToggle: data.onFavoriteNode),
+    ]);
   }
 }

@@ -36,20 +36,22 @@ void TestRoundTrips() {
 
   const Message acquisition{
       Command::kAcquisitionContinue,
-      "pokrov://acquisition/continue?result=success&state=test"};
+      "pokrov://acquisition/continue?handle=site-attribution-fixture-for-a-cold-launch&purpose=windows_install"};
   const auto acquisition_frame = pokrov::activation::Encode(acquisition);
   Expect(pokrov::activation::Decode(acquisition_frame.data(),
                                     acquisition_frame.size()) == acquisition,
          "acquisition frame did not round-trip");
 
-  for (const auto* uri : {"pokrov://pair?code=ABCD-9XYZ",
+  for (const auto* uri : {"pokrov://renew?code=abcdefghijklmnopqrstuv",
+                          "pokrov://renew/?code=abcdefghijklmnopqrstuv",
+                          "pokrov://pair?code=ABCD-9XYZ",
                           "pokrov://pair/?code=ABCD-9XYZ"}) {
     const Message pairing{Command::kAcquisitionContinue, uri};
     const auto pairing_frame = pokrov::activation::Encode(pairing);
     Expect(!pairing_frame.empty() &&
                pokrov::activation::Decode(pairing_frame.data(),
                                           pairing_frame.size()) == pairing,
-           "pairing continuation did not reach the existing app");
+           "continuation did not reach the existing app");
   }
 }
 
@@ -65,10 +67,14 @@ void TestRejectsMalformedFrames() {
              Command::kAcquisitionContinue, "https://example.invalid/"})
              .empty(),
          "acquisition accepted another origin");
-  for (const auto* uri : {"pokrov://pair/another?code=ABCD-9XYZ",
+  for (const auto* uri : {"pokrov://open/?account=untrusted",
+                          "pokrov://telegram/?code=untrusted",
+                          "pokrov://renew/another?code=abcdefghijklmnopqrstuv",
+                          "pokrov://renew?code=abcdefghijklmnopqrstuv#extra",
+                          "pokrov://pair/another?code=ABCD-9XYZ",
                           "pokrov://pair//?code=ABCD-9XYZ"}) {
     Expect(!pokrov::activation::IsPokrovAcquisitionUri(uri),
-           "pairing accepted a non-root path");
+           "unsupported handoff route was accepted");
   }
   Expect(pokrov::activation::Encode(Message{
              Command::kAcquisitionContinue,

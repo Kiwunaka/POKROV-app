@@ -106,6 +106,7 @@ class PokrovPostConnectShortcut {
 class PokrovClientExperienceState {
   const PokrovClientExperienceState({
     required this.favoriteNodeCodes,
+    this.favoriteCountryCodes = const [],
     required this.recentNodeCodes,
     required this.protectionEvents,
     required this.postConnectShortcuts,
@@ -130,6 +131,7 @@ class PokrovClientExperienceState {
 
   const PokrovClientExperienceState.empty()
       : favoriteNodeCodes = const <String>[],
+        favoriteCountryCodes = const <String>[],
         recentNodeCodes = const <String>[],
         protectionEvents = const <PokrovProtectionEvent>[],
         postConnectShortcuts = const <PokrovPostConnectShortcut>[],
@@ -152,6 +154,7 @@ class PokrovClientExperienceState {
         firstRouteScopeMode = null;
 
   final List<String> favoriteNodeCodes;
+  final List<String> favoriteCountryCodes;
   final List<String> recentNodeCodes;
   final List<PokrovProtectionEvent> protectionEvents;
   final List<PokrovPostConnectShortcut> postConnectShortcuts;
@@ -179,6 +182,7 @@ class PokrovClientExperienceState {
 
   PokrovClientExperienceState copyWith({
     List<String>? favoriteNodeCodes,
+    List<String>? favoriteCountryCodes,
     List<String>? recentNodeCodes,
     List<PokrovProtectionEvent>? protectionEvents,
     List<PokrovPostConnectShortcut>? postConnectShortcuts,
@@ -202,6 +206,7 @@ class PokrovClientExperienceState {
   }) {
     return PokrovClientExperienceState(
       favoriteNodeCodes: favoriteNodeCodes ?? this.favoriteNodeCodes,
+      favoriteCountryCodes: favoriteCountryCodes ?? this.favoriteCountryCodes,
       recentNodeCodes: recentNodeCodes ?? this.recentNodeCodes,
       protectionEvents: protectionEvents ?? this.protectionEvents,
       postConnectShortcuts: postConnectShortcuts ?? this.postConnectShortcuts,
@@ -265,6 +270,9 @@ class PokrovClientExperienceState {
         'direct';
     return PokrovClientExperienceState(
       favoriteNodeCodes: favorites,
+      favoriteCountryCodes: _experienceNodeCodes(json['favoriteCountryCodes'], limit: 50)
+          .where((code) => RegExp(r'^[a-z]{2}$').hasMatch(code))
+          .map((code) => code.toUpperCase()).toList(growable: false),
       recentNodeCodes: recents,
       protectionEvents: events,
       postConnectShortcuts: shortcuts,
@@ -303,6 +311,7 @@ class PokrovClientExperienceState {
   Map<String, Object?> toJson() => <String, Object?>{
         'version': _clientExperienceStateVersion,
         'favoriteNodeCodes': favoriteNodeCodes.take(50).toList(growable: false),
+        'favoriteCountryCodes': favoriteCountryCodes.take(50).toList(growable: false),
         'recentNodeCodes': recentNodeCodes.take(12).toList(growable: false),
         'protectionEvents': protectionEvents
             .take(20)

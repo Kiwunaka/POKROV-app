@@ -213,8 +213,8 @@ Future<bool> _showVpnPermissionExplainer(
       title: Text(recovery ? 'Разрешение на VPN не выдано' : 'Разреши VPN'),
       content: Text(
         recovery
-            ? 'В запросе на VPN нажми «ОК», чтобы подключиться. Разрешать уведомления необязательно.'
-            : 'Сначала Android может предложить уведомления о состоянии VPN. От них можно отказаться.\n\nВ запросе на подключение нажми «ОК», чтобы включить VPN.',
+            ? 'Нажми «Запросить ещё раз». В окне Android выбери «ОК», чтобы включить VPN.'
+            : 'В запросе Android на подключение нажми «ОК», чтобы включить VPN.',
       ),
       actions: [
         TextButton(
@@ -247,6 +247,10 @@ class _FirstLaunchGate extends StatelessWidget {
     required this.onOpenTelegram,
     required this.onOpenCabinet,
     required this.onEmailRecovery,
+    required this.onQrLogin,
+    required this.onTransfer,
+    required this.onBackupLogin,
+    required this.onGuestHelp,
   });
 
   final SeedAppContext appContext;
@@ -261,18 +265,27 @@ class _FirstLaunchGate extends StatelessWidget {
   final VoidCallback onOpenTelegram;
   final VoidCallback onOpenCabinet;
   final VoidCallback? onEmailRecovery;
+  final VoidCallback? onQrLogin;
+  final VoidCallback? onTransfer;
+  final VoidCallback? onBackupLogin;
+  final VoidCallback onGuestHelp;
 
   @override
   Widget build(BuildContext context) {
     final p = PokrovPalette.of(context);
     final compactHeight = MediaQuery.sizeOf(context).height < 680;
+    if (step == _FirstLaunchStep.choice) {
+      return _FirstLaunchChoiceScreen(
+        appContext: appContext,
+        acquisitionState: acquisitionState,
+        onNewUser: onNewUser,
+        onReturningUser: onReturningUser,
+      );
+    }
     // Fills whatever slot hosts it (the shell keeps it in a Positioned.fill)
     // so the Welcome Handover transition can wrap it freely.
     return PopScope(
-      // Android back on the restore step returns to the new/returning
-      // choice instead of backgrounding the app; the choice step keeps
-      // the default system behavior.
-      canPop: step == _FirstLaunchStep.choice,
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !busy) {
           onBack();
@@ -324,10 +337,9 @@ class _FirstLaunchGate extends StatelessWidget {
                   child: Center(
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
-                        maxWidth: step == _FirstLaunchStep.restore ? 560 : 900,
+                        maxWidth: 560,
                       ),
-                      child: step == _FirstLaunchStep.restore
-                          ? _FirstLaunchRestoreScreen(
+                      child: _FirstLaunchRestoreScreen(
                               codeController: restoreCodeController,
                               busy: busy,
                               onBack: onBack,
@@ -335,12 +347,10 @@ class _FirstLaunchGate extends StatelessWidget {
                               onOpenTelegram: onOpenTelegram,
                               onOpenCabinet: onOpenCabinet,
                               onEmailRecovery: onEmailRecovery,
-                            )
-                          : _FirstLaunchChoiceScreen(
-                              appContext: appContext,
-                              acquisitionState: acquisitionState,
-                              onNewUser: onNewUser,
-                              onReturningUser: onReturningUser,
+                              onQrLogin: onQrLogin,
+                              onTransfer: onTransfer,
+                              onBackupLogin: onBackupLogin,
+                              onGuestHelp: onGuestHelp,
                             ),
                     ),
                   ),
@@ -375,7 +385,8 @@ class _FirstLaunchChoiceScreen extends StatelessWidget {
   Widget build(BuildContext context) => ui.StartScreen(
     key: const ValueKey('first-launch-choice-screen'),
     onStart: onNewUser, onHaveCode: onReturningUser,
-    offer: ruDays(appContext.runtimeProfile.trialDays) + ' бесплатно. Карта не нужна.\nВключается одной кнопкой.',
+    offer: '${ruDays(appContext.runtimeProfile.trialDays)} без карты и регистрации.\n'
+        'Разреши подключение VPN по запросу системы. Сервер выберем сами.',
     showPrivacyNotice: appContext.hostPlatform == HostPlatform.android,
     notice: acquisitionState == FirstSessionAcquisitionState.idle ? null
         : _FirstLaunchAcquisitionNotice(state: acquisitionState),
@@ -455,6 +466,10 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
     required this.onOpenTelegram,
     required this.onOpenCabinet,
     required this.onEmailRecovery,
+    required this.onQrLogin,
+    required this.onTransfer,
+    required this.onBackupLogin,
+    required this.onGuestHelp,
   });
 
   final TextEditingController codeController;
@@ -464,12 +479,15 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
   final VoidCallback onOpenTelegram;
   final VoidCallback onOpenCabinet;
   final VoidCallback? onEmailRecovery;
+  final VoidCallback? onQrLogin;
+  final VoidCallback? onTransfer;
+  final VoidCallback? onBackupLogin;
+  final VoidCallback onGuestHelp;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final p = PokrovPalette.of(context);
-    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
     return Material(
       key: const ValueKey('first-launch-restore-screen'),
       color: Colors.transparent,
@@ -503,7 +521,7 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
-                      'Войти по коду',
+                      'Войти в POKROV',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleLarge?.copyWith(
@@ -515,6 +533,33 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 10),
+              if (onTransfer != null) FilledButton.icon(
+                onPressed: busy ? null : onTransfer,
+                icon: const Icon(Icons.phonelink_setup_rounded),
+                label: const Text('Перенести доступ'),
+              ),
+              if (onQrLogin != null) OutlinedButton.icon(
+                onPressed: busy ? null : onQrLogin,
+                icon: const Icon(Icons.qr_code_rounded),
+                label: const Text('Войти по QR-коду'),
+              ),
+              if (onEmailRecovery != null) OutlinedButton.icon(
+                onPressed: busy ? null : onEmailRecovery,
+                icon: const Icon(Icons.alternate_email_rounded),
+                label: const Text('Войти по почте'),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('first-launch-open-telegram-code'),
+                onPressed: busy ? null : onOpenTelegram,
+                icon: const Icon(Icons.send_outlined),
+                label: const Text('Получить код в Telegram'),
+              ),
+              if (onBackupLogin != null) OutlinedButton.icon(
+                onPressed: busy ? null : onBackupLogin,
+                icon: const Icon(Icons.lock_open_rounded),
+                label: const Text('Войти по резервному коду'),
+              ),
+              const SizedBox(height: 14),
               Text(
                 'На телефоне открой POKROV или кабинет. В «Моих устройствах» нажми «Получить код для входа». Введи 8 символов в течение 10 минут.',
                 style: theme.textTheme.bodyMedium?.copyWith(
@@ -527,7 +572,7 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
                 key: const ValueKey('first-launch-restore-code-field'),
                 controller: codeController,
                 enabled: !busy,
-                autofocus: true,
+                autofocus: false,
                 textCapitalization: TextCapitalization.characters,
                 autocorrect: false,
                 enableSuggestions: false,
@@ -575,80 +620,23 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
                   label: ValueListenableBuilder<TextEditingValue>(
                     valueListenable: codeController,
                     builder: (_, value, __) => Text(busy ? 'Проверяем…'
+                        : value.text.trim().toUpperCase().startsWith('PKR-') ? 'Войти по резервному коду'
                         : value.text.trim().isEmpty || _looksLikeDevicePairingCode(value.text)
                             ? 'Войти по коду' : 'Проверить код активации'),
                   ),
                 ),
               ),
               const SizedBox(height: 16),
-              if (largeText)
-                Text(
-                  'Нет кода под рукой?',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: p.muted,
-                    fontWeight: FontWeight.w600,
-                  ),
-                )
-              else
-                Row(
-                  children: [
-                    Expanded(child: Divider(color: p.line, height: 1)),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Text(
-                        'Нет кода под рукой?',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: p.muted,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    Expanded(child: Divider(color: p.line, height: 1)),
-                  ],
-                ),
-              const SizedBox(height: 12),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final telegramButton = OutlinedButton.icon(
-                    key: const ValueKey('first-launch-open-telegram-code'),
-                    onPressed: busy ? null : onOpenTelegram,
-                    icon: const Icon(Icons.send_outlined),
-                    label: const Text('Получить код в боте'),
-                  );
-                  final cabinetButton = OutlinedButton.icon(
-                    key: const ValueKey('first-launch-open-cabinet'),
-                    onPressed: busy ? null : onOpenCabinet,
-                    icon: const Icon(Icons.web_outlined),
-                    label: const Text('Открыть кабинет'),
-                  );
-                  if (constraints.maxWidth < 430) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        telegramButton,
-                        const SizedBox(height: 10),
-                        cabinetButton,
-                      ],
-                    );
-                  }
-                  return Row(
-                    children: [
-                      Expanded(
-                        child: telegramButton,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: cabinetButton,
-                      ),
-                    ],
-                  );
-                },
+              OutlinedButton.icon(
+                key: const ValueKey('first-launch-open-cabinet'),
+                onPressed: busy ? null : onOpenCabinet,
+                icon: const Icon(Icons.web_outlined),
+                label: const Text('Открыть кабинет'),
               ),
-              if (onEmailRecovery != null) TextButton.icon(
-                onPressed: busy ? null : onEmailRecovery,
-                icon: const Icon(Icons.alternate_email_rounded),
-                label: const Text('Восстановить по почте'),
+              TextButton.icon(
+                onPressed: busy ? null : onGuestHelp,
+                icon: const Icon(Icons.chat_bubble_outline_rounded),
+                label: const Text('Помощь без входа'),
               ),
             ],
           ),

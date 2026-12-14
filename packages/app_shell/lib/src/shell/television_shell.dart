@@ -38,7 +38,7 @@ TextStyle _tvText(double size, {Color color = _tvWhite, FontWeight weight = Font
 Duration _tvDuration(BuildContext context) =>
     MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 90);
 
-enum _TvPage { home, countries, servers, settings, access, help, devices, renew }
+enum _TvPage { home, countries, servers, settings, access, help, devices }
 
 class _TvAction {
   const _TvAction(
@@ -100,15 +100,6 @@ class _TvShellState extends State<_TvShell> {
   bool showIssue = false;
   bool refreshing = false;
   String accessNote = '';
-  Timer? renewal;
-  String? previousExpiry;
-  int attempts = 0;
-
-  @override
-  void dispose() {
-    renewal?.cancel();
-    super.dispose();
-  }
 
   void _showFocus() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -168,41 +159,14 @@ class _TvShellState extends State<_TvShell> {
     setState(() => refreshing = true);
     final success = await shell._refreshSubscriptionInfo();
     if (!mounted) return;
-    final before = DateTime.tryParse(previousExpiry ?? '');
-    final after = DateTime.tryParse(access?.expiresAt ?? '');
-    final extended = success &&
-        previousExpiry != null &&
-        !expired &&
-        (access?.lifetime == true || (after != null && before != null && after.isAfter(before)));
     setState(() {
       refreshing = false;
-      if (extended) {
-        renewal?.cancel();
-        previousExpiry = null;
-        accessNote = 'Срок доступа обновлён. Можно пользоваться POKROV.';
-      } else if (!success) {
-        accessNote = 'Не удалось проверить срок. Проверь интернет и повтори.';
-      } else if (previousExpiry != null) {
-        accessNote = 'Заверши оплату на телефоне. Новый срок появится здесь после зачисления.';
-      } else {
-        accessNote = '';
-      }
+      accessNote = success ? '' : 'Не удалось проверить срок. Проверь интернет и повтори.';
     });
   }
 
   void _finishedOnPhone() {
-    final renew = page == _TvPage.renew;
     _back();
-    if (renew) {
-      renewal?.cancel();
-      previousExpiry = access?.expiresAt ?? '';
-      attempts = 0;
-      renewal = Timer.periodic(const Duration(seconds: 8), (timer) {
-        if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
-        if (++attempts >= 38) timer.cancel();
-        unawaited(_refreshAccess());
-      });
-    }
     unawaited(_refreshAccess());
   }
 
@@ -414,8 +378,9 @@ class _TvShellState extends State<_TvShell> {
 
   List<_TvAction> _accessActions() => [
         if (access?.lifetime == false)
-          _TvAction('renew', 'Продлить на телефоне', Icons.phone_android_outlined, () => _open(_TvPage.renew),
-              detail: 'Выбор срока и оплата'),
+          _TvAction('renew', shell._pendingCheckout ? 'Проверить оплату' : 'Продлить на телефоне',
+              Icons.phone_android_outlined, () => unawaited(shell._openNativeCheckout()),
+              detail: shell._pendingCheckout ? 'Статус заказа с этого ТВ' : 'Выбор срока и оплата'),
         _TvAction('devices', 'Мои устройства', Icons.devices_rounded, () => _open(_TvPage.devices),
             detail: 'Управление с телефона'),
         if (access == null || accessNote.isNotEmpty)
@@ -533,7 +498,7 @@ class _TvShellState extends State<_TvShell> {
 
   @override
   Widget build(BuildContext context) {
-    if (page == _TvPage.renew || page == _TvPage.devices) {
+    if (page == _TvPage.devices) {
       return _DeviceLinkScreen(
         key: ValueKey(page.name),
         links: shell._deviceLinks!,

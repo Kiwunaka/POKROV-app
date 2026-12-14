@@ -25,6 +25,7 @@ import java.net.URI
 
 internal enum class PokrovWebNavigationDecision {
     IN_APP,
+    RETURN_TO_APP,
     EXTERNAL,
     BLOCK,
 }
@@ -40,6 +41,9 @@ internal object PokrovWebSurfacePolicy {
         decision(value, initial = true) == PokrovWebNavigationDecision.IN_APP
 
     fun decision(value: String?, initial: Boolean = false): PokrovWebNavigationDecision {
+        if (!initial && value == "pokrov://open/") {
+            return PokrovWebNavigationDecision.RETURN_TO_APP
+        }
         val uri = runCatching { URI(value?.trim().orEmpty()) }.getOrNull()
             ?: return PokrovWebNavigationDecision.BLOCK
         val scheme = uri.scheme?.lowercase().orEmpty()
@@ -140,7 +144,7 @@ class PokrovWebSurfaceActivity : Activity() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?,
-                ): Boolean = handleNavigation(request?.url?.toString())
+                ): Boolean = handleNavigation(request?.url?.toString(), request?.isForMainFrame == true)
 
                 @Suppress("DEPRECATION")
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean =
@@ -234,10 +238,14 @@ class PokrovWebSurfaceActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
     }
 
-    private fun handleNavigation(value: String?): Boolean = when (
+    private fun handleNavigation(value: String?, mainFrame: Boolean = true): Boolean = when (
         PokrovWebSurfacePolicy.decision(value)
     ) {
         PokrovWebNavigationDecision.IN_APP -> false
+        PokrovWebNavigationDecision.RETURN_TO_APP -> {
+            if (mainFrame) finish()
+            true
+        }
         PokrovWebNavigationDecision.EXTERNAL -> {
             openExternal(value)
             true

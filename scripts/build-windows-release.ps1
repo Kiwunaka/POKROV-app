@@ -828,6 +828,7 @@ DefaultGroupName=POKROV
 DisableDirPage=no
 DisableProgramGroupPage=no
 PrivilegesRequired=admin
+ChangesAssociations=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=$artifactRoot
@@ -863,6 +864,10 @@ Name: "{autodesktop}\POKROV"; Filename: "{app}\$($windowsReleaseConfig.binary_na
 
 [Registry]
 Root: HKLM64; Subkey: "Software\space.pokrov\POKROV\Service"; ValueType: string; ValueName: "InstallOwnerSid"; ValueData: "{code:GetInstallOwnerSid}"; Flags: uninsdeletekey
+Root: HKLM64; Subkey: "Software\Classes\pokrov"; ValueType: string; ValueName: ""; ValueData: "URL:POKROV"; Flags: uninsdeletekey
+Root: HKLM64; Subkey: "Software\Classes\pokrov"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKLM64; Subkey: "Software\Classes\pokrov\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\$($windowsReleaseConfig.binary_name)"",0"
+Root: HKLM64; Subkey: "Software\Classes\pokrov\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\$($windowsReleaseConfig.binary_name)"" ""%1"""
 
 [Run]
 Filename: "{app}\$($windowsReleaseConfig.binary_name)"; WorkingDir: "{app}"; Description: "Запустить POKROV"; Flags: nowait postinstall skipifsilent runasoriginaluser

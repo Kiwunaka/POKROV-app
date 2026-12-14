@@ -1,180 +1,185 @@
 part of pokrov_app_shell;
 
-void _showRewardsHubSheet(
-  BuildContext context, {
-  required AppFirstBonusSummary? Function() summary,
-  required bool Function() rewardBusy,
-  required bool paidRequired,
-  required Future<void> Function() onRefreshBonusSummary,
-  required Future<AppFirstBonusRewardResult?> Function() onSpinWheel,
-  required Future<void> Function() onCheckInCalendar,
-  required VoidCallback? onTelegramBonus,
-  required void Function(String label, String value) onOpenHandoff,
-  required void Function(AppFirstPromoSlot slot, String eventName) onPromoEvent,
-}) {
-  Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (context) => _RewardsHubSheet(
-      summaryGetter: summary, rewardBusyGetter: rewardBusy, paidRequired: paidRequired,
-      onRefreshBonusSummary: onRefreshBonusSummary, onSpinWheel: onSpinWheel,
-      onTelegramBonus: onTelegramBonus,
-      onCheckInCalendar: onCheckInCalendar, onOpenHandoff: onOpenHandoff, onPromoEvent: onPromoEvent,
-    ),
-  ));
+class _RewardsState {
+  const _RewardsState({this.summary, this.busy = false, this.error, this.reward, this.renewal});
+
+  final AppFirstBonusSummary? summary;
+  final bool busy;
+  final String? error;
+  final AppFirstBonusRewardResult? reward;
+  final String? renewal;
+
+  ClientBonusWheel? get wheel => reward?.wheelState ?? summary?.wheelState;
+  bool get canSpin => !busy && error == null && reward == null && wheel?.canSpin == true;
 }
 
-class _RewardsHubSheet extends StatefulWidget {
-  const _RewardsHubSheet({
-    required this.summaryGetter,
-    required this.rewardBusyGetter,
-    required this.paidRequired,
-    required this.onRefreshBonusSummary,
-    required this.onSpinWheel,
-    required this.onCheckInCalendar,
-    required this.onTelegramBonus,
-    required this.onOpenHandoff,
-    required this.onPromoEvent,
-  });
-
-  final AppFirstBonusSummary? Function() summaryGetter;
-  final bool Function() rewardBusyGetter;
-  final bool paidRequired;
-  final Future<void> Function() onRefreshBonusSummary;
-  final Future<AppFirstBonusRewardResult?> Function() onSpinWheel;
-  final Future<void> Function() onCheckInCalendar;
-  final VoidCallback? onTelegramBonus;
-  final void Function(String label, String value) onOpenHandoff;
-  final void Function(AppFirstPromoSlot slot, String eventName) onPromoEvent;
-
-  @override
-  State<_RewardsHubSheet> createState() => _RewardsHubSheetState();
+String _ruMonths(int count) {
+  final ending = count % 100;
+  if (ending >= 11 && ending <= 14) return '$count месяцев';
+  return switch (count % 10) {
+    1 => '$count месяц',
+    2 || 3 || 4 => '$count месяца',
+    _ => '$count месяцев',
+  };
 }
 
-class _RewardsHubSheetState extends State<_RewardsHubSheet> {
-  bool _wheelBusy = false;
-  bool _calendarBusy = false;
-  AppFirstBonusRewardResult? _wheelResult;
+String _loyaltyCaption(ClientLoyalty loyalty) {
+  final next = loyalty.nextMonths;
+  final days = loyalty.nextDays;
+  final earned = loyalty.awardedDays > 0 ? 'Начислено ${ruDays(loyalty.awardedDays)}. ' : '';
+  if (next == null || days == null) return '${earned}Все награды получены.';
+  if (next <= loyalty.paidMonths) return '${earned}При следующей оплате добавим ${ruDays(days)} за прошлые покупки.';
+  return '${earned}За ${_ruMonths(next)} добавим ${earned.isEmpty ? '' : 'ещё '}${ruDays(days)}.';
+}
 
-  /// Awaits the real backend refresh so the pull-to-refresh spinner stays
-  /// visible for the request duration, then re-reads the live summary.
-  Future<void> _refresh() async {
-    await widget.onRefreshBonusSummary();
-    if (mounted) {
-      setState(() {});
-    }
+extension _RewardScreens on _PokrovSeedShellState {
+  void _openRewards() {
+    if (pokrovPrivateClient || _accountSessionChanging) return;
+    unawaited(_loadBonusSummary(force: true));
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => ValueListenableBuilder(
+        valueListenable: _rewards,
+        builder: (context, state, _) => _rewardsPage(context, state),
+      ),
+    ));
   }
 
-  Future<void> _spinWheel() async {
-    if (_wheelBusy) {
-      return;
-    }
-    setState(() {
-      _wheelBusy = true;
-      _wheelResult = null;
-    });
-    final result = await widget.onSpinWheel();
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _wheelBusy = false;
-      _wheelResult = result;
-    });
-    if (result != null) {
-      PokrovHaptics.success();
-    }
-  }
+  Widget _rewardsPage(BuildContext context, _RewardsState state) {
+    final summary = state.summary;
+    final loyalty = summary?.loyalty;
+    final wheel = state.wheel;
+    final paidRequired = summary?.rewardAccess.eligible != true;
+    final canInvite = _subscriptionInfo?.familyCanInvite == true;
+    final familyUntil = _formatClientDate(_subscriptionInfo?.familyExpiresAt ?? '');
+    void details(Widget child) => ui.showPokrovSheet<void>(context,
+        (_) => SafeArea(top: false, child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24), child: child)));
+    void refresh() => unawaited(_loadBonusSummary(force: true));
 
-  Future<void> _checkInCalendar() async {
-    if (_calendarBusy || widget.rewardBusyGetter()) return;
-    setState(() => _calendarBusy = true);
-    try {
-      await widget.onCheckInCalendar();
-    } finally {
-      if (mounted) setState(() => _calendarBusy = false);
-    }
-  }
-
-  void _details(Widget child) => ui.showPokrovSheet<void>(context,
-    (context) => SingleChildScrollView(padding: const EdgeInsets.fromLTRB(20, 0, 20, 24), child: child));
-
-  @override
-  Widget build(BuildContext context) {
-    final summary = widget.summaryGetter();
-    final busy = widget.rewardBusyGetter() || _wheelBusy || _calendarBusy;
-    final paidRequired = widget.paidRequired || (summary?.rewardAccess.paidRequired ?? true);
-    final wheel = summary?.wheelState ?? AppFirstBonusFeatureState.wheelDisabled;
-    final calendar = summary?.calendarState ?? AppFirstBonusFeatureState.calendarDisabled;
-    final history = summary?.historyItems ?? const <AppFirstBonusHistoryItem>[];
-    final total = history.fold<int>(0, (sum, item) => sum + math.max(0, item.days));
-    final result = _wheelResult;
     return ui.BonusesScreen(
       data: ui.BonusesViewData(
-        total: total > 0 ? '+$total' : '',
-        totalCaption: history.isEmpty ? 'История пока пуста' : total > 0 ? 'Начислено дней' : 'История бонусов',
-        breakdown: history.isEmpty ? 'Здесь появятся твои награды.' : 'По последним начислениям',
-        notice: result != null ? result.rewardKind == 'discount' && result.discountPct > 0
-            ? 'Скидка ' + result.discountPct.toString() + '% на продление'
-            : result.rewardDays > 0 ? 'Добавили ${ruDays(result.rewardDays)} к подписке' : 'Результат сохранён в истории.'
-            : busy ? 'Обновляем бонусы…' : null,
+        total: loyalty == null ? '' : _ruMonths(loyalty.paidMonths),
+        totalCaption: loyalty == null ? 'Бонусы и подарки' : 'Оплаченный стаж',
+        breakdown: loyalty == null ? 'Приглашай друзей и получай дни к подписке.' : _loyaltyCaption(loyalty),
+        notice: state.busy ? 'Обновляем бонусы…' : state.error,
         items: [
+          if (wheel != null) ui.BonusItem(id: 'wheel', title: 'Рулетка',
+            subtitle: _wheelStatus(wheel),
+            state: wheel.canSpin ? ui.BonusState.available : ui.BonusState.locked),
           if (summary != null) ui.BonusItem(id: 'telegram', title: 'Telegram',
-            subtitle: summary.channelBonusClaimed ? 'Бонус получен' : _telegramBonusHomeLabel(summary),
+            subtitle: summary.channelBonusClaimed ? 'Бонус получен'
+                : _telegramBonusCanClaim ? 'Забрать ${ruDays(_availableTelegramBonusDays(summary))}'
+                : _telegramBonusHomeLabel(summary),
             state: summary.channelBonusClaimed ? ui.BonusState.done : ui.BonusState.available),
           ui.BonusItem(id: 'referral', title: 'Пригласить друга',
-            subtitle: 'Другу ${ruDays(PlatformProductFacts.referralFriendDays)}, тебе ${ruDays(PlatformProductFacts.referralReferrerDays)}. '
-                '${paidRequired ? "Условия" : "Условия и ссылка"}',
+            subtitle: 'Другу ${ruDays(PlatformProductFacts.referralFriendDays)}, тебе ${ruDays(PlatformProductFacts.referralReferrerDays)}',
             state: paidRequired ? ui.BonusState.locked : ui.BonusState.available),
-          if (wheel.isVisible) ui.BonusItem(id: 'wheel', title: wheel.canRun && !paidRequired ? 'Крутить колесо' : 'Рулетка',
-            subtitle: paidRequired ? 'Нужна действующая платная подписка'
-                : wheel.canRun && wheel.cooldownHours > 0
-                    ? 'Одна попытка раз в ${ruDays(wheel.cooldownHours ~/ 24)}'
-                    : wheel.availabilityText,
-            state: !paidRequired && wheel.canRun ? ui.BonusState.available : ui.BonusState.locked,
-            actionable: !paidRequired && wheel.canRun && !busy),
-          if (calendar.isVisible) ui.BonusItem(id: 'calendar',
-            title: calendar.canRun ? 'Отметить день' : 'Календарь активности',
-            subtitle: calendar.state == 'checked_in_today' ? 'Сегодня уже отмечено'
-                : calendar.canRun ? 'За 7 дней подряд добавим день к подписке'
-                    : paidRequired ? 'Нужна действующая платная подписка' : calendar.availabilityText,
-            state: calendar.state == 'checked_in_today' ? ui.BonusState.done
-                : calendar.canRun ? ui.BonusState.available : ui.BonusState.locked,
-            actionable: calendar.canRun && !busy),
+          const ui.BonusItem(id: 'gift', title: 'Подарить подписку',
+            subtitle: 'Открытка с пожеланием и отдельный доступ', state: ui.BonusState.available),
+          ui.BonusItem(id: 'family', title: canInvite ? 'Пригласить близкого' : 'Семейный доступ',
+            subtitle: familyUntil.isNotEmpty ? 'Место на этом устройстве до $familyUntil'
+                : canInvite ? 'Выделить свободное место в своей подписке' : 'На тарифе с пятью устройствами',
+            state: ui.BonusState.available),
+          const ui.BonusItem(id: 'switch', title: 'Уже оплатил другой VPN?',
+            subtitle: 'Перенести до 30 дней при первой покупке от 250 ₽', state: ui.BonusState.available),
           if (summary?.promoSlots.visibleForPlacement('rewards').isNotEmpty ?? false)
             const ui.BonusItem(id: 'promos', title: 'Акции', subtitle: 'Предложения для тебя', state: ui.BonusState.available),
-          const ui.BonusItem(id: 'history', title: 'История бонусов', subtitle: 'Все начисления', state: ui.BonusState.available),
+          const ui.BonusItem(id: 'history', title: 'История бонусов', subtitle: 'Последние начисления', state: ui.BonusState.available),
         ],
         achievements: [for (final item in summary?.achievementItems ?? const <AppFirstAchievementItem>[])
           ui.Achievement(item.title, earned: item.unlocked, description: item.description)],
       ),
+      loyalty: loyalty == null ? null : _LoyaltyProgress(
+          loyalty: loyalty, onTap: () => details(_LoyaltyDetails(loyalty: loyalty))),
       onBack: () => Navigator.of(context).maybePop(),
-      onRefresh: busy ? null : () => unawaited(_refresh()),
+      onRefresh: state.busy ? null : refresh,
       onItem: (item) {
-        switch(item.id) {
-          case 'wheel': unawaited(_spinWheel());
-          case 'calendar': unawaited(_checkInCalendar());
-          case 'telegram': _details(_RewardsTelegramCard(summary: summary,
-              onTelegramBonus: widget.onTelegramBonus, onOpenHandoff: widget.onOpenHandoff));
-          case 'referral': _details(_RewardsReferralCard(referralCode: summary?.referralCode ?? '',
+        switch (item.id) {
+          case 'wheel':
+            if (wheel?.state == 'cooldown' &&
+                DateTime.tryParse(wheel!.nextSpinAt)?.isBefore(DateTime.now()) == true) {
+              refresh();
+            }
+            details(_RewardWheelSheet(rewards: _rewards, onSpin: _spinBonusWheelInApp, onRefresh: refresh));
+          case 'telegram': details(_RewardsTelegramCard(summary: summary,
+              canClaim: _telegramBonusCanClaim,
+              onTelegramBonus: _telegramBonusBusy ? null : () async {
+                final claiming = _telegramBonusCanClaim;
+                await _claimTelegramBonusInApp();
+                if (!mounted || !context.mounted) return;
+                if (_telegramBonusCanClaim) refresh();
+                if (!claiming || _telegramBonusError != null) {
+                  showPokrovSnack(context, _telegramBonusError ?? _telegramBonusStatus);
+                }
+              }, onOpenHandoff: _showSeedHandoff));
+          case 'referral': details(_RewardsReferralCard(referralCode: summary?.referralCode ?? '',
               referralSummary: summary == null ? AppFirstReferralSummary.empty : _rewardsReferralSummary(summary),
-              paidRequired: paidRequired, onOpenHandoff: widget.onOpenHandoff));
-          case 'history': _details(_RewardsHistorySection(summary: summary));
-          case 'promos': _details(_RewardsPromoSlotsSection(promoSlots: summary!.promoSlots,
-              onOpenHandoff: widget.onOpenHandoff, onPromoEvent: widget.onPromoEvent));
+              paidRequired: paidRequired, onOpenHandoff: _showSeedHandoff));
+          case 'gift': details(_RewardOffer(
+              icon: Icons.mail_outline_rounded, title: 'Подписка в подарок',
+              text: 'Выбери срок и напиши пожелание. После оплаты отправь близкому ссылку на открытку.\n\n'
+                  'У близкого будет своя подписка на пять устройств. Твои места сохранятся. Стаж за покупку получишь ты.',
+              action: 'Оформить открытку', onOpen: () => _openCabinetWithHandoff('/gift/')));
+          case 'family':
+            if (canInvite || familyUntil.isNotEmpty) {
+              unawaited(_openCabinetWithHandoff('/devices/'));
+            } else {
+              details(_RewardOffer(
+                icon: Icons.people_outline_rounded, title: 'Семейный доступ',
+                text: 'На тарифе с пятью устройствами можно бесплатно выделить свободное место близкому. '
+                    'Он войдёт в свой аккаунт. Твой код для входа ему не нужен.',
+                action: 'Открыть устройства', onOpen: () => _openCabinetWithHandoff('/devices/')));
+            }
+          case 'switch': details(_RewardOffer(
+              icon: Icons.event_available_outlined, title: 'Перенести оставшиеся дни',
+              text: 'Добавим до 30 оплаченных дней другого VPN при первой личной покупке тарифа от 250 ₽ до скидок.\n\n'
+                  'Подай заявку до покупки или в течение 7 дней после неё. Нужен чек или снимок с названием сервиса и сроком подписки. Скрой платёжные данные и коды доступа.',
+              action: 'Открыть заявку', onOpen: () => _openCabinetWithHandoff('/programs/#competitor_switch')));
+          case 'history': details(_RewardsHistorySection(summary: summary));
+          case 'promos': details(_RewardsPromoSlotsSection(promoSlots: summary!.promoSlots,
+              onOpenHandoff: _showSeedHandoff, onPromoEvent: _reportPromoEvent));
         }
       },
     );
   }
 }
 
+class _RewardOffer extends StatelessWidget {
+  const _RewardOffer({required this.icon, required this.title, required this.text,
+    required this.action, required this.onOpen});
+
+  final IconData icon;
+  final String title;
+  final String text;
+  final String action;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    ui.IconSquare(icon: icon, size: 44),
+    const SizedBox(height: 12),
+    Text(title, style: ui.pokrovTextStyle(context, ui.PokrovText.heading)),
+    const SizedBox(height: 10),
+    Text(text, style: ui.pokrovTextStyle(context, ui.PokrovText.body)),
+    const SizedBox(height: 20),
+    ui.PrimaryButton(label: action, icon: Icons.open_in_new_rounded, onPressed: () {
+      Navigator.of(context).pop();
+      onOpen();
+    }),
+  ]);
+}
+
 class _RewardsTelegramCard extends StatelessWidget {
   const _RewardsTelegramCard({
     required this.summary,
+    this.canClaim = false,
     required this.onTelegramBonus,
     required this.onOpenHandoff,
   });
 
   final AppFirstBonusSummary? summary;
   final VoidCallback? onTelegramBonus;
+  final bool canClaim;
   final void Function(String label, String value) onOpenHandoff;
 
   @override
@@ -232,8 +237,8 @@ class _RewardsTelegramCard extends StatelessWidget {
             Navigator.of(context).maybePop();
             onTelegramBonus!();
           },
-          icon: const Icon(Icons.refresh_rounded),
-          label: const Text('Проверить'),
+          icon: Icon(canClaim ? Icons.redeem : Icons.refresh_rounded),
+          label: Text(canClaim ? 'Забрать ${ruDays(bonusDays)}' : 'Проверить'),
         ),
         FilledButton.tonalIcon(
           key: const ValueKey('rewards-telegram-open-channel'),
@@ -293,6 +298,10 @@ class _RewardsHistorySection extends StatelessWidget {
     switch (item.kind) {
       case 'telegram_channel':
         return Icons.send_outlined;
+      case 'wheel_spin':
+        return Icons.casino_outlined;
+      case 'loyalty':
+        return Icons.emoji_events_outlined;
       case 'promo':
         return Icons.card_giftcard_outlined;
       case 'opening_bonus':
@@ -303,10 +312,9 @@ class _RewardsHistorySection extends StatelessWidget {
   }
 
   String _historyValue(AppFirstBonusHistoryItem item) {
-    if (item.days > 0) {
-      return '+${ruDays(item.days)}';
-    }
-    return item.compactValue;
+    if (item.days != 0) return '${item.days > 0 ? '+' : ''}${ruDays(item.days)}';
+    if (item.discountPct > 0) return 'Скидка ${item.discountPct}%';
+    return item.codePreview;
   }
 
   @override
@@ -343,8 +351,10 @@ class _RewardsHistorySection extends StatelessWidget {
             )
           else
             for (final entry in items.indexed)
-              _SettingsRow(
+              ui.PokrovEntryRow(
                 key: ValueKey('rewards-history-item-${entry.$1}'),
+                hint: _rewardDate(entry.$2.occurredAt),
+                divider: entry.$1 < items.length - 1,
                 icon: _historyIcon(entry.$2),
                 title: entry.$2.title,
                 value: _historyValue(entry.$2),
@@ -530,7 +540,8 @@ class _RewardsReferralCardState extends State<_RewardsReferralCard> {
           const SizedBox(height: 10),
           Text(
             'Пусть друг откроет ссылку и нажмёт «Старт» до первой покупки. '
-            'После первой оплаты он получит ${ruDays(PlatformProductFacts.referralFriendDays)}.\n\n'
+            'За первую личную оплату он получит ${ruDays(PlatformProductFacts.referralFriendDays)}. '
+            'Скидка 50 ₽ сохранится до первой покупки тарифа от 250 ₽. Если доступна скидка больше, применим её.\n\n'
             'Тебе добавим ${ruDays(days)} после проверки, не раньше чем через '
             '${PlatformProductFacts.referralHoldHours} часа после оплаты. '
             'При возврате платежа бонусы отменяются.',

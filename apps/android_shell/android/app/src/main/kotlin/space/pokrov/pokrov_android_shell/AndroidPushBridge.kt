@@ -32,6 +32,8 @@ internal class AndroidPushBridge(
     messenger: BinaryMessenger,
 ) {
     private val channel = MethodChannel(messenger, "space.pokrov/client_notices")
+    private var permissionResult: MethodChannel.Result? = null
+    private var inSettings = false
     private var pendingTarget: Map<String, String>? = null
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -55,10 +57,7 @@ internal class AndroidPushBridge(
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "status" -> result.success(mapOf("available" to (provider() != null), "enabled" to enabled()))
-                "enable" -> {
-                    enable()
-                    result.success(null)
-                }
+                "enable" -> enable(result)
                 "registration" -> registration(result)
                 "received" -> {
                     val prefs = tokenPreferences(activity)
@@ -83,17 +82,30 @@ internal class AndroidPushBridge(
             intent?.getStringExtra("pokrov_notice") != null -> intent.getStringExtra("pokrov_target")
             else -> null
         }
-        if (target != null && target in setOf("inbox", "renew", "servers", "update")) {
+        if (target != null && target in setOf("inbox", "renew", "servers", "update", "support", "return", "survey", "checkout", "requests", "bonus", "programs")) {
             pendingTarget = mapOf("target" to target, "id" to intent?.getStringExtra("pokrov_notice").orEmpty())
             channel.invokeMethod("changed", null)
         }
     }
 
     fun permissionChanged(requestCode: Int) {
-        if (requestCode == NOTICE_PERMISSION_REQUEST) channel.invokeMethod("changed", null)
+        if (requestCode == NOTICE_PERMISSION_REQUEST) finishPermissionRequest()
+    }
+
+    fun onResume() {
+        if (inSettings) finishPermissionRequest()
+    }
+
+    private fun finishPermissionRequest() {
+        inSettings = false
+        permissionResult?.success(null)
+        permissionResult = null
+        channel.invokeMethod("changed", null)
     }
 
     fun close() {
+        permissionResult?.success(null)
+        permissionResult = null
         channel.setMethodCallHandler(null)
         activity.unregisterReceiver(receiver)
     }
@@ -135,7 +147,22 @@ internal class AndroidPushBridge(
     private fun registrationValue(provider: String, token: String?) =
         token?.takeIf(String::isNotBlank)?.let { mapOf("provider" to provider, "token" to it) }
 
-    private fun enable() {
+    private fun enable(result: MethodChannel.Result) {
+        if (permissionResult != null || enabled()) {
+            result.success(null)
+            return
+        }
+        permissionResult = result
+        try {
+            requestNotificationAccess()
+        } catch (_: Exception) {
+            inSettings = false
+            permissionResult = null
+            result.error("notifications_unavailable", "Cannot open notification settings.", null)
+        }
+    }
+
+    private fun requestNotificationAccess() {
         if (Build.VERSION.SDK_INT >= 33 &&
             activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             (!AndroidNotificationPermissionStore.wasAsked(activity) ||
@@ -149,6 +176,7 @@ internal class AndroidPushBridge(
             } else {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
             }
+            inSettings = true
             activity.startActivity(settings)
         }
     }

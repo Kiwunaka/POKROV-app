@@ -115,6 +115,7 @@ class _ProtectionCenterSheet extends StatefulWidget {
     required this.onOpenShortcut,
     required this.onOpenSupport,
     required this.onDetails,
+    this.startRepair = false,
     this.technical = false,
   });
 
@@ -139,6 +140,7 @@ class _ProtectionCenterSheet extends StatefulWidget {
   final VoidCallback onOpenSupport;
   final VoidCallback onDetails;
   final bool technical;
+  final bool startRepair;
 
   @override
   State<_ProtectionCenterSheet> createState() => _ProtectionCenterSheetState();
@@ -346,7 +348,13 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
       onRefresh: widget.onRefresh,
       onRepair: widget.onRepair,
     )..addListener(_onControllerChanged);
-    unawaited(_controller.refresh());
+    if (widget.startRepair) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_confirmRepair());
+      });
+    } else {
+      unawaited(_controller.refresh());
+    }
   }
 
   void _onControllerChanged() {
@@ -401,6 +409,8 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
     );
     if (confirmed == true && mounted) {
       await _controller.repair();
+    } else if (mounted && widget.startRepair && _controller.repairOutcome == null) {
+      Navigator.of(context).pop();
     }
   }
 
@@ -471,6 +481,24 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.startRepair) {
+      final outcome = _controller.repairOutcome;
+      return SafeArea(child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_controller.repairing || outcome == null)
+            _ProtectionRepairProgress(current: _controller.repairStep)
+          else _ProtectionRepairOutcomeCard(outcome: outcome, dnsOnly: widget.dnsOnly(),
+              onOpenSupport: widget.onOpenSupport),
+          if (_controller.canCancelRepair)
+            TextButton(onPressed: _controller.cancelRepair, child: const Text('Отменить восстановление')),
+          if (outcome == _ProtectionRepairOutcome.needsSupport)
+            TextButton(onPressed: widget.onDetails, child: const Text('Посмотреть диагностику')),
+          if (!_controller.repairing)
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Закрыть')),
+        ]),
+      ));
+    }
     if (widget.technical) return _buildTechnicalDetails(context);
     final data = _controller.data;
     final healthy = data.snapshot?.isCleanlyHealthy == true;
@@ -936,7 +964,7 @@ class _ProtectionRepairOutcomeCard extends StatelessWidget {
                     : 'Защищённое соединение, адреса сайтов и выход через VPN проверены.'
                 : interrupted
                     ? 'Повторное подключение остановлено. Текущее состояние соединения показано выше.'
-                    : 'Открой поддержку: диагностические данные будут показаны перед отправкой.',
+                    : 'Помощник учтёт попытку восстановления. Диагностику можно посмотреть перед отправкой.',
           ),
           if (!succeeded && !interrupted) ...[
             const SizedBox(height: 8),
@@ -944,7 +972,7 @@ class _ProtectionRepairOutcomeCard extends StatelessWidget {
               key: const ValueKey('protection-repair-support'),
               onPressed: onOpenSupport,
               icon: const Icon(Icons.support_agent_rounded),
-              label: const Text('Открыть поддержку'),
+              label: const Text('Спросить ИИ-помощника'),
             ),
           ],
         ],

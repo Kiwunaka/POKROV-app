@@ -718,6 +718,96 @@ class _StartupAccountBootstrapper extends _StatsBootstrapper implements AppFirst
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _CheckoutAccount extends _StartupAccountBootstrapper implements CheckoutClient {
+  CheckoutTicket? stored;
+  String? selection;
+  String? resumed;
+  int invoices = 0;
+  bool granted = false;
+  bool awaitingConnection = false;
+  int approvals = 0;
+  int annualViews = 0;
+  final opened = <Uri>[];
+
+  @override
+  Future<CheckoutTicket?> pending() async => stored == null ? null : CheckoutTicket.fromJson(stored!.toJson());
+  @override
+  Future<void> save(CheckoutTicket ticket, {CheckoutQuote? quote}) async { stored = ticket; }
+  @override
+  Future<void> clear({bool purchased = false}) async { stored = null; }
+  @override
+  Future<void> select(String plan) async { selection = plan; }
+  @override
+  Future<String?> selected() async => selection;
+  @override
+  Future<String> resume({CheckoutTicket? ticket, String? ref}) async {
+    resumed = ticket?.id;
+    return ticket == null ? '' : 'fixture';
+  }
+  @override
+  Future<CheckoutQuote> preview(String plan) async {
+    final chosen = subscription!.plans.singleWhere((p) => p.id == plan);
+    final added = chosen.days + chosen.loyaltyDays;
+    final remaining = subscription!.daysLeft;
+    return CheckoutQuote.fromJson({
+      'valid': true, 'plan_code': plan, 'currency': 'RUB', 'offer_token': 'fixture',
+      'device_limit': chosen.deviceLimit, 'final_price_rub': chosen.amount, 'loyalty_days': chosen.loyaltyDays,
+      'added_days': added, 'remaining_days': remaining,
+      'new_expires_at': DateTime.utc(2026, 12, 13, 13).add(Duration(days: added + remaining)).toIso8601String(),
+    });
+  }
+  @override
+  Future<CheckoutTicket> start({required String platform, ClientSubscriptionPlan? plan, String? keepDeviceId,
+      bool request = false}) async => CheckoutTicket(
+    id: (plan == null ? 'b' : 'a') * 32, code: '4321', amount: plan?.amount ?? 0, plan: plan?.id ?? '',
+    url: Uri.https('pay.pokrov.space', '/checkout/', {
+      'checkout_ticket': 'fixture', 'source': plan == null ? 'tv' : 'app', if (plan != null) 'plan': plan.id,
+    }), expiresAt: DateTime.now().add(const Duration(minutes: 15)),
+  );
+  @override
+  Future<void> notice(String action, String plan) async {}
+  @override
+  Future<void> recordRenewal(String event) async {}
+  @override
+  Future<List<CheckoutMethod>> methods(String plan) async => CheckoutMethod.available({
+    'providers': [
+      {'code': 'platega', 'supported_plan_codes': [plan], 'payment_methods': [
+        {'code': 'sbp', 'available': true}, {'code': 'crypto', 'available': true, 'requires_email': true},
+        {'code': 'foreign_card', 'available': false},
+      ]},
+      {'code': 'lavatop', 'supported_plan_codes': [plan], 'payment_methods': [
+        {'code': 'sbp', 'available': true}, {'code': 'card', 'available': true},
+      ]},
+    ]
+  }, plan);
+  @override
+  Future<({String token, Uri? cashier})> create(CheckoutTicket ticket, CheckoutQuote quote, CheckoutMethod method,
+      String email, {String? retryToken}) async {
+    expect(stored, same(ticket));
+    expect([ticket.plan, ticket.amount, method.code, email], ['start_99', 100, 'sbp', '']);
+    invoices++;
+    return (token: 'fixture', cashier: Uri.https('cashier.example', '/test'));
+  }
+  @override
+  Future<CheckoutOrder> status(String token, {String? action}) async => CheckoutOrder.fromJson({
+    'state': 'paid', 'order_ref': 'PKR-123', 'amount': 100, 'plan_code': 'start_99',
+    'access_status': granted ? 'active' : 'pending',
+    if (granted && !awaitingConnection) 'access_until': '2027-01-19T13:00:00Z',
+    'awaiting_first_connection': awaitingConnection,
+    'next_poll_seconds': granted ? 0 : 6,
+  });
+  @override
+  Future<String> renewalPlan(String code) async => '1_month';
+  @override
+  Future<void> approve(String code) async { approvals++; }
+  @override
+  Future<Map<String, dynamic>?> annualOffer() async => {
+    'id': 'year', 'label': 'Экономия 33%', 'comparison': 'По сравнению с 12 платежами по 250 ₽',
+  };
+  @override
+  Future<void> viewAnnualOffer(String id) async { annualViews++; }
+}
+
 class _RecoveringAccount extends _StartupAccountBootstrapper {
   int countryReads = 0;
   final initialCountries = Completer<ClientLocationsCatalog>();
@@ -1275,45 +1365,71 @@ class _ExperienceStore implements PokrovClientExperienceStore {
 }
 
 class _FirstLaunchStore implements PokrovFirstLaunchStore {
+  _FirstLaunchStore({this.completed = true});
+  bool completed;
   @override
-  Future<bool> isCompleted() async => true;
+  Future<bool> isCompleted() async => completed;
   @override
-  Future<void> markCompleted() async {}
+  Future<void> markCompleted() async { completed = true; }
 }
 
-class _CalendarBootstrapper extends _Bootstrapper implements AppFirstBonusActionService {
+class _RewardsBootstrapper extends _StartupAccountBootstrapper
+    implements AppFirstBonusActionService, AppFirstAccountActionService {
   final completed = Completer<void>();
+  final targets = <String>[];
   bool claimed = false;
-  int checkIns = 0;
+  int spins = 0;
+  int months = 3;
 
   AppFirstBonusSummary get summary => AppFirstBonusSummary(
-    referralCount: 0, referralCode: 'SWAZTEST', referralBonusDays: 10, streakMonths: 0,
-    lastWheelSpin: '', channelBonusPremiumDays: 0, channelBonusClaimedAt: '',
+    referralCount: 0, referralCode: 'SWAZTEST', referralBonusDays: 10,
+    channelBonusPremiumDays: 0, channelBonusClaimedAt: '',
     openingBonusPremiumDays: 0, openingBonusClaimed: false, channelUsername: '',
     tierKey: '', tierPercent: 0, paidReferrals: 0, nextTierKey: '', nextTierAt: null,
     rewardAccess: const AppFirstRewardAccess(eligible: true, state: 'paid', reason: '', message: ''),
-    calendarState: AppFirstBonusFeatureState(ok: true, enabled: true,
-      state: claimed ? 'checked_in_today' : 'ready', featureFlag: 'BONUS_CALENDAR_ENABLED',
-      featureFlagEnabled: true, actionEndpoint: '/api/bonuses/calendar/checkin',
-      lastActionAt: '', streakMonths: 0, actionAllowed: !claimed),
-    historyItems: claimed ? const [AppFirstBonusHistoryItem(kind: 'days', source: 'calendar',
-      title: 'Календарь', occurredAt: '', days: 1, discountPct: 0, codePreview: '')] : const [],
+    loyalty: ClientLoyalty.fromJson({
+      'paid_months': months, 'awarded_days': 9, 'next_months': 6, 'next_days': 14,
+      'levels': [
+        {'months': 1, 'days': 2, 'credited_days': 2, 'awarded': true},
+        {'months': 3, 'days': 7, 'credited_days': 7, 'awarded': true},
+        {'months': 6, 'days': 14, 'credited_days': 0, 'awarded': false},
+        {'months': 12, 'days': 30, 'credited_days': 0, 'awarded': false},
+      ],
+    }),
+    wheelState: ClientBonusWheel.fromJson({
+      'enabled': true, 'eligible': true, 'can_spin': !claimed, 'cooldown_hours': 336,
+      'state': claimed ? 'cooldown' : 'ready', 'next_spin_at': claimed ? '2030-01-15T12:00:00Z' : null,
+      'display_sectors': [
+        {'key': 'days:1', 'kind': 'days', 'value': 1, 'chance_pct': 92.5},
+        {'key': 'discount:5', 'kind': 'discount', 'value': 5, 'chance_pct': 7.5},
+      ],
+    }),
+    historyItems: claimed ? const [AppFirstBonusHistoryItem(kind: 'wheel_spin', source: 'bonus_wheel',
+      title: 'Приз рулетки', occurredAt: '', days: 1, discountPct: 0, codePreview: '')] : const [],
   );
 
   @override
   Future<AppFirstBonusSummary> fetchBonusSummary({required HostPlatform hostPlatform}) async => summary;
 
   @override
-  Future<AppFirstBonusRewardResult> checkInBonusCalendar({required HostPlatform hostPlatform}) async {
-    checkIns++;
+  Future<ClientDeviceList> fetchClientDevices({required HostPlatform hostPlatform}) async =>
+      const ClientDeviceList(items: [], limit: 5);
+
+  @override
+  Future<AppFirstBonusRewardResult> spinBonusWheel({required HostPlatform hostPlatform}) async {
+    spins++;
     await completed.future;
     claimed = true;
-    return AppFirstBonusRewardResult(ok: true, rewardDays: 1, rewardKey: 'calendar',
-      expiryAt: '', summary: summary);
+    return AppFirstBonusRewardResult(ok: true, rewardDays: 1, rewardKey: 'days:1',
+      expiryAt: '2030-03-01T12:00:00Z', summary: summary);
   }
 
   @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  Future<CabinetHandoff> createCabinetHandoff({required HostPlatform hostPlatform, String targetPath = '/'}) async {
+    targets.add(targetPath);
+    return CabinetHandoff(token: '', handoffUrl: Uri.https('example.invalid', '/cabinet'),
+        expiresIn: const Duration(minutes: 1), targetPath: targetPath, scope: '');
+  }
 }
 
 class _CatalogPickerBootstrapper extends _CachedBootstrapper implements
@@ -2399,8 +2515,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = originalHttpOverrides;
 
-  testWidgets('calendar check-in updates the open bonuses screen after completion', (tester) async {
-    final bootstrapper = _CalendarBootstrapper();
+  testWidgets('rewards show loyalty and odds, prevent duplicate spins and refresh after cabinet return', (tester) async {
+    final bootstrapper = _RewardsBootstrapper()
+      ..subscription = ClientSubscriptionInfo.fromJson({'lane': 'paidUnlimited', 'familyCanInvite': true});
     final opened = <Uri>[];
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -2430,21 +2547,39 @@ void main() {
     await tester.tap(find.text('Бонусы и друзья'));
     await tester.pumpAndSettle();
     expect(find.byType(ui.BonusesScreen), findsOneWidget);
-    expect(find.text('История пока пуста'), findsOneWidget);
-    await tester.tap(find.text('Отметить день'));
+    expect(find.text('3 месяца'), findsOneWidget);
+    expect(find.text('2 из 4'), findsOneWidget);
+    await tester.tap(find.text('Награды за стаж'));
+    await tester.pumpAndSettle();
+    expect(find.text('6 месяцев · +14 дней'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Рулетка'));
+    await tester.pumpAndSettle();
+    expect(bootstrapper.spins, 0);
+    expect(find.text('7,5%'), findsOneWidget);
+    expect(find.descendant(of: find.byType(BottomSheet),
+        matching: find.text('Одна попытка раз в 14 дней')), findsOneWidget);
+    await tester.tap(find.text('Крутить рулетку'));
     await tester.pump();
-    expect(bootstrapper.checkIns, 1);
-    expect(find.text('Обновляем бонусы…'), findsOneWidget);
+    await tester.tap(find.text('Проверяем…'));
+    expect(bootstrapper.spins, 1);
     bootstrapper.completed.complete();
     await tester.pumpAndSettle();
+    expect(find.textContaining('Добавили 1 день. Доступ до 01.03.2030'), findsOneWidget);
+    expect(find.descendant(of: find.byType(BottomSheet),
+        matching: find.textContaining('Следующая попытка 15.01.2030')), findsOneWidget);
+    expect(find.text('Крутить рулетку'), findsNothing);
+    await tester.tap(find.text('Понятно'));
+    await tester.pumpAndSettle();
     expect(find.byType(ui.BonusesScreen), findsOneWidget);
-    expect(find.text('+1'), findsOneWidget);
-    expect(find.text('История пока пуста'), findsNothing);
-    final calendar = tester.widget<ui.BonusesScreen>(find.byType(ui.BonusesScreen))
-        .data.items.singleWhere((item) => item.id == 'calendar');
-    expect(calendar.actionable, isFalse);
-    expect(calendar.state, ui.BonusState.done);
-    expect(find.text('Обновляем бонусы…'), findsNothing);
+    expect(find.textContaining('Следующая попытка 15.01.2030'), findsOneWidget);
+    await tester.tap(find.text('Рулетка'));
+    await tester.pumpAndSettle();
+    expect(find.text('Крутить рулетку'), findsNothing);
+    await tester.tap(find.text('Понятно'));
+    await tester.pumpAndSettle();
+    expect(bootstrapper.spins, 1);
     await tester.tap(find.text('Пригласить друга'));
     await tester.pumpAndSettle();
     expect(find.textContaining('72 часа'), findsOneWidget);
@@ -2452,20 +2587,173 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened.single.path, '/share/url');
     expect(opened.single.queryParameters['url'], 'https://t.me/pokrov_vpnbot?start=ref_SWAZTEST');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(360, 740);
+    await tester.pumpAndSettle();
+    Future<void> tapAction(String label) async {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    await tapAction('Подарить подписку');
+    await tapAction('Оформить открытку');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    bootstrapper.months = 4;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ui.BonusesScreen>(find.byType(ui.BonusesScreen)).data.total, '4 месяца');
+    await tapAction('Пригласить близкого');
+    await tapAction('Уже оплатил другой VPN?');
+    await tapAction('Открыть заявку');
+    expect(bootstrapper.targets, ['/gift/', '/devices/', '/programs/#competitor_switch']);
+    expect(opened.skip(1).map((uri) => uri.path), ['/cabinet', '/cabinet', '/cabinet']);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  Future<void> checkoutShell(WidgetTester tester, _CheckoutAccount account,
+      {TelevisionPlatform? tv, Uri? link, HostPlatform host = HostPlatform.android}) async {
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async =>
+        {'phase': 'initialized', 'supportsLiveConnect': true, 'canInitialize': false, 'canConnect': true});
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      tester.view.reset();
+    });
+    tester.view.physicalSize = tv != null || host == HostPlatform.linux ? const Size(1280, 720) : const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    account.subscription = ClientSubscriptionInfo.fromJson({
+      'lane': 'trialPremium', 'daysLeft': 5, 'plans': [
+        for (final (id, name, days, cost, bonus) in [
+          ('start_99', 'Первый месяц', 30, 100, 2), ('1_month', '1 месяц', 30, 250, 2),
+          ('3_months', '3 месяца', 91, 630, 9), ('6_months', '6 месяцев', 182, 1200, 23),
+          ('12_months', '12 месяцев', 365, 2000, 53),
+        ]) {
+          'id': id, 'title': name, 'days': days, 'price': '$cost ₽', 'final_price_rub': cost,
+          'deviceLimit': id == 'start_99' ? 1 : 5, 'loyalty_days': bonus, 'promo_plan': id == '3_months',
+          if (id == '3_months') ...{'benefit_rub': 70, 'discounts': [{'source': 'promo_code'}]},
+        }
+      ],
+    });
+    await tester.pumpWidget(MaterialApp(theme: ui.pokrovUiTheme(), home: PokrovSeedShell(
+      appContext: buildSeedAppContext(hostPlatform: host, television: tv), initialAcquisitionUri: link,
+      bootstrapper: account, firstLaunchStore: _FirstLaunchStore(), clientExperienceStore: _CatalogPickerExperience(),
+      themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
+      handoffLauncher: (uri) async { account.opened.add(uri); return true; },
+    )));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('native checkout selects a supported method and resumes just the issued Android order', (tester) async {
+    final account = _CheckoutAccount();
+    await checkoutShell(tester, account);
+    Future<void> tap(String text) async {
+      final item = find.text(text);
+      await tester.ensureVisible(item);
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byKey(const ValueKey('nav-access')));
+    await tester.pumpAndSettle();
+    await tap('Выбрать тариф от 100 ₽');
+    expect(find.text('30 дней · 1 устройство'), findsOneWidget);
+    expect(find.text('3 месяца'), findsOneWidget);
+    expect(find.text('По акции −70 ₽'), findsOneWidget);
+    expect(find.text('630 ₽'), findsOneWidget);
+    expect(find.text('Год'), findsNothing);
+    await tap('Все сроки');
+    expect(find.text('+53 дня за стаж'), findsOneWidget);
+    await tap('Выбрать оплату · 100 ₽');
+    expect(find.text('Карта российского банка'), findsOneWidget);
+    expect(find.text('Карта иностранного банка'), findsNothing);
+    await tap('Криптовалюта');
+    expect(find.text('Почта для чека'), findsOneWidget);
+    await tap('СБП');
+    expect(find.text('Почта для чека'), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tap('Выбрать оплату · 100 ₽');
+    await tap('СБП');
+    await tap('Оплатить 100 ₽');
+    expect(account.opened.single.host, 'cashier.example');
+    expect(find.text('Платёж получен. Обновляем доступ'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    account.granted = true;
+    await checkoutShell(tester, account);
+    expect(account.resumed, 'a' * 32);
+    expect(account.invoices, 1);
+    expect(account.stored, isNull);
+    expect(find.text('Подписка оплачена'), findsOneWidget);
+    expect(find.textContaining('Доступ до 19.01.2027'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('native checkout offers first connection and recovery without inventing an expiry date', (tester) async {
+    final account = _CheckoutAccount()..granted = true..awaitingConnection = true;
+    account.stored = await account.start(platform: 'android');
+    await checkoutShell(tester, account);
+    expect(find.text('Подключить VPN'), findsOneWidget);
+    expect(find.text('Срок начнётся после первого подключения.'), findsOneWidget);
+    expect(find.textContaining('Доступ до '), findsNothing);
+    expect(find.text('Резервный код'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('native checkout restores the same TV order without making another QR or using a phone session', (tester) async {
+    final account = _CheckoutAccount();
+    await checkoutShell(tester, account, tv: TelevisionPlatform.google);
+    for (final key in [LogicalKeyboardKey.arrowDown, LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.arrowRight,
+                       LogicalKeyboardKey.select, LogicalKeyboardKey.select]) {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('№ 4321'), findsOneWidget);
+    expect(account.stored!.url.queryParameters.containsKey('plan'), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await checkoutShell(tester, account, tv: TelevisionPlatform.google);
+    expect(account.resumed, 'b' * 32);
+    expect(account.invoices, 0);
+    expect(find.text('Платёж получен. Обновляем доступ'), findsOneWidget);
+    expect(find.text('Оплатить на компьютере'), findsNothing);
+    account.granted = true;
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.text('Подписка оплачена'), findsOneWidget);
+    expect(account.stored, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('native checkout requires explicit approval for a site renewal on Linux', (tester) async {
+    final account = _CheckoutAccount();
+    final link = Uri.parse('pokrov://renew?code=abcdefghijklmnopqrstuv');
+    expect(pokrovRenewalCode(link.replace(fragment: 'extra')), isNull);
+    expect(pokrovRenewalCode(link.replace(query: 'code=abcdefghijklmnopqrstuv&x=1')), isNull);
+    await checkoutShell(tester, account, host: HostPlatform.linux, link: link);
+    expect(find.text('Продлить на сайте?'), findsOneWidget);
+    expect(account.approvals, 0);
+    await tester.tap(find.text('Подтвердить'));
+    await tester.pumpAndSettle();
+    expect(account.approvals, 1);
+    expect(find.text('Подписка подтверждена'), findsOneWidget);
+    expect(find.byType(ui.RenewScreen), findsNothing);
+    expect(account.invoices, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('startup refreshes subscription while app-open telemetry is pending', (tester) async {
     final telemetry = Completer<void>();
     final opened = <Uri>[];
-    final checkout = Uri.parse('https://pay.pokrov.space/checkout?checkout_ticket=fixture&source=app&plan=1_month');
-    final bootstrapper = _StartupAccountBootstrapper()..appOpenedReportGate = telemetry
+    final bootstrapper = _CheckoutAccount()..appOpenedReportGate = telemetry
       ..subscription = ClientSubscriptionInfo(lane: 'paidUnlimited', accessState: 'paid_unlimited',
-        expiresAt: '', daysLeft: 29, autoRenew: false, renewUrl: checkout, trafficPolicy: const {},
+        expiresAt: '', daysLeft: 29, autoRenew: false, renewUrl: null, trafficPolicy: const {},
         plans: const [
-          ClientSubscriptionPlan(id: '1_month', title: '1 месяц', price: '379 ₽'),
-          ClientSubscriptionPlan(id: '3_months', title: '3 месяца', price: '999 ₽'),
+          ClientSubscriptionPlan(id: '1_month', title: '1 месяц', price: '250 ₽', days: 30, deviceLimit: 5, amount: 250),
+          ClientSubscriptionPlan(id: '3_months', title: '3 месяца', price: '700 ₽', days: 91, deviceLimit: 5, amount: 700, loyaltyDays: 7),
+          ClientSubscriptionPlan(id: '6_months', title: '6 месяцев', price: '1200 ₽', days: 182, deviceLimit: 5, amount: 1200, loyaltyDays: 21),
+          ClientSubscriptionPlan(id: '12_months', title: '12 месяцев', price: '2000 ₽', days: 365, deviceLimit: 5, amount: 2000, loyaltyDays: 51),
         ]);
     const channel = MethodChannel('space.pokrov/runtime_engine');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async =>
@@ -2497,14 +2785,25 @@ void main() {
     await tester.tap(find.text('Продлить доступ'));
     await tester.pumpAndSettle();
     expect(find.text('Первый месяц — 100 ₽, один раз'), findsNothing);
-    expect(find.text('379 ₽'), findsOneWidget);
+    expect(find.text('250 ₽'), findsOneWidget);
+    expect(find.text('Экономия 33%'), findsOneWidget);
+    expect(find.text('+51 день за стаж'), findsOneWidget);
+    expect(find.text('6 месяцев'), findsNothing);
+    await tester.tap(find.text('Все сроки'));
+    await tester.pumpAndSettle();
+    expect(bootstrapper.annualViews, 1);
+    expect(find.text('Экономия 33%'), findsOneWidget);
     await tester.tap(find.text('3 месяца'));
     await tester.pumpAndSettle();
-    expect(find.text('999 ₽'), findsOneWidget);
-    await tester.tap(find.text('Перейти к оплате · 999 ₽'));
+    expect(find.text('700 ₽'), findsOneWidget);
+    await tester.tap(find.text('Показать QR-код · 700 ₽'));
     await tester.pumpAndSettle();
-    expect(opened, [checkout.replace(queryParameters: {...checkout.queryParameters, 'plan': '3_months'})],
-      reason: 'checkout must keep the account ticket and the plan selected in the app');
+    expect(opened, isEmpty);
+    expect(find.text('№ 4321'), findsOneWidget);
+    expect(bootstrapper.stored!.plan, '3_months');
+    await tester.tap(find.text('Оплатить на компьютере'));
+    await tester.pumpAndSettle();
+    expect(opened, [bootstrapper.stored!.url], reason: 'the browser opens the same order as the QR');
     telemetry.complete();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
@@ -2669,6 +2968,64 @@ void main() {
     expect(experience.saved.firstRouteScopeMode, RouteMode.fullTunnel);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('one Android welcome tap connects, then offers only a confirmed trial reminder', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final service = _StartupAccountBootstrapper()
+      ..subscription = ClientSubscriptionInfo.fromJson({
+        'lane': 'trialPremium', 'daysLeft': 5, 'awaitingFirstConnection': true,
+      });
+    final store = _FirstLaunchStore(completed: false);
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final phase = <String, Object?>{'phase': 'initialized', 'supportsLiveConnect': true,
+        'canInitialize': false, 'canConnect': true, 'coreVersion': '1.2.15'};
+    var connects = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'runtimeEngine.mtsBridgeStatus') return 'stopped';
+      if (call.method == 'runtimeEngine.stageManagedProfile') {
+        phase.addAll({'phase': 'configStaged', 'stagedConfigPath': 'test', 'stagedProfileDigest': 'a' * 64});
+      }
+      if (call.method == 'runtimeEngine.connect') {
+        connects++;
+        phase.addAll({'phase': 'running', 'effectiveProfileDigest': phase['stagedProfileDigest'],
+          'hostHealth': 'healthy', 'dnsState': 'healthy', 'uplinkState': 'healthy',
+          'dnsReady': true, 'coreEgressValidated': true, 'defaultNetworkInterface': 'network_available'});
+      }
+      return {...phase};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      bootstrapper: service, firstLaunchStore: store, clientExperienceStore: _ExperienceStore(),
+    ));
+    await tester.pumpAndSettle();
+    expect(connects, 0);
+    expect(service.subscriptionReads, 0);
+    await tester.tap(find.text('Подключиться бесплатно'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(connects, 1);
+    expect(find.text('Напомнить за сутки'), findsNothing);
+    service.subscription = ClientSubscriptionInfo.fromJson({
+      'lane': 'trialPremium', 'daysLeft': 5,
+      'expiresAt': DateTime.now().toUtc().add(const Duration(days: 5)).toIso8601String(),
+    });
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(find.text('Автосписаний нет'), findsOneWidget);
+    expect(find.text('Напомнить за сутки'), findsOneWidget);
+    expect(find.text('Подпишись на канал'), findsNothing);
+    await tester.ensureVisible(find.text('Позже'));
+    await tester.pump();
+    await tester.tap(find.text('Позже'));
+    await tester.pump();
+    expect(find.text('Напомнить за сутки'), findsNothing);
+    expect(connects, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('Windows retries a failed subscription and late country error once on verified connection', (tester) async {
@@ -3631,7 +3988,9 @@ void main() {
       themeMode: ThemeMode.light, onThemeModeChanged: (_) {},
     )));
     await tester.pumpAndSettle();
-    await tester.runAsync(controller.toggleConnection);
+    final connect = controller.toggleConnection();
+    await tester.pumpAndSettle();
+    await connect;
     expect(controller.isConnected, isTrue);
     await tester.pump(const Duration(milliseconds: 400));
     expect(bootstrapper.cached.resolutions, isEmpty, reason: 'the actual profile uses only SmartDNS');
@@ -3650,6 +4009,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('SmartDNS работает'), findsOneWidget);
     expect(find.text('Защищённое соединение, адреса сайтов и выход через VPN проверены.'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(bootstrapper.requestTimeout);
   });
 
   testWidgets('Rules applies Wi-Fi policy and routing edits together', (tester) async {
@@ -4947,8 +5308,10 @@ void main() {
     expect(onlineRuntime.calls, isNot(contains('initialize')));
     expect(managedQueries.first['catalog_version'], '1');
     expect(managedQueries.first['client_platform'], inputs.hostPlatform.name);
+    final supported = RuntimeTransportFeature.values.toSet()
+      ..removeAll({RuntimeTransportFeature.vkVless, RuntimeTransportFeature.avitoVless});
     expect(managedQueries.first['runtime_features']!.split(','),
-        RuntimeTransportFeature.values.map((feature) => feature.wireName).toList()..sort());
+        supported.map((feature) => feature.wireName).toList()..sort());
     expect(managedQueries.first.containsKey('core_release'), isFalse);
     expect(onlineManager.transportCatalog?.selectedCandidateRef, 'de:legacy_reality_fallback');
     expect(onlineRuntime.probeStarted.isCompleted, isTrue);
@@ -6608,15 +6971,30 @@ void main() {
       'countries': [{'code': 'IS', 'country': 'Iceland', 'cities': [
         {'code': 'is', 'city': 'Reykjavik', 'variants': [{'id': 'ru-spb', 'label': 'Через мост'}]},
       ]}],
-      'serverStatuses': [{'code': 'is', 'countryCode': 'IS', 'number': 1, 'selectable': true, 'status': 'operational'}],
+      'serverStatuses': [
+        {'code': 'is', 'countryCode': 'IS', 'number': 1, 'selectable': true, 'status': 'operational'},
+        {'code': 'is-2', 'countryCode': 'IS', 'number': 2, 'selectable': false, 'status': 'unavailable'},
+      ],
     });
     await tester.tap(refresh);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('expand-servers-IS')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Исландия 1').last);
+    for (final key in ['star-IS', 'star-is-2', 'favorite-server-is-2']) {
+      final item = find.byKey(ValueKey(key));
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+    expect(experience.saved.favoriteCountryCodes, ['IS']);
+    expect(experience.saved.favoriteNodeCodes, ['is-2']);
+    expect(experience.saved.preferredNodeCode, isNot('is'));
+    expect(nativeMutations, isEmpty);
+    await tester.tap(find.text('Выбрать · Исландия 1'));
     await tester.pumpAndSettle();
     expect(experience.saved.preferredVariantId, 'ru-spb');
+    expect(experience.saved.favoriteNodeCodes, ['is-2']);
     bootstrapper.locationsCatalog = ordinary;
     await tester.tap(refresh);
     await tester.pumpAndSettle();

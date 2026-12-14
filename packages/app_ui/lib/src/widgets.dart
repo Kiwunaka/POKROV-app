@@ -508,9 +508,12 @@ class WarnCard extends StatelessWidget {
               Expanded(child: Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pokrovColor(context, PokrovColors.warnTitle)))),
             ],
           ),
-          SizedBox(height: 10),
+          if (actions.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Wrap(spacing: 6, runSpacing: 8, children: actions),
+          ],
+          const SizedBox(height: 10),
           Text(body, style: TextStyle(fontSize: 14, height: 1.45, color: pokrovColor(context, PokrovColors.warnBody))),
-          if (actions.isNotEmpty) ...[SizedBox(height: 12), Row(children: actions)],
         ],
       ),
     );

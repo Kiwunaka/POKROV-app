@@ -20,6 +20,9 @@ class _QuickConnectSection extends StatelessWidget {
     required this.connectionFailureMessage,
     required this.retainsProtection,
     required this.onHelp,
+    required this.onRepair,
+    required this.firstTrial,
+    this.trialReminder,
     required this.appContext,
     required this.freeProfileAccess,
     required this.loginRecoveryRequired,
@@ -57,6 +60,9 @@ class _QuickConnectSection extends StatelessWidget {
   final String? connectionFailureMessage;
   final bool retainsProtection;
   final Future<void> Function() onHelp;
+  final VoidCallback onRepair;
+  final bool firstTrial;
+  final Widget? trialReminder;
   final FreeProfileAccess? freeProfileAccess;
   final bool loginRecoveryRequired;
   final ProtectionViewState protectionState;
@@ -96,13 +102,16 @@ class _QuickConnectSection extends StatelessWidget {
         : retainsProtection
         ? [if (failure != null && failure.isNotEmpty) failure, presentation.subtitle].join(' ')
         : failure ?? (presentation.isDegraded ? presentation.subtitle : null);
-    final slots = pokrovPrivateClient ? const <AppFirstPromoSlot>[] : _homeAdminPromoSlots(bonusSummary);
-    final showTip = !pokrovPrivateClient && bonusSummary?.channelBonusEligible == true &&
+    final slots = pokrovPrivateClient || firstTrial ? const <AppFirstPromoSlot>[] : _homeAdminPromoSlots(bonusSummary);
+    final showTip = !firstTrial && !pokrovPrivateClient && bonusSummary?.channelBonusEligible == true &&
         bonusSummary?.channelBonusClaimed != true && onTelegramBonus != null;
     return ui.HomeScreen(
       desktop: desktop,
       dnsOnly: dnsOnly,
       statistics: statistics,
+      trialReminder: trialReminder,
+      onRepair: needsPermission || guardFailed || loginRecoveryRequired ||
+              subscriptionInfo?.lane == 'expiredOrBlocked' ? null : onRepair,
       pendingChanges: pendingChanges ?? (protectionState.slowConnectionVisible &&
               presentation.discMotionBusy && protectionState.runtimeNotice != null
           ? Padding(
@@ -119,7 +128,7 @@ class _QuickConnectSection extends StatelessWidget {
       onLocations: protectionIntents.openLocations,
       onRoute: protectionIntents.openRules,
       data: ui.HomeViewData(
-        phase: stoppedFailure ? ui.ConnectionPhase.error : _homeUiPhase(presentation),
+        phase: stoppedFailure || needsPermission ? ui.ConnectionPhase.error : _homeUiPhase(presentation),
         accessBadge: loginRecoveryRequired ? 'Восстановить вход'
             : _accessShortValue(appContext, bonusSummary, freeProfileAccess, subscriptionInfo),
         connectedCountry: protectionState.locationLabel.split(' · ').first,
@@ -142,7 +151,8 @@ class _QuickConnectSection extends StatelessWidget {
         errorTitle: checkOnly ? 'Не удалось проверить VPN' : needsPermission ? 'Нужно разрешение Android'
             : guardFailed ? 'Windows не подтвердила защиту сети' : restoring
             ? 'Защита сети включена' : presentation.isDegraded ? presentation.title : 'Не получилось подключиться',
-        errorMessage: checkOnly ? snapshot?.message : errorMessage?.isNotEmpty == true ? errorMessage : null,
+        errorMessage: needsPermission ? 'Нажми «Разрешить VPN» и подтверди запрос Android.'
+            : checkOnly ? snapshot?.message : errorMessage?.isNotEmpty == true ? errorMessage : null,
         notificationsUnread: notificationsUnread,
         tiles: tiles,
         autoWhitelistEnabled: autoWhitelistEnabled,
@@ -183,6 +193,52 @@ class _QuickConnectSection extends StatelessWidget {
       ]),
     );
   }
+}
+
+class _TrialReminderCard extends StatefulWidget {
+  const _TrialReminderCard({required this.expiry, required this.onEnable, required this.onLater});
+
+  final String expiry;
+  final Future<bool> Function() onEnable;
+  final VoidCallback onLater;
+
+  @override
+  State<_TrialReminderCard> createState() => _TrialReminderCardState();
+}
+
+class _TrialReminderCardState extends State<_TrialReminderCard> {
+  bool _busy = false;
+
+  Future<void> _enable() async {
+    setState(() => _busy = true);
+    try {
+      if (await widget.onEnable() && mounted) widget.onLater();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: ui.PokrovCard(padding: const EdgeInsets.all(14), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Бесплатный доступ до ${widget.expiry}', style: ui.pokrovTextStyle(context, ui.PokrovText.heading)),
+        const SizedBox(height: 4),
+        Text('Автосписаний нет', style: ui.pokrovTextStyle(context, ui.PokrovText.body)),
+        const SizedBox(height: 12),
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+          FilledButton.icon(
+            onPressed: _busy ? null : _enable,
+            icon: const Icon(Icons.notifications_none_rounded, size: 20),
+            label: Text(_busy ? 'Включаем…' : 'Напомнить за сутки'),
+          ),
+          TextButton(onPressed: _busy ? null : widget.onLater, child: const Text('Позже')),
+        ]),
+      ],
+    )),
+  );
 }
 
 class _HomeNoticeBanner extends StatelessWidget {

@@ -2,7 +2,8 @@
 Type=Application
 Name=POKROV
 Comment=POKROV VPN
-Exec=pokrov
+Exec=pokrov %u
+MimeType=x-scheme-handler/pokrov;
 Icon=space.pokrov.linux
 Terminal=false
 Categories=Network;

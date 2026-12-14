@@ -4,12 +4,12 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:path/path.dart' as p;
+import 'package:pokrov_app_shell/acquisition_links.dart';
 import 'package:pokrov_app_shell/app_shell.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
-import 'acquisition_links.dart';
 import 'window_activity.dart';
 import 'windows_secure_storage.dart';
 
@@ -25,7 +25,7 @@ Future<void> main(List<String> arguments) async {
   await windowManager.ensureInitialized();
   final startHidden = pokrovWindowsShouldStartHidden(arguments);
   final shellController = PokrovShellController();
-  final acquisitionLinks = PokrovWindowsAcquisitionLinks();
+  final acquisitionLinks = PokrovAcquisitionLinks();
   final initialAcquisitionUri = await acquisitionLinks.start();
   final bootstrapper = AppFirstRuntimeBootstrapper();
   final observability = await PokrovClientObservability.start(
@@ -77,10 +77,8 @@ bool pokrovWindowsShouldStartHidden(Iterable<String> arguments) {
   for (final argument in arguments) {
     final normalized = argument.trim();
     startup = startup || normalized == '--startup';
-    acquisition =
-        acquisition || normalized.startsWith('pokrov://acquisition/continue?') ||
-        normalized.startsWith('pokrov://pair?') ||
-        normalized.startsWith('pokrov://pair/?');
+    acquisition = acquisition || normalized == 'pokrov://open/' ||
+        PokrovAcquisitionLinks.tryParse(normalized)?.scheme == 'pokrov';
   }
   return startup && !acquisition;
 }

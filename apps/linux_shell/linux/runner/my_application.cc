@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <string.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -9,10 +10,67 @@
 
 struct _MyApplication {
   GtkApplication parent_instance;
-  char** dart_entrypoint_arguments;
+  FlMethodChannel* links_channel;
+  FlMethodChannel* notices_channel;
+  gchar* pending_uri;
+  gboolean links_ready;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+static void on_link_method(FlMethodChannel* channel, FlMethodCall* call,
+                           gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (g_strcmp0(fl_method_call_get_name(call), "getInitialUri") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  self->links_ready = TRUE;
+  g_autoptr(FlValue) uri = self->pending_uri
+                               ? fl_value_new_string(self->pending_uri)
+                               : fl_value_new_null();
+  g_clear_pointer(&self->pending_uri, g_free);
+  fl_method_call_respond_success(call, uri, nullptr);
+}
+
+static void on_notice_method(FlMethodChannel*, FlMethodCall* call,
+                             gpointer user_data) {
+  if (g_strcmp0(fl_method_call_get_name(call), "show") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  FlValue* args = fl_method_call_get_args(call);
+  if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) {
+    fl_method_call_respond_error(call, "invalid_notice", nullptr, nullptr, nullptr);
+    return;
+  }
+  FlValue* id = fl_value_lookup_string(args, "id");
+  FlValue* title = fl_value_lookup_string(args, "title");
+  FlValue* body = fl_value_lookup_string(args, "body");
+  if (!id || fl_value_get_type(id) != FL_VALUE_TYPE_STRING ||
+      !title || fl_value_get_type(title) != FL_VALUE_TYPE_STRING ||
+      !body || fl_value_get_type(body) != FL_VALUE_TYPE_STRING) {
+    fl_method_call_respond_error(call, "invalid_notice", nullptr, nullptr, nullptr);
+    return;
+  }
+  const gchar* notice_id = fl_value_get_string(id);
+  g_autoptr(GNotification) notice = g_notification_new(fl_value_get_string(title));
+  g_notification_set_body(notice, fl_value_get_string(body));
+  g_notification_set_default_action_and_target(notice, "app.open-notice", "s",
+                                               notice_id);
+  g_application_send_notification(G_APPLICATION(user_data), notice_id, notice);
+  fl_method_call_respond_success(call, nullptr, nullptr);
+}
+
+static void on_notice_open(GSimpleAction*, GVariant* parameter, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  g_application_activate(G_APPLICATION(self));
+  if (self->notices_channel) {
+    g_autoptr(FlValue) id = fl_value_new_string(g_variant_get_string(parameter, nullptr));
+    fl_method_channel_invoke_method(self->notices_channel, "opened", id,
+                                    nullptr, nullptr, nullptr);
+  }
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -22,6 +80,12 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  GtkWindow* existing =
+      gtk_application_get_active_window(GTK_APPLICATION(application));
+  if (existing != nullptr) {
+    gtk_window_present(existing);
+    return;
+  }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
@@ -55,10 +119,18 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_default_size(window, 1280, 720);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
-  fl_dart_project_set_dart_entrypoint_arguments(
-      project, self->dart_entrypoint_arguments);
-
   FlView* view = fl_view_new(project);
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  self->links_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "space.pokrov/acquisition-links", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->links_channel, on_link_method,
+                                            self, nullptr);
+  self->notices_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "space.pokrov/client_notices", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->notices_channel, on_notice_method,
+                                            self, nullptr);
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000
   // for transparent.
@@ -78,34 +150,43 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
-// Implements GApplication::local_command_line.
-static gboolean my_application_local_command_line(GApplication* application,
-                                                  gchar*** arguments,
-                                                  int* exit_status) {
+// GApplication forwards launches from the browser to the running instance.
+static gint my_application_command_line(GApplication* application,
+                                        GApplicationCommandLine* command_line) {
   MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
-
-  g_autoptr(GError) error = nullptr;
-  if (!g_application_register(application, nullptr, &error)) {
-    g_warning("Failed to register: %s", error->message);
-    *exit_status = 1;
-    return TRUE;
+  gint argc = 0;
+  g_auto(GStrv) argv =
+      g_application_command_line_get_arguments(command_line, &argc);
+  if (argc > 2) return 1;
+  if (argc == 2 && g_strcmp0(argv[1], "pokrov://open/") != 0) {
+    const gchar* uri = argv[1];
+    if (strlen(uri) > 512 ||
+        !(g_str_has_prefix(uri, "pokrov://acquisition/continue?") ||
+          g_str_has_prefix(uri, "pokrov://renew?code=") ||
+          g_str_has_prefix(uri, "pokrov://renew/?code="))) {
+      return 1;
+    }
+    if (self->links_ready) {
+      g_autoptr(FlValue) value = fl_value_new_string(uri);
+      fl_method_channel_invoke_method(self->links_channel, "uriChanged", value,
+                                      nullptr, nullptr, nullptr);
+    } else {
+      g_free(self->pending_uri);
+      self->pending_uri = g_strdup(uri);
+    }
   }
 
   g_application_activate(application);
-  *exit_status = 0;
-
-  return TRUE;
+  return 0;
 }
 
 // Implements GApplication::startup.
 static void my_application_startup(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application startup.
-
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+  g_autoptr(GSimpleAction) open =
+      g_simple_action_new("open-notice", G_VARIANT_TYPE_STRING);
+  g_signal_connect(open, "activate", G_CALLBACK(on_notice_open), application);
+  g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(open));
 }
 
 // Implements GApplication::shutdown.
@@ -120,14 +201,15 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
-  g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_object(&self->links_channel);
+  g_clear_object(&self->notices_channel);
+  g_clear_pointer(&self->pending_uri, g_free);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
 static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
-  G_APPLICATION_CLASS(klass)->local_command_line =
-      my_application_local_command_line;
+  G_APPLICATION_CLASS(klass)->command_line = my_application_command_line;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
@@ -144,5 +226,5 @@ MyApplication* my_application_new() {
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     G_APPLICATION_HANDLES_COMMAND_LINE, nullptr));
 }

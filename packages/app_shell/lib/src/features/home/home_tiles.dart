@@ -76,10 +76,12 @@ extension _HomeTiles on _PokrovSeedShellState {
         'check' => tile(id, 'Если сайты не открываются', _openProtectionCenter),
         'devices' => tile(id, _devicesUsage.isNotEmpty ? 'Занято мест · $_devicesUsage'
             : 'Добавить телефон, ТВ или ПК', () => _showDevicesSheet(context,
+            onTransfer: _transferAction,
+            onInviteFamily: _subscriptionInfo?.familyCanInvite == true ? () => _openCabinetWithHandoff('/devices/') : null,
             onSupport: () => unawaited(_showSupportHub(human: true)),
             onFetchDevices: _fetchClientDevices, onRevokeDevice: _revokeClientDevice,
             onIssuePairingCode: _issueDevicePairingCode, onCancelPairingCode: _cancelDevicePairingCode)),
-        'bonuses' => tile(id, 'Дни к доступу', () => _selectTab(SeedTab.access)),
+        'bonuses' => tile(id, 'Дни к доступу', _openRewards),
         'notifications' => tile(id, _notificationsUnread > 0 ? 'Новых: $_notificationsUnread' : 'Новых нет',
             () => unawaited(_openNotificationsInbox())),
         'tgproxy' => tile(id, 'Бесплатно', () => _showSeedHandoff('cabinet',

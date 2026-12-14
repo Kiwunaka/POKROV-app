@@ -25,6 +25,7 @@ class _Fixture {
   final release = Completer<void>();
   final authorized = <String>[];
   String pausedPath = '/api/client/session/start-trial';
+  String cabinetUrl = 'https://app.pokrov.space/?handoff_token=synthetic-A-handoff';
   bool expiredReply = false;
   bool rejectInitialAccess = false;
   bool rejectRefresh = false;
@@ -140,10 +141,10 @@ class _Fixture {
     } else if (path == '/api/client/cabinet-token') {
       request.response.write(jsonEncode({
         'token': 'synthetic-A-handoff',
-        'handoff_url': 'https://app.pokrov.space/?handoff=synthetic-A-handoff',
+        'handoff_url': cabinetUrl,
         'expires_in': 60,
         'target_path': '/',
-        'scope': 'cabinet',
+        'scope': 'cabinet_handoff',
       }));
     } else if (path == '/api/client/device-pairing/claim') {
       request.response.write(jsonEncode({
@@ -231,6 +232,21 @@ void main() {
     expect(await f.bootstrapper.notificationCacheOwner(hostPlatform: HostPlatform.windows), isNull);
   });
 
+  test('cabinet requires an existing session and its exact website handoff', () async {
+    final f = await _Fixture.create();
+    f.pausedPath = '';
+    Future<CabinetHandoff> open() => f.bootstrapper.createCabinetHandoff(
+      hostPlatform: HostPlatform.windows, targetPath: '/programs/#competitor_switch');
+    await expectLater(open(), throwsA(isA<BootstrapFailure>()
+        .having((error) => error.code, 'code', 'login_required')));
+    expect(f.starts, 0);
+    await f.state('A', 'A-access');
+    f.cabinetUrl = 'https://t.me/programs/?handoff_token=synthetic-A-handoff#competitor_switch';
+    await expectLater(open(), throwsA(isA<BootstrapFailure>()));
+    f.cabinetUrl = 'https://app.pokrov.space/programs/?handoff_token=synthetic-A-handoff#competitor_switch';
+    expect((await open()).handoffUrl, Uri.parse(f.cabinetUrl));
+  });
+
   test('late cabinet handoff cannot open the previous account', () async {
     final f = await _Fixture.create();
     f.pausedPath = '/api/client/cabinet-token';
@@ -314,7 +330,7 @@ void main() {
     await f.state('A', 'A-access');
     final cabinet = await f.bootstrapper.createCabinetHandoff(
       hostPlatform: HostPlatform.windows);
-    expect(cabinet.handoffUrl.queryParameters['handoff'], 'synthetic-A-handoff');
+    expect(cabinet.handoffUrl.queryParameters['handoff_token'], 'synthetic-A-handoff');
     final telegram = await f.bootstrapper.createTelegramLink(
       hostPlatform: HostPlatform.windows);
     expect(telegram.startCode, 'synthetic-A-link');

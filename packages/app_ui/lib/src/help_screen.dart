@@ -11,6 +11,9 @@ class HelpScreen extends StatelessWidget {
   const HelpScreen({
     super.key,
     required this.phase,
+    this.status,
+    this.onTickets,
+    this.onGuides,
     required this.onCheck,
     this.topics = const ['Не подключается', 'Медленно', 'Сайт не открывается'],
     this.onTopic,
@@ -23,6 +26,9 @@ class HelpScreen extends StatelessWidget {
 
   final ConnectionPhase phase;
   final VoidCallback onCheck;
+  final Widget? status;
+  final VoidCallback? onTickets;
+  final VoidCallback? onGuides;
   final List<String> topics;
   final ValueChanged<String>? onTopic;
   final VoidCallback? onAssistant;
@@ -40,6 +46,7 @@ class HelpScreen extends StatelessWidget {
       ConnectionPhase.off => ('Защита выключена', 'Включи защиту, чтобы проверить соединение на этом устройстве.'),
     };
     final rows = [
+      if (onTickets != null) (Icons.forum_outlined, 'Мои обращения', 'Ответы, решённые вопросы и отправка без сети', onTickets),
       if (onAssistant != null) (Icons.chat_bubble_outline_rounded, 'Спросить помощника', 'ИИ подскажет, что проверить', onAssistant),
       if (onHuman != null) (Icons.support_agent_rounded, 'Позвать оператора', 'Напиши вопрос в чат поддержки', onHuman),
       if (onReport != null) (Icons.description_outlined, 'Открыть диагностику', 'Посмотри отчёт перед отправкой', onReport),
@@ -87,6 +94,10 @@ class HelpScreen extends StatelessWidget {
               ]),
             ),
           ),
+          if (onGuides != null)
+            TextButton.icon(onPressed: onGuides, icon: const Icon(Icons.menu_book_outlined),
+              label: const Text('Пошаговая помощь')),
+          if (this.status != null) this.status!,
           if (onTopic != null && topics.isNotEmpty) ...[
             const SectionLabel('Что случилось?'),
             Text('Выбери тему, чтобы задать вопрос помощнику.', style: pokrovTextStyle(context, PokrovText.body)),

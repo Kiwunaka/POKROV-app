@@ -183,7 +183,7 @@ void main() {
     expect(limited.reason, PortalFailureReason.deviceLimitReached);
     expect(limited.operationalErrorCode, 'AUTH-004');
     expect(limited.message,
-        'Все места для устройств заняты. Чтобы перенести доступ, напиши в поддержку POKROV.');
+        'Все места заняты. Выбери устройство, которое хочешь заменить.');
     expect(limited.requestId, requestId);
     expect(await bootstrapper.reportRuntimeStats(
       hostPlatform: HostPlatform.windows, runtimePhase: 'failed', connected: false,

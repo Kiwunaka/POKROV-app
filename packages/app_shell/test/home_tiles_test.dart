@@ -39,11 +39,12 @@ void main() {
     await settle(tester);
     await tester.tap(find.byIcon(Icons.arrow_back_rounded));
     await settle(tester);
-    expect(find.byTooltip('Изменить виджеты'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-auto-whitelist')).hitTestable(), findsOneWidget);
     expect(find.text('Изменения не применены'), findsOneWidget);
     await tester.tap(find.text('Отменить изменения'));
     await settle(tester);
     expect(find.text('Изменения не применены'), findsNothing);
+    expect(find.byTooltip('Изменить виджеты'), findsOneWidget);
     expect(find.text('Россия напрямую'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -117,31 +118,77 @@ void main() {
     await settle(tester);
     await tap(find.text('Помощь').last);
     await tap(find.text('Не подключается').last);
-    expect(find.text('Не удалось получить ответ'), findsOneWidget);
-    await tap(find.text('Запросить ответ ещё раз'));
-    expect(client.questions, ['Не подключается', 'Не подключается']);
-    expect(find.text('Проверь, есть ли интернет на устройстве.'), findsOneWidget);
-    expect(find.text('Не подключается'), findsNWidgets(2)); // one topic, one message
     final composer = find.byKey(const ValueKey('support-composer'));
-    await tester.enterText(composer, 'Не подключается на телефоне');
-    await tap(find.text('Как проверить доступ'));
-    expect(client.questions.last, 'Как проверить доступ и подписку?');
-    expect(tester.widget<TextField>(composer).controller!.text, 'Не подключается на телефоне');
-    await tap(find.text('Позвать оператора'));
-    expect(tester.widget<TextField>(composer).controller!.text, 'Не подключается на телефоне');
-    await tester.enterText(composer, 'Не подключается');
+    expect(client.submissions, isEmpty, reason: 'Opening a topic only prepares the question.');
     expect(tester.widget<TextField>(composer).controller!.text, 'Не подключается');
+    await tap(find.text('Показать сводку диагностики'));
+    expect(find.text('Отправить помощнику'), findsOneWidget);
     expect(client.submissions, isEmpty);
+    await tap(find.text('Продолжить без диагностики'));
     final send = find.byKey(const ValueKey('support-send-action'));
     await tap(send);
     expect(tester.widget<TextField>(composer).controller!.text, 'Не подключается');
-    expect(client.operatorRequested, isTrue);
     expect(find.text('Отправить ещё раз'), findsOneWidget);
     await tap(send);
     expect(client.submissions, hasLength(2));
     expect(client.submissions.toSet(), hasLength(1));
-    expect(client.body, 'Не подключается');
+    expect(client.operatorRequested, isFalse);
+    expect(find.text('Проверь, есть ли интернет на устройстве.'), findsOneWidget);
+    await tester.enterText(composer, 'Не подключается на телефоне');
+    await tap(find.text('Позвать человека'));
+    expect(client.operatorRequested, isFalse);
+    final review = find.byType(TextField).last;
+    expect(tester.widget<TextField>(review).controller!.text, contains('Связь пропала'));
+    await tap(find.text('Отмена'));
+    expect(tester.widget<TextField>(composer).controller!.text, 'Не подключается на телефоне');
+    await tap(find.text('Позвать человека'));
+    await tester.enterText(find.byType(TextField).last, 'Изменённое описание');
+    await tap(find.text('Отправить специалисту'));
+    expect(client.operatorRequested, isTrue);
+    expect(client.body, 'Изменённое описание');
     expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
+    expect(find.text('Позвать человека'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('diagnostics need consent and device verification stays out of chat', (tester) async {
+    final client = _SupportBridge(proposeAction: true);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      bootstrapper: client,
+      supportTicketService: client,
+      firstLaunchStore: _CompletedFirstLaunch(),
+      clientExperienceStore: _MemoryExperience(),
+    ));
+    Future<void> tap(String title) async {
+      final target = find.text(title).last;
+      await tester.ensureVisible(target);
+      await tester.pump();
+      await tester.tap(target);
+      await settle(tester);
+      await settle(tester);
+    }
+    await settle(tester);
+    await tap('Помощь');
+    await tap('Не подключается');
+    await tap('Показать сводку диагностики');
+    expect(client.submissions, isEmpty);
+    await tap('Отправить помощнику');
+    expect(client.summaryKeys, unorderedEquals(['tunnel_health', 'uplink_health', 'dns_health', 'egress_health']));
+    expect(client.actionCalls, 0);
+    await tap('Подтвердить замену');
+    expect(client.actionCalls, 1);
+    expect(find.byKey(const ValueKey('support-composer')), findsNothing);
+    final field = find.byKey(const ValueKey('support-action-verification'));
+    await tester.enterText(field, '012345');
+    await tap('Подтвердить код');
+    expect(client.actionCalls, 2);
+    expect(client.submissions, hasLength(1));
+    expect(client.body, 'Не подключается');
+    expect(field, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -187,27 +234,63 @@ class _Client implements ManagedProfileBootstrapper, AppFirstClientDataService {
 }
 
 class _SupportBridge extends _Client implements SupportTicketService {
-  final questions = <String>[];
+  _SupportBridge({this.proposeAction = false});
+  final bool proposeAction;
+  int actionCalls = 0;
+  Iterable<String> summaryKeys = const [];
+
   final submissions = <String>[];
   String body = '';
   bool operatorRequested = false;
 
   @override
-  Future<ClientSupportAssistantReply> askSupportAssistant({
-    required HostPlatform hostPlatform,
-    required String message,
-    int? ticketId,
-    String? assistantSessionId,
-    Map<String, Object?> safeDiagnostics = const {},
-  }) async {
-    questions.add(message);
-    if (questions.length == 1) throw StateError('offline');
-    return const ClientSupportAssistantReply(
-      reply: 'Проверь, есть ли интернет на устройстве.',
-      shouldEscalate: true,
-      suggestedActions: [ClientSupportAssistantAction(key: 'open_subscription', label: 'Доступ')],
-      source: ClientSupportAssistantSource.pokrovAssistant,
+  Future<SupportTicketThread> getTicket({required HostPlatform hostPlatform, required int ticketId}) async =>
+      SupportTicketThread(id: ticketId, assistantOnly: !operatorRequested, version: 3,
+        proposedAction: !proposeAction || actionCalls >= 2 ? null : (
+          id: 'action', label: 'Заменить устройство', detail: 'Тестовое устройство будет отвязано.',
+          confirmLabel: 'Подтвердить замену',
+        ),
+        statusTitle: operatorRequested ? 'Ждём ответа специалиста' : 'Ответил помощник',
+        status: 'open', subject: '', createdAt: '', updatedAt: '', closedAt: '', lastMessagePreview: '',
+        messages: [
+          SupportTicketMessage(id: 1, ticketId: ticketId, senderRole: 'user', body: 'Не подключается',
+            mediaType: '', mediaFileId: '', mediaPayload: '', createdAt: ''),
+          SupportTicketMessage(id: 2, ticketId: ticketId, senderRole: 'assistant',
+            body: 'Проверь, есть ли интернет на устройстве.',
+            mediaType: '', mediaFileId: '', mediaPayload: '', createdAt: ''),
+        ]);
+
+  @override
+  Future<SupportActionResult> decideTicketAction(
+    HostPlatform platform, int ticketId, String actionId, bool confirm, {String? confirmationId, String? code}
+  ) async {
+    actionCalls++;
+    expect(confirm, isTrue);
+    expect(actionId, 'action');
+    expect(confirmationId, actionCalls == 1 ? null : 'challenge');
+    expect(code == '012345', actionCalls == 2);
+    return (
+      ticket: await getTicket(hostPlatform: platform, ticketId: ticketId),
+      verification: actionCalls == 1 ? (id: 'challenge', via: 'email', expiresIn: 120) : null,
     );
+  }
+
+  @override
+  Future<({String summary, int version})> prepareHandoff(HostPlatform platform, int ticketId) async =>
+      (summary: 'Связь пропала', version: 3);
+
+  @override
+  Future<SupportTicketThread> sendMessage({
+    required HostPlatform hostPlatform, required int ticketId, required String body,
+    required String clientMessageId, bool requestOperator = false, int? expectedVersion,
+    RouteMode? routeMode, String statusLabel = '', Map<String, Object?> diagnostics = const {},
+  }) {
+    expect(expectedVersion, 3);
+    expect(ticketId, 12);
+    expect(diagnostics, isEmpty);
+    this.body = body;
+    operatorRequested = requestOperator;
+    return getTicket(hostPlatform: hostPlatform, ticketId: ticketId);
   }
 
   @override
@@ -220,15 +303,17 @@ class _SupportBridge extends _Client implements SupportTicketService {
     required String statusLabel,
     required String body,
     required String clientMessageId,
+    String? incidentId,
     bool requestOperator = false,
     String subject = '',
     Map<String, Object?> diagnostics = const {},
   }) async {
-    expect(diagnostics, isEmpty);
+    if (!proposeAction) expect(diagnostics, isEmpty);
+    summaryKeys = diagnostics.keys;
     this.body = body;
     operatorRequested = requestOperator;
     submissions.add(clientMessageId);
-    if (submissions.length == 1) throw StateError('lost response');
+    if (!proposeAction && submissions.length == 1) throw StateError('lost response');
     return const SupportTicketReceipt(ticketId: 12, statusTitle: 'Открыто', messageCount: 1);
   }
 }

@@ -308,6 +308,11 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   bool _mtsBridgeBusy = false;
   String? _mtsBridgeLink;
   bool _verifiedConnection = false;
+  bool _windowsQrLogin = false;
+  bool _vpnExplainedOnWelcome = false;
+  bool _firstTrialConnection = false;
+  bool _trialReminderDismissed = false;
+  Timer? _trialActivationCheck;
   bool _subscriptionReadFailed = false;
   void _onConnectionChanged() {
     if (!mounted) return;
@@ -322,7 +327,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         _firstSessionCoordinator.isReady && !_accountSessionCoordinator.loginRecoveryRequired) {
       // Startup reads may have run before the service restored internet access.
       if (_locationsCatalogError != null) unawaited(_refreshLocationsCatalog());
-      if (_subscriptionReadFailed) unawaited(_refreshAccountSummary(afterRecovery: true));
+      _retrySupportDelivery();
+      if (_subscriptionInfo?.awaitingFirstConnection == true) _firstTrialConnection = true;
+      if (_firstTrialConnection && !_trialReminderDismissed) {
+        _checkTrialActivation();
+      } else if (_subscriptionReadFailed) {
+        unawaited(_refreshAccountSummary(afterRecovery: true));
+      }
     }
     if (_pushRegistration != null && _pushRegistration?.nodeCode != _pushNodeCode) {
       unawaited(_syncPushRegistration());
@@ -609,8 +620,17 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   List<String>? _homeTiles;
   late final ManagedProfileBootstrapper _bootstrapper;
   late final DeviceLinkClient? _deviceLinks;
+  bool _checkoutOpen = false;
+  final _checkoutPage = GlobalKey<_CheckoutScreenState>();
+  bool _pendingCheckout = false;
+  int? _checkoutRestoredFor;
+  String? _websiteRenewalCode;
+  void _setCheckoutPending(bool pending) {
+    if (mounted && _pendingCheckout != pending) setState(() => _pendingCheckout = pending);
+  }
   late final AccountSessionCoordinator _accountSessionCoordinator;
   late final Future<void> _clientExperienceRestore;
+  late final Future<void> _initialRuntimeRead;
   late final AppFirstBonusActionService? _bonusActionService;
   late final AppFirstReleaseActionService? _releaseActionService;
   late final AppFirstAcquisitionService? _acquisitionService;
@@ -620,6 +640,17 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   late final AppFirstClientDataService? _clientDataService;
   late final AppFirstReleaseHealthService? _releaseHealthService;
   late final SupportTicketService _supportTicketService;
+  SupportOutbox? get _supportOutbox {
+    if (_bootstrapper is! AppFirstRuntimeBootstrapper) return null;
+    final service = _supportTicketService;
+    return service is AppFirstSupportTicketService ? service.outbox : null;
+  }
+
+  void _retrySupportDelivery() {
+    if (_notificationsForeground && !_accountSessionChanging && _firstSessionCoordinator.isReady) {
+      unawaited(_supportOutbox?.flush(widget.appContext.hostPlatform));
+    }
+  }
   late final PokrovSupportModeController _supportModeController;
   late final bool _ownsSupportModeController;
   late final FirstSessionCoordinator _firstSessionCoordinator;
@@ -637,11 +668,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   bool _telegramLinkVerificationPending = false;
   bool _telegramBonusCanClaim = false;
   String? _telegramBonusError;
-  AppFirstBonusSummary? _bonusSummary;
-  bool _bonusSummaryBusy = false;
+  final _rewards = ValueNotifier(const _RewardsState());
+  AppFirstBonusSummary? get _bonusSummary => _rewards.value.summary;
   bool _bonusSummaryRequested = false;
-  String? _bonusSummaryError;
-  bool _bonusRewardBusy = false;
   bool _routingLessonReported = false;
   // Null means no local decision in this shell lifetime. Once a person opts
   // out, stale profile/status payloads must never re-enable WARP for them.
@@ -667,14 +696,18 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   bool _notificationsSessionReady = false;
   bool _notificationsForeground = true;
   static const _pushChannel = MethodChannel('space.pokrov/client_notices');
-  bool _pushSyncing = false;
+  Future<void>? _pushSyncing;
+  late final ClientCare? _clientCare;
   bool _canEnablePush = false;
   ({String token, String provider, String nodeCode})? _pushRegistration;
   final _hiddenNoticeBanners = <String>{};
   final _shownBanners = <String>{};
   final _desktopNotices = <String, ClientNotificationItem>{};
-  bool get _windowsNotices =>
-      widget.appContext.hostPlatform == HostPlatform.windows && !pokrovPrivateClient;
+  bool get _desktopSystemNotices =>
+      const {HostPlatform.windows, HostPlatform.linux}.contains(widget.appContext.hostPlatform) && !pokrovPrivateClient;
+
+  bool get _canPollNotices => _notificationsForeground ||
+      (_desktopSystemNotices && WidgetsBinding.instance.lifecycleState != AppLifecycleState.detached);
 
   bool get _hasPushBridge =>
       widget.appContext.hostPlatform == HostPlatform.android && !pokrovPrivateClient;
@@ -716,14 +749,14 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final lifecycleState = WidgetsBinding.instance.lifecycleState;
     _notificationsForeground =
         lifecycleState == null || lifecycleState == AppLifecycleState.resumed;
-    if (_hasPushBridge || _windowsNotices) {
+    if (_hasPushBridge || _desktopSystemNotices) {
       _pushChannel.setMethodCallHandler((call) async {
-        if (_windowsNotices && mounted && call.arguments is String) {
+        if (_desktopSystemNotices && mounted && call.arguments is String) {
           final id = call.arguments as String;
           final item = _desktopNotices[id];
           if (item != null && call.method == 'opened') {
-            _recordNotice(id, 'opened', 'windows');
-            _openNoticeTarget(item.action.isEmpty ? 'inbox' : item.action);
+            _recordNotice(id, 'opened', widget.appContext.hostPlatform.name);
+            _openNoticeItem(item);
           }
           return;
         }
@@ -769,6 +802,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           transportManifestStore: transportStore,
         );
     _bootstrapper = bootstrapper;
+    _clientCare = bootstrapper is AppFirstRuntimeBootstrapper && !pokrovPrivateClient
+        ? ClientCare(bootstrapper, widget.appContext.hostPlatform) : null;
     _deviceLinks = bootstrapper is AppFirstRuntimeBootstrapper
         ? DeviceLinkClient(bootstrapper, widget.appContext.hostPlatform)
         : bootstrapper is DeviceLinkClient ? bootstrapper as DeviceLinkClient : null;
@@ -864,7 +899,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     unawaited(_restoreHomeTiles());
     _clientExperienceRestore = _restoreClientExperience();
     unawaited(_clientExperienceRestore);
-    _refreshRuntimeSnapshot();
+    _initialRuntimeRead = _refreshRuntimeSnapshot();
     unawaited(_refreshMtsBridgeStatus());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final initialAcquisitionUri = widget.initialAcquisitionUri;
@@ -897,6 +932,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   }
 
   Future<void> _consumeAcquisitionUri(Uri uri) async {
+    final renewal = pokrovRenewalCode(uri);
+    if (renewal != null) {
+      _websiteRenewalCode = renewal;
+      if (_subscriptionInfo != null) await _openNativeCheckout();
+      return;
+    }
     final link = pokrovDeviceLinkId(uri);
     if (link != null) {
       await _openPhoneReview(link);
@@ -936,6 +977,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     if (mounted) {
       setState(() {});
     }
+    final acquisitionRevision = _accountUiRevision;
     var succeeded = false;
     try {
       await service.consumeAcquisitionHandoff(
@@ -944,6 +986,14 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         purpose: handoff.purpose,
       );
       succeeded = true;
+      if (mounted && !_accountSessionChanging && acquisitionRevision == _accountUiRevision) {
+        final checkout = _checkoutPage.currentState;
+        if (checkout != null && checkout.step == _CheckoutStep.plans && !checkout.busy) {
+          unawaited(checkout._refreshPlans());
+        } else {
+          unawaited(_refreshSubscriptionInfo());
+        }
+      }
     } catch (_) {
       // Attribution is best-effort and must never block onboarding, access,
       // or normal app use. The server validates expiry, purpose and replay.
@@ -972,6 +1022,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     if (!mounted || !_firstSessionCoordinator.isReady) {
       return;
     }
+    _supportOutbox?.setActive(widget.appContext.hostPlatform, _notificationsForeground);
     if (_desktop || _television != null) unawaited(_refreshLocationsCatalog());
     await _refreshAccountSummary();
     await _reportClientOpenOnce();
@@ -1075,6 +1126,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       if (!mounted || restoreRevision != _clientExperienceRevision) return;
       final notificationCacheMatches = savedOwner.isNotEmpty &&
           currentOwner != null && savedOwner == currentOwner;
+      final changedOwner = savedOwner.isNotEmpty && currentOwner != null && savedOwner != currentOwner;
       final preferredCode = restored.preferredNodeCode.trim().toLowerCase();
       final preferredVariantId = preferredCode.isEmpty
           ? 'direct'
@@ -1104,6 +1156,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           .take(128)
           .toList(growable: false);
       final effectiveState = restored.copyWith(
+        favoriteCountryCodes: changedOwner ? const [] : restored.favoriteCountryCodes,
+        favoriteNodeCodes: changedOwner ? const [] : restored.favoriteNodeCodes,
         interfaceMode: pokrovPrivateClient ? PokrovInterfaceMode.simple : restored.interfaceMode,
         cachedNotifications: notificationCacheMatches ? restored.cachedNotifications : null,
         notificationsCachedAt: notificationCacheMatches ? restored.notificationsCachedAt : '',
@@ -1195,24 +1249,84 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     return _launchExternalHandoff(shortcut.href);
   }
 
-  void _toggleFavoriteLocation(String nodeCode) {
-    final normalized = nodeCode.trim().toLowerCase();
-    if (normalized.isEmpty) {
-      return;
-    }
-    PokrovHaptics.tap();
-    final next = <String>[..._clientExperience.favoriteNodeCodes];
-    if (next.contains(normalized)) {
-      next.remove(normalized);
-    } else {
-      next.insert(0, normalized);
-    }
+  Future<void> _favoriteWrites = Future.value();
+  int _favoriteVersion = 0;
+  bool _readingFavorites = false;
+  bool _favoritesInitialized = false;
+
+  void _saveFavorites(List<String> countries, List<String> nodes) {
+    if (listEquals(_clientExperience.favoriteCountryCodes, countries) &&
+        listEquals(_clientExperience.favoriteNodeCodes, nodes)) return;
     setState(() {
       _clientExperience = _clientExperience.copyWith(
-        favoriteNodeCodes: next.take(50).toList(growable: false),
+        favoriteCountryCodes: countries, favoriteNodeCodes: nodes,
       );
     });
     _queueClientExperienceWrite();
+  }
+
+  Future<void> _readFavorites() async {
+    final links = _deviceLinks;
+    if (links == null || _readingFavorites || _accountSessionChanging ||
+        !_notificationsForeground || !_notificationsSessionReady || pokrovPrivateClient) return;
+    final owner = _accountUiRevision;
+    final version = _favoriteVersion;
+    _readingFavorites = true;
+    try {
+      await _favoriteWrites;
+      if (!mounted || owner != _accountUiRevision || version != _favoriteVersion) return;
+      final hasLocal = _clientExperience.favoriteNodeCodes.isNotEmpty || _clientExperience.favoriteCountryCodes.isNotEmpty;
+      final savedOwner = _clientExperience.notificationCacheOwner;
+      final currentOwner = !_favoritesInitialized && hasLocal ? await _currentNotificationsOwner() : null;
+      if (!mounted || owner != _accountUiRevision || version != _favoriteVersion) return;
+      final seed = currentOwner != null && (savedOwner.isEmpty || savedOwner == currentOwner);
+      final result = await links.favorites(
+        initialCountryCodes: seed ? _clientExperience.favoriteCountryCodes : null,
+        initialNodeCodes: seed ? _clientExperience.favoriteNodeCodes : null,
+      );
+      if (!mounted || owner != _accountUiRevision || version != _favoriteVersion) return;
+      _favoritesInitialized = result.initialized;
+      if (result.initialized) _saveFavorites(result.countryCodes, result.nodeCodes);
+    } on Object {
+      // Keep the last confirmed list when the app cannot reach the account.
+    } finally {
+      _readingFavorites = false;
+    }
+  }
+
+  void _toggleFavoriteLocation(String code, {bool country = false}) {
+    if (_accountSessionChanging) return;
+    PokrovHaptics.tap();
+    final countries = [..._clientExperience.favoriteCountryCodes];
+    final nodes = [..._clientExperience.favoriteNodeCodes];
+    final list = country ? countries : nodes;
+    final selected = !list.remove(code);
+    if (selected) {
+      if (list.length >= 50) {
+        showPokrovSnack(context, 'Сначала убери одну локацию из избранного.');
+        return;
+      }
+      list.insert(0, code);
+    }
+    _saveFavorites(countries, nodes);
+    final links = _deviceLinks;
+    if (links == null || pokrovPrivateClient) return;
+    final owner = _accountUiRevision;
+    final version = ++_favoriteVersion;
+    _favoriteWrites = _favoriteWrites.then((_) async {
+      if (!mounted || owner != _accountUiRevision) return;
+      try {
+        final result = await links.favorites(countryCode: country ? code : null,
+            nodeCode: country ? null : code, selected: selected);
+        if (!mounted || owner != _accountUiRevision || version != _favoriteVersion) return;
+        _favoritesInitialized = result.initialized;
+        _saveFavorites(result.countryCodes, result.nodeCodes);
+      } on Object {
+        if (!mounted || owner != _accountUiRevision) return;
+        showPokrovSnack(context, 'Не удалось обновить избранное на других устройствах. Проверь интернет.');
+        unawaited(_readFavorites());
+      }
+    });
   }
 
   void _openLocalDpiControl() {
@@ -1278,6 +1392,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     if (pokrovPrivateClient && !pokrovPrivateTools &&
         tab != SeedTab.protection && tab != SeedTab.locations) return;
     setState(() {
+      if (tab != SeedTab.protection && _trialReminderDismissed) _firstTrialConnection = false;
       if (tab.index >= SeedTab.locations.index && _selectedIndex < SeedTab.locations.index) {
         _pageReturnIndex = _selectedIndex;
         if (_desktop) _pageOrigin = FocusManager.instance.primaryFocus;
@@ -1285,6 +1400,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       _selectedIndex = tab.index;
     });
     if (tab == SeedTab.locations) {
+      unawaited(_readFavorites());
       unawaited(_refreshMtsBridgeStatus());
       unawaited(_prepareLocationsTransportCatalog());
       unawaited(_refreshLocationsCatalog());
@@ -1371,6 +1487,34 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     }
   }
 
+  // The account clock starts when the server sees traffic. A verified tunnel
+  // can precede that observation, so never invent an expiry on the device.
+  void _checkTrialActivation([int attempt = 0]) {
+    _trialActivationCheck?.cancel();
+    const waits = [1, 3, 8, 15, 30];
+    final revision = _accountUiRevision;
+    _trialActivationCheck = Timer(Duration(seconds: waits[attempt]), () async {
+      if (!mounted || revision != _accountUiRevision || !_verifiedConnection || !_notificationsForeground) return;
+      final read = await _refreshSubscriptionInfo();
+      if (!mounted || revision != _accountUiRevision || !_verifiedConnection || _trialReminderDismissed) return;
+      if ((!read || _subscriptionInfo?.awaitingFirstConnection == true) && attempt + 1 < waits.length) {
+        _checkTrialActivation(attempt + 1);
+      }
+    });
+  }
+
+  Widget? _trialReminder() {
+    final info = _subscriptionInfo;
+    if (!_firstTrialConnection || _trialReminderDismissed || !_verifiedConnection ||
+        _accountSessionCoordinator.loginRecoveryRequired || _subscriptionReadFailed ||
+        info == null || info.awaitingFirstConnection ||
+        !const {'trialPremium', 'bonusPremium'}.contains(info.lane)) return null;
+    final end = DateTime.tryParse(info.expiresAt);
+    if (end == null || !end.isAfter(DateTime.now().add(const Duration(days: 1)))) return null;
+    return _TrialReminderCard(expiry: _formatClientDate(info.expiresAt), onEnable: _requestTrialReminder,
+        onLater: () => setState(() => _trialReminderDismissed = true));
+  }
+
   Future<bool> _refreshSubscriptionInfo({bool showFailure = false}) async {
     final accountRevision = _accountUiRevision;
     final service = _clientDataService;
@@ -1391,6 +1535,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       }
       setState(() {
         _subscriptionInfo = info;
+        if (info.awaitingFirstConnection) _firstTrialConnection = true;
         _subscriptionReadFailed = false;
         _notificationsSessionReady = true;
         if (info.telegramLinked) {
@@ -1403,7 +1548,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       });
       unawaited(_consumePendingAcquisition());
       unawaited(_consumePushTarget());
+      unawaited(_readFavorites());
       unawaited(_syncPushRegistration());
+      _supportOutbox?.setActive(widget.appContext.hostPlatform, _notificationsForeground);
       _scheduleNotificationsRefresh();
       if (info.lane == 'expiredOrBlocked') {
         await _connectionManager.denyAccess();
@@ -1438,29 +1585,41 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         );
       }
       return false;
+    } finally {
+      if (mounted && accountRevision == _accountUiRevision &&
+          (_checkoutRestoredFor != accountRevision || _websiteRenewalCode != null)) {
+        _checkoutRestoredFor = accountRevision;
+        unawaited(_openNativeCheckout(restore: true));
+      }
     }
   }
 
   void _scheduleNotificationsRefresh() {
     _notificationsRefreshTimer?.cancel();
     _notificationsRefreshTimer = null;
-    if (!mounted || (!_notificationsForeground && !_windowsNotices) || !_notificationsSessionReady ||
+    if (!mounted || !_canPollNotices || !_notificationsSessionReady ||
         !_firstSessionCoordinator.isReady || _clientDataService == null) {
       return;
     }
     _notificationsRefreshTimer = Timer(const Duration(seconds: 60), () {
       _notificationsRefreshTimer = null;
+      if (_verifiedConnection && _subscriptionInfo?.awaitingFirstConnection == true) {
+        unawaited(_refreshSubscriptionInfo());
+      }
+      unawaited(_readFavorites());
       unawaited(_syncPushRegistration());
       unawaited(_refreshNotifications());
     });
   }
 
-  Future<void> _syncPushRegistration() async {
+  Future<void> _syncPushRegistration() =>
+      _pushSyncing ??= _registerPushWhenEnabled().whenComplete(() => _pushSyncing = null);
+
+  Future<void> _registerPushWhenEnabled() async {
     final service = _clientDataService;
     if (!_hasPushBridge || !_notificationsSessionReady || !_notificationsForeground ||
-        _pushSyncing || service == null) return;
+        service == null) return;
     final accountRevision = _accountUiRevision;
-    _pushSyncing = true;
     try {
       final settings = await _pushChannel.invokeMapMethod<String, Object?>('status');
       if (!mounted || accountRevision != _accountUiRevision) return;
@@ -1468,7 +1627,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       final enabled = settings?['enabled'] == true;
       final canEnable = available && !enabled;
       if (_canEnablePush != canEnable) setState(() => _canEnablePush = canEnable);
-      if (!available || !enabled) return;
+      if (!available || !enabled) {
+        _pushRegistration = null;
+        return;
+      }
       final registration = await _pushChannel
           .invokeMapMethod<String, String>('registration')
           .timeout(const Duration(seconds: 10));
@@ -1487,8 +1649,6 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       if (result.ok && accountRevision == _accountUiRevision) _pushRegistration = value;
     } on Object {
       // Registration is retried on resume and with the next inbox refresh.
-    } finally {
-      _pushSyncing = false;
     }
   }
 
@@ -1500,7 +1660,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     )).catchError((Object _) {}));
   }
 
-  Future<void> _notifyWindows(ClientNotificationInbox inbox, Set<String> previous) async {
+  Future<void> _notifyDesktop(ClientNotificationInbox inbox, Set<String> previous) async {
     final revision = _accountUiRevision;
     final now = DateTime.now().toUtc();
     _desktopNotices.removeWhere((id, _) => !inbox.items.any((item) => item.id == id));
@@ -1515,7 +1675,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           'id': item.id, 'title': item.title, 'body': item.body, 'urgent': item.urgent,
         });
         // Windows 11 can keep the notification in the center without a balloon-show callback.
-        if (mounted && revision == _accountUiRevision) _recordNotice(item.id, 'received', 'windows');
+        if (mounted && revision == _accountUiRevision) _recordNotice(item.id, 'received', widget.appContext.hostPlatform.name);
       } on MissingPluginException {
         return;
       } on PlatformException {
@@ -1532,7 +1692,19 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       if (!mounted || accountRevision != _accountUiRevision) return;
       if (target != null) {
         _recordNotice(target['id'] ?? '', 'opened', 'android');
-        _openNoticeTarget(target['target'] ?? 'inbox');
+        final id = target['id'] ?? '';
+        if (id.startsWith('support.reply.')) {
+          await _refreshNotifications();
+          if (!mounted || accountRevision != _accountUiRevision) return;
+          final item = _notificationsInbox?.items.where((i) => i.id == id).firstOrNull;
+          if (item != null) {
+            _openNoticeItem(item);
+          } else {
+            _openTicketHistory();
+          }
+        } else {
+          _openNoticeTarget(target['target'] ?? 'inbox', noticeId: id);
+        }
       }
       final received = await _pushChannel.invokeListMethod<String>('received');
       if (!mounted || accountRevision != _accountUiRevision) return;
@@ -1544,10 +1716,34 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     }
   }
 
-  void _openNoticeTarget(String target) {
+  void _openNoticeItem(ClientNotificationItem item) {
+    if (item.kind == 'support' && item.ctaHref != null) {
+      _showSeedHandoff('support-reply', item.ctaHref.toString());
+    } else {
+      _openNoticeTarget(item.action.isEmpty ? 'inbox' : item.action, noticeId: item.id);
+    }
+  }
+
+  void _openNoticeTarget(String target, {String noticeId = ''}) {
     switch (target) {
+      case 'checkout':
+        unawaited(_resumeNoticeCheckout());
       case 'renew':
+        unawaited(_openRenewalNotice(noticeId));
+      case 'return':
+      case 'survey':
+        unawaited(_openReturnOffer());
+      case 'support':
+        _openTicketHistory();
+      case 'bonus':
         _selectTab(SeedTab.access);
+        _openRewards();
+      case 'requests':
+        unawaited(_openCabinetWithHandoff('/subscription/'));
+      case 'programs':
+        unawaited(_openCabinetWithHandoff('/programs/#competitor_switch'));
+      case 'reminders':
+        unawaited(_openReminderPreferences());
       case 'servers':
         _selectTab(SeedTab.locations);
       case 'update':
@@ -1577,7 +1773,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       item: item,
       onOpen: () {
         _recordNotice(item.id, 'opened', 'banner');
-        _openNoticeTarget(item.action.isEmpty ? 'inbox' : item.action);
+        _openNoticeItem(item);
       },
       onDismiss: () {
         setState(() => _hiddenNoticeBanners.add(item.id));
@@ -1633,7 +1829,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     if (service == null ||
         _accountSessionChanging ||
         _notificationsBusy ||
-        (!_notificationsForeground && !_windowsNotices) ||
+        !_canPollNotices ||
         !_firstSessionCoordinator.isReady) {
       return;
     }
@@ -1651,6 +1847,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         hostPlatform: widget.appContext.hostPlatform,
       );
       final ownerAfter = await _currentNotificationsOwner();
+      if (mounted && accountRevision == _accountUiRevision) _retrySupportDelivery();
       if (!mounted || accountRevision != _accountUiRevision) {
         return;
       }
@@ -1658,9 +1855,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         throw const BootstrapFailure('Сессия изменилась. Повтори вход.',
             code: 'session_changed');
       }
-      if (_windowsNotices) {
+      if (_desktopSystemNotices && _canPollNotices) {
         final previous = _notificationsInbox?.items.where((item) => item.push).map((item) => item.id).toSet();
-        unawaited(_notifyWindows(inbox, previous ?? const <String>{}));
+        unawaited(_notifyDesktop(inbox, previous ?? const <String>{}));
       }
       setState(() {
         _notificationsInbox = inbox;
@@ -1882,8 +2079,11 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   @override
   void dispose() {
+    _rewards.dispose();
+    _supportOutbox?.setActive(widget.appContext.hostPlatform, false);
     _allCountriesButton.dispose();
-    if (_hasPushBridge || _windowsNotices) _pushChannel.setMethodCallHandler(null);
+    _trialActivationCheck?.cancel();
+    if (_hasPushBridge || _desktopSystemNotices) _pushChannel.setMethodCallHandler(null);
     _notificationsRefreshTimer?.cancel();
     _notificationsRefreshTimer = null;
     _connectionManager.removeListener(_onConnectionChanged);
@@ -1909,6 +2109,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _notificationsForeground = state == AppLifecycleState.resumed;
+    _supportOutbox?.setActive(widget.appContext.hostPlatform, _notificationsForeground && _firstSessionCoordinator.isReady);
     _scheduleNotificationsRefresh();
     if (state == AppLifecycleState.detached) {
       final observability = widget.observability;
@@ -2394,6 +2595,15 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   }
 
   void _clearAccountExperience() {
+    _pendingCheckout = false;
+    _websiteRenewalCode = null;
+    _favoritesInitialized = false;
+    _favoriteVersion++;
+    _windowsQrLogin = false;
+    _firstTrialConnection = false;
+    _trialReminderDismissed = false;
+    _trialActivationCheck?.cancel();
+    _vpnExplainedOnWelcome = false;
     _connectionManager._clearSettings();
     _accountUiRevision += 1;
     _subscriptionReadFailed = false;
@@ -2414,17 +2624,16 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     _notificationsUnread = 0;
     _notificationsUsingCache = false;
     _clientExperience = _clientExperience.copyWith(
+      favoriteCountryCodes: const [],
+      favoriteNodeCodes: const [],
       cachedLocations: null,
       locationsCachedAt: '',
       cachedNotifications: null,
       notificationsCachedAt: '',
       notificationCacheOwner: '',
     );
-    _bonusSummary = null;
-    _bonusSummaryBusy = false;
+    _rewards.value = const _RewardsState();
     _bonusSummaryRequested = false;
-    _bonusSummaryError = null;
-    _bonusRewardBusy = false;
     _telegramBonusStatus = 'Получить код';
     _telegramBonusBusy = false;
     _telegramLinkVerificationPending = false;
@@ -2527,9 +2736,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         _accountSessionChanging = true;
         _accountUiRevision += 1;
         try {
-          paired = await accountActions.claimDevicePairingCode(
-            hostPlatform: widget.appContext.hostPlatform,
+          paired = await _withDeviceChoice(
             code: code,
+            login: () => accountActions.claimDevicePairingCode(
+              hostPlatform: widget.appContext.hostPlatform, code: code),
           );
           if (!paired.existingDevice) await _connectionManager.invalidateAccountSession();
         } finally {
@@ -2636,8 +2846,11 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         _accountUiRevision += 1;
         try {
           final previousOwner = await _currentNotificationsOwner();
-          await actions.recoverEmailSession(
-            hostPlatform: widget.appContext.hostPlatform, email: email, code: code);
+          await _withDeviceChoice(
+            code: code, email: email,
+            login: () => actions.recoverEmailSession(
+              hostPlatform: widget.appContext.hostPlatform, email: email, code: code),
+          );
           final currentOwner = await _currentNotificationsOwner();
           if (previousOwner == null || previousOwner != currentOwner) {
             await _connectionManager.invalidateAccountSession();
@@ -2654,6 +2867,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       },
     );
     if (recovered != true || !mounted) return;
+    await _finishSessionRecovery();
+  }
+
+  Future<void> _finishSessionRecovery() async {
     setState(() {
       _clearAccountExperience();
       _firstSessionCoordinator.finishRestore(succeeded: true);
@@ -2708,6 +2925,16 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   }
 
   Future<void> _openCabinetWithHandoff(String value) async {
+    final target = _safeHandoffUri(
+      label: 'cabinet', value: value, cabinetUrl: widget.appContext.cabinetUrl,
+    );
+    if (target == null) {
+      showPokrovSnack(context, 'Не удалось определить страницу кабинета.',
+          tone: PokrovSnackTone.danger);
+      return;
+    }
+    // Resume refreshes the subscription first, then reads any new rewards.
+    _bonusSummaryRequested = false;
     final accountActions = _accountActionService;
     if (accountActions == null) {
       await _openSafeHandoff('cabinet', value);
@@ -2717,7 +2944,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     try {
       final handoff = await accountActions.createCabinetHandoff(
         hostPlatform: widget.appContext.hostPlatform,
-        targetPath: _cabinetTargetPathFromValue(value),
+        targetPath: target.hasFragment ? '${target.path}#${target.fragment}' : target.path,
       );
       final opened = await _launchWebHandoff(
         handoff.handoffUrl,
@@ -2731,12 +2958,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       if (!mounted) {
         return;
       }
-      final fallback = _safeHandoffUri(
-        label: 'cabinet',
-        value: value,
-        cabinetUrl: widget.appContext.cabinetUrl,
-      );
-      if (fallback != null && await _launchExternalHandoff(fallback)) {
+      if (await _launchExternalHandoff(target)) {
         return;
       }
       if (!mounted) {
@@ -2885,6 +3107,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         _telegramBonusCanClaim = status.claimRequired;
         _telegramBonusStatus = _telegramBonusStatusForStatus(status);
       });
+      if (status.alreadyClaimed) {
+        unawaited(_loadBonusSummary(force: true));
+        unawaited(_refreshSubscriptionInfo());
+      }
     } on Object {
       if (!mounted || accountRevision != _accountUiRevision) {
         return;
@@ -2926,6 +3152,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         _connectionManager.markProfileDirty();
         _runtimeHeadline = 'Telegram-бонус активирован.';
       });
+      unawaited(_refreshSubscriptionInfo());
       unawaited(_loadBonusSummary(force: true));
       showPokrovSnack(
         context,
@@ -2948,140 +3175,74 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   }
 
   Future<void> _loadBonusSummary({bool force = false}) async {
-    if (pokrovPrivateClient) return;
-    final accountRevision = _accountUiRevision;
-    if (_bonusSummaryBusy || _accountSessionChanging) {
-      return;
-    }
-    if (!force && _bonusSummaryRequested) {
-      return;
-    }
-
-    final bonusActions = _bonusActionService;
-    if (bonusActions == null) {
-      setState(() {
-        _bonusSummaryRequested = true;
-        _bonusSummaryError = null;
-      });
-      return;
-    }
-
-    setState(() {
-      _bonusSummaryBusy = true;
-      _bonusSummaryRequested = true;
-      _bonusSummaryError = null;
-    });
+    if (pokrovPrivateClient || _accountSessionChanging || _rewards.value.busy ||
+        (!force && _bonusSummaryRequested)) return;
+    final service = _bonusActionService;
+    if (service == null) return;
+    final owner = _accountUiRevision;
+    _bonusSummaryRequested = true;
+    setState(() => _rewards.value = _RewardsState(summary: _bonusSummary, busy: true));
     try {
-      if (force) {
-        PokrovHaptics.tap();
-      }
-      final summary = await bonusActions.fetchBonusSummary(
-        hostPlatform: widget.appContext.hostPlatform,
-      );
-      if (!mounted || accountRevision != _accountUiRevision) {
-        return;
-      }
-      setState(() {
-        _bonusSummary = summary;
-        _bonusSummaryBusy = false;
-      });
+      final summary = await service.fetchBonusSummary(hostPlatform: widget.appContext.hostPlatform);
+      if (!mounted || owner != _accountUiRevision) return;
+      setState(() => _rewards.value = _RewardsState(summary: summary));
     } on Object {
-      if (!mounted || accountRevision != _accountUiRevision) {
-        return;
-      }
-      setState(() {
-        _bonusSummaryBusy = false;
-        _bonusSummaryError =
-            'Не удалось обновить бонусы. Проверь соединение и попробуй ещё раз.';
-      });
+      if (!mounted || owner != _accountUiRevision) return;
+      setState(() => _rewards.value = _RewardsState(summary: _bonusSummary,
+          error: 'Не удалось обновить бонусы. Проверь интернет и нажми «Обновить бонусы».'));
     }
   }
 
-  Future<AppFirstBonusRewardResult?> _spinBonusWheelInApp() {
-    return _runBonusRewardInApp(
-      actionName: 'Рулетка',
-      run: (service) =>
-          service.spinBonusWheel(hostPlatform: widget.appContext.hostPlatform),
-    );
-  }
-
-  Future<void> _checkInBonusCalendarInApp() async {
-    await _runBonusRewardInApp(
-      actionName: 'Календарь',
-      run: (service) => service.checkInBonusCalendar(
-        hostPlatform: widget.appContext.hostPlatform,
-      ),
-    );
-  }
-
-  Future<AppFirstBonusRewardResult?> _runBonusRewardInApp({
-    required String actionName,
-    required Future<AppFirstBonusRewardResult> Function(
-      AppFirstBonusActionService service,
-    ) run,
-  }) async {
-    final accountRevision = _accountUiRevision;
-    if (_bonusRewardBusy) {
-      return null;
-    }
-    final bonusActions = _bonusActionService;
-    if (bonusActions == null) {
-      await _loadBonusSummary(force: true);
-      return null;
-    }
-
-    setState(() {
-      _bonusRewardBusy = true;
-      _bonusSummaryError = null;
-    });
+  Future<void> _spinBonusWheelInApp() async {
+    final service = _bonusActionService;
+    if (service == null || _accountSessionChanging || !_rewards.value.canSpin) return;
+    final owner = _accountUiRevision;
+    final previous = _monthlyRenewalPrice;
+    PokrovHaptics.tap();
+    setState(() => _rewards.value = _RewardsState(summary: _bonusSummary, busy: true));
     try {
-      PokrovHaptics.tap();
-      final result = await run(bonusActions);
-      if (!mounted || accountRevision != _accountUiRevision) {
-        return null;
-      }
+      final result = await service.spinBonusWheel(hostPlatform: widget.appContext.hostPlatform);
+      if (!mounted || owner != _accountUiRevision) return;
       setState(() {
-        _bonusRewardBusy = false;
-        if (result.summary != null) _bonusSummary = result.summary;
-        _bonusSummaryError = result.summary == null
-            ? 'Награда начислена, но сводка бонусов не обновилась. Обнови её позже.'
-            : null;
+        _rewards.value = _RewardsState(
+          summary: result.summary ?? _bonusSummary,
+          reward: result,
+          error: result.summary == null
+              ? 'Приз начислен. Обнови бонусы, чтобы увидеть его в истории.' : null,
+        );
         _connectionManager.markProfileDirty();
-        _runtimeHeadline = '$actionName: награда активирована.';
       });
-      final days = result.rewardDays;
-      final discountPct = result.discountPct;
-      final confirmation = result.rewardKind == 'discount' && discountPct > 0
-          ? '$actionName: скидка −$discountPct% сохранена для одного продления.'
-          : days > 0
-              ? '$actionName: +${ruDays(days)} к доступу.'
-              : '$actionName: отметка сохранена.';
-      showPokrovSnack(
-        context,
-        result.summary == null ? '$confirmation $_bonusSummaryError' : confirmation,
-        tone: result.summary == null ? PokrovSnackTone.info : PokrovSnackTone.success,
-      );
-      return result;
-    } catch (error) {
-      if (!mounted || accountRevision != _accountUiRevision) {
-        return null;
+      PokrovHaptics.success();
+      unawaited(_refreshWheelRenewal(result, previous));
+    } on Object catch (error) {
+      if (!mounted || owner != _accountUiRevision) return;
+      final message = switch (error) {
+        BootstrapFailure(statusCode: HttpStatus.conflict) => 'Эта попытка уже использована.',
+        BootstrapFailure(code: 'active_paid_required') => 'Рулетка доступна с оплаченной подпиской.',
+        _ => 'Не удалось проверить результат. Обнови бонусы и посмотри историю.',
+      };
+      setState(() => _rewards.value = _RewardsState(summary: _bonusSummary, error: message));
+      if (error is BootstrapFailure &&
+          (error.statusCode == HttpStatus.conflict || error.statusCode == HttpStatus.forbidden)) {
+        await _loadBonusSummary(force: true);
       }
-      setState(() {
-        _bonusRewardBusy = false;
-        _bonusSummaryError = error is BootstrapFailure &&
-                error.statusCode == HttpStatus.forbidden &&
-                error.message.trim().isNotEmpty
-            ? error.message.trim()
-            : 'Не удалось получить награду. Попробуй ещё раз.';
-      });
-      final failureMessage = _bonusSummaryError!;
-      showPokrovSnack(
-        context,
-        failureMessage,
-        tone: PokrovSnackTone.danger,
-      );
-      return null;
     }
+  }
+
+  int? get _monthlyRenewalPrice =>
+      _subscriptionInfo?.plans.where((plan) => plan.id == '1_month').firstOrNull?.amount;
+
+  Future<void> _refreshWheelRenewal(AppFirstBonusRewardResult result, int? previous) async {
+    final refreshed = await _refreshSubscriptionInfo();
+    if (!mounted || !refreshed || result.rewardKind != 'discount' || _rewards.value.reward != result) return;
+    final price = _monthlyRenewalPrice;
+    if (price == null || price <= 0) return;
+    _rewards.value = _RewardsState(
+      summary: _bonusSummary, reward: result, error: _rewards.value.error,
+      renewal: previous != null && previous > price
+          ? 'Месяц теперь стоит $price ₽ вместо $previous ₽.'
+          : 'Итоговая цена месяца с лучшей скидкой — $price ₽.',
+    );
   }
 
   String _telegramBonusStatusForStatus(ChannelBonusStatus status) {
@@ -3103,26 +3264,17 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     return 'Проверено';
   }
 
-  String _cabinetTargetPathFromValue(String value) {
-    final trimmed = value.trim();
-    if (trimmed.isEmpty) {
-      return '/';
-    }
-    final uri = Uri.tryParse(trimmed);
-    if (uri == null) {
-      return '/';
-    }
-    if (uri.path.isEmpty) {
-      return '/';
-    }
-    if (uri.query.isEmpty) {
-      return uri.path;
-    }
-    return '${uri.path}?${uri.query}';
-  }
-
   void _showSeedHandoff(String label, String value) {
     switch (label) {
+      case 'renew':
+        unawaited(_openNativeCheckout(orderRef: value.isEmpty ? null : value));
+        return;
+      case 'help-guide':
+        _openHelpGuides(topic: value);
+        return;
+      case 'notice':
+        _openNoticeTarget(value);
+        return;
       case 'support-reply':
         final ticketId = int.tryParse(Uri.tryParse(value)?.queryParameters['id'] ?? '');
         if (ticketId != null && ticketId > 0) {
@@ -3130,7 +3282,23 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         }
         return;
       case 'redeem':
-        unawaited(_redeemCodeInApp(value));
+        if (value.trim().toUpperCase().startsWith('PKR-')) {
+          unawaited(_openRecoveryCode(signIn: true, initialCode: value));
+        } else {
+          unawaited(_redeemCodeInApp(value));
+        }
+        return;
+      case 'recovery-code':
+        unawaited(_openRecoveryCode());
+        return;
+      case 'backup-login':
+        unawaited(_openRecoveryCode(signIn: true));
+        return;
+      case 'activate-vpn':
+        _selectTab(SeedTab.protection);
+        if (!_runtimeBusy && !_connectionManager.retainsProtection && _runtimeSnapshot?.phase != RuntimePhase.running) {
+          unawaited(_toggleRuntimeFromHome());
+        }
         return;
       case 'email-recovery':
         unawaited(_openEmailSessionRecovery());
@@ -3157,6 +3325,19 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     }
     final completed = await _firstSessionCoordinator.loadPersistedCompletion();
     if (mounted && completed) widget.shellController?.refresh();
+  }
+
+  Future<void> _startTrialAndConnect() async {
+    if (!_firstSessionCoordinator.isChoice) return;
+    _vpnExplainedOnWelcome = widget.appContext.hostPlatform == HostPlatform.android;
+    _firstTrialConnection = true;
+    _completeFirstLaunchAsNewUser();
+    final owner = _accountUiRevision;
+    await _clientExperienceRestore;
+    await _initialRuntimeRead;
+    if (!mounted || owner != _accountUiRevision || !_firstSessionCoordinator.isReady || _runtimeBusy ||
+        _runtimeSnapshot?.phase == RuntimePhase.running) return;
+    await _toggleRuntime();
   }
 
   void _completeFirstLaunchAsNewUser() {
@@ -3200,7 +3381,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   bool get _dnsOnly => _connectionManager._smartAccessRouteProfile?.policy.vpnAvailable == false &&
       _runtimeSnapshot?.effectiveProfileDigest == _connectionManager._smartAccessRouteProfile?.digest;
 
-  void _openProtectionCenter({bool technical = false}) {
+  void _openProtectionCenter({bool technical = false, bool startRepair = false}) {
     PokrovHaptics.tap();
     showModalBottomSheet<void>(
       context: context,
@@ -3210,6 +3391,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
       builder: (context) => _ProtectionCenterSheet(
         technical: technical,
+        startRepair: startRepair,
         onDetails: () {
           Navigator.of(context).pop();
           _openDiagnostics();
@@ -3254,7 +3436,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         onOpenShortcut: _openPostConnectShortcut,
         onOpenSupport: () {
           Navigator.of(context).pop();
-          unawaited(_showSupportHub());
+          unawaited(_showSupportHub(diagnostics: startRepair, initialQuestion: startRepair
+              ? 'VPN не заработал после автоматической проверки и попытки переподключения. Что ещё проверить?'
+              : null));
         },
       ),
     );
@@ -3736,8 +3920,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       eventName: 'existing_access_selected', stage: 'restore', result: 'selected',
       includeHome: true, refreshAccount: true,
     ));
-    unawaited(_refreshLocationsCatalog());
-    if (_television == null) {
+    if (ticket.settings != null) {
+      await _refreshLocationsCatalog();
+      if (!mounted) return true;
+    } else {
+      unawaited(_refreshLocationsCatalog());
+    }
+    if (_television == null && ticket.settings == null) {
       showPokrovSnack(context, 'Вход подтверждён. Нажми «Подключить», чтобы включить VPN.', tone: PokrovSnackTone.success);
     }
     return true;
@@ -3760,6 +3949,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         sheetAnimationStyle: _pokrovSheetAnimationStyle(context),
         builder: (context) => _PhoneLinkReview(
           id: id, links: links, onBrowser: _launchExternalHandoff,
+          exportSettings: _phoneSettings,
           onLoginProgress: (received) {
             if (!mounted || revision != _accountUiRevision || _accountSessionChanging) return;
             // Approval alone doesn't reserve a slot. The receiving device
@@ -3769,6 +3959,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
           },
           onDevices: () => _showDevicesSheet(
             context, onSupport: () => unawaited(_showSupportHub(human: true)),
+            onInviteFamily: _subscriptionInfo?.familyCanInvite == true ? () => _openCabinetWithHandoff('/devices/') : null,
             onFetchDevices: _fetchClientDevices, onRevokeDevice: _revokeClientDevice,
             onIssuePairingCode: _issueDevicePairingCode, onCancelPairingCode: _cancelDevicePairingCode,
           ),
@@ -3796,6 +3987,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   }
 
   Future<void> _redeemFirstLaunchRestoreCode() async {
+    final code = _firstLaunchRestoreCodeController.text.trim();
+    if (code.toUpperCase().startsWith('PKR-')) {
+      _firstLaunchRestoreCodeController.clear();
+      await _openRecoveryCode(signIn: true, initialCode: code);
+      return;
+    }
     if (!_firstSessionCoordinator.beginRestore()) {
       return;
     }
@@ -3923,7 +4120,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     );
   }
 
-  Future<void> _showSupportHub({int? initialTicketId, String? initialQuestion, bool human = false, bool feedback = false}) {
+  Future<void> _showSupportHub({int? initialTicketId, String? initialQuestion, String? incidentId, bool human = false, bool feedback = false, bool diagnostics = false}) {
     PokrovHaptics.tap();
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -3946,45 +4143,20 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             extraDiagnostics: _extendedProtectionDiagnostics(),
             supportTicketService: _supportTicketService,
             initialTicketId: initialTicketId,
+            incidentId: incidentId,
             initialQuestion: initialQuestion,
             startWithHuman: human,
             openFeedback: feedback,
             observability: widget.observability,
-            askAssistant:
-                _clientDataService == null ? null : _askSupportAssistant,
+            showDiagnostics: diagnostics,
+            onHistory: _openTicketHistory,
+            onNewQuestion: () => unawaited(_showSupportHub()),
             onOpenHandoff: _showSeedHandoff,
             promoSlot: supportPromo,
             onPromoEvent: _reportPromoEvent,
           );
         },
       ),
-    );
-  }
-
-  /// Knowledge-base question -> answer lane for the support AI sheet. Reuses
-  /// the existing backend assistant endpoint with the same safe diagnostic
-  /// keys the ticket flow sends; nothing raw ever leaves the device.
-  Future<ClientSupportAssistantReply> _askSupportAssistant(
-    String message,
-    String? assistantSessionId,
-  ) {
-    final service = _clientDataService;
-    if (service == null) {
-      throw const BootstrapFailure('Помощник недоступен на этом устройстве.');
-    }
-    return service.askSupportAssistant(
-      hostPlatform: widget.appContext.hostPlatform,
-      message: message,
-      assistantSessionId: assistantSessionId,
-      safeDiagnostics: <String, Object?>{
-        'app_version': pokrovClientVersion,
-        'platform': widget.appContext.hostPlatform.name,
-        'route_mode': _selectedRouteMode.name,
-        'connection_status': _connectionPresentation.title,
-        'connection_active': _connectionPresentation.showsTunnelActive,
-        'current_location_label': _homeLocationLabel,
-        ..._extendedProtectionDiagnostics(),
-      },
     );
   }
 
@@ -4012,8 +4184,18 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   }) {
     final trimmed = value.trim();
     switch (label) {
-      case 'checkout':
       case 'cabinet':
+        final link = Uri.tryParse(trimmed);
+        if (link == null) return null;
+        final target = Uri.parse(cabinetUrl).resolveUri(link);
+        if (target.scheme != 'https' || target.authority != 'app.pokrov.space' ||
+            target.hasQuery || (target.hasFragment &&
+                (target.path != '/programs/' ||
+                    !const {'competitor_switch', 'research'}.contains(target.fragment)))) {
+          return null;
+        }
+        return target;
+      case 'checkout':
       case 'download':
         return Uri.tryParse(trimmed);
       case 'redeem':
@@ -4120,7 +4302,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
 
   Future<bool> _authorizeAndroidVpnConnect() async {
     if (widget.appContext.hostPlatform != HostPlatform.android ||
-        (_connectHintDismissed &&
+        (_connectHintDismissed && !_vpnExplainedOnWelcome &&
             !_firstSessionCoordinator.vpnPermissionDenied)) {
       return true;
     }
@@ -4136,8 +4318,10 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
         result: 'shown',
       ),
     );
+    final explained = _vpnExplainedOnWelcome;
+    _vpnExplainedOnWelcome = false;
     final approved = _television == null
-        ? await _showVpnPermissionExplainer(context, recovery: recovery)
+        ? explained || await _showVpnPermissionExplainer(context, recovery: recovery)
         : await _tvConfirm(context,
             title: recovery ? 'Нужно разрешение на VPN' : 'Разреши подключение',
             message: 'В запросе на подключение выбери «ОК», чтобы включить VPN. Разрешать уведомления необязательно.',
@@ -4442,6 +4626,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             connectionFailureMessage: _connectionManager._connectionFailureMessage,
             retainsProtection: _connectionManager.retainsProtection,
             onHelp: _showSupportHub,
+            onRepair: () => _openProtectionCenter(startRepair: true),
+            firstTrial: _firstTrialConnection,
+            trialReminder: _trialReminder(),
             appContext: widget.appContext,
             freeProfileAccess: _accountSessionCoordinator.freeProfileAccessForDisplay,
             loginRecoveryRequired: _accountSessionCoordinator.loginRecoveryRequired,
@@ -4470,7 +4657,19 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onPromoEvent: _reportPromoEvent,
           ),
       (context) => _ProfileSection(
+            pendingCheckout: _pendingCheckout,
             part: _ProfilePart.access,
+            returnOffer: _clientCare == null || _selectedIndex != SeedTab.access.index || !_notificationsSessionReady
+                ? null : _ReturnGiftCard(
+                    key: ValueKey((_accountUiRevision, _subscriptionInfo?.expiresAt, _pendingCheckout)),
+                    care: _clientCare!,
+                    onOpen: _openReturnOffer,
+                    intro: _subscriptionInfo?.plans.where((plan) => plan.id == 'start_99').firstOrNull,
+                    bonusDays: _availableTelegramBonusDays(_bonusSummary),
+                    onRewards: _openRewards,
+                    onCheckout: (preferredPlan) => _openNativeCheckout(preferredPlan: preferredPlan),
+                    onHistory: _openTicketHistory,
+                  ),
             subscriptionReadFailed: _subscriptionReadFailed,
             appContext: widget.appContext,
             freeProfileAccess: _accountSessionCoordinator.freeProfileAccessForDisplay,
@@ -4490,15 +4689,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             telegramBonusBusy: _telegramBonusBusy,
             telegramBonusCanClaim: _telegramBonusCanClaim,
             telegramBonusError: _telegramBonusError,
-            bonusSummary: () => _bonusSummary,
-            bonusSummaryBusy: _bonusSummaryBusy,
-            bonusSummaryError: _bonusSummaryError,
-            bonusRewardBusy: () => _bonusRewardBusy,
+            bonusSummary: _bonusSummary,
+            bonusSummaryBusy: _rewards.value.busy,
+            onOpenRewards: _openRewards,
             accountRefreshBusy: _manualAccountRefreshBusy,
             onRefreshAccountSummary: _manualRefreshAccountSummary,
             onRefreshBonusSummary: () => _loadBonusSummary(force: true),
-            onSpinWheel: _spinBonusWheelInApp,
-            onCheckInCalendar: _checkInBonusCalendarInApp,
             warpPolicy: _managedWarpPolicy,
             warpRuntimeConsent: _warpRuntimeConsent,
             warpBusy: _warpPolicyBusy,
@@ -4536,6 +4732,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onFetchDevices: _fetchClientDevices,
             onRevokeDevice: _revokeClientDevice,
             onIssuePairingCode: _issueDevicePairingCode,
+            onTransfer: _transferAction,
             onCancelPairingCode: _cancelDevicePairingCode,
           ),
       (context) => _HelpSection(
@@ -4546,10 +4743,17 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onHuman: () => unawaited(_showSupportHub(human: true)),
             onReport: _openDiagnostics,
             onHistory: () => _openProtectionCenter(technical: true),
+            onTickets: _openTicketHistory,
+            onGuides: _openHelpGuides,
+            status: _clientCare == null || _selectedIndex != SeedTab.help.index ? null : _IncidentStatus(
+              key: ValueKey((_accountUiRevision, _pushNodeCode)), care: _clientCare!, nodeCode: _pushNodeCode,
+              onOpen: _showIncident,
+            ),
             onFeedback: () => unawaited(_showSupportHub(human: true, feedback: true)),
           ),
       (context) => _ProfileSection(
             part: _ProfilePart.settings,
+            onReminders: _clientCare == null ? null : () => unawaited(_openReminderPreferences()),
             pendingChanges: _settingsPanel(),
             onOpenWhitelist: supportsWhitelist ? () => unawaited(_openWhitelistConnections()) : null,
             whitelistSelection: whitelist.isEmpty ? null : _whitelistMethod(whitelist).name,
@@ -4573,15 +4777,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             telegramBonusBusy: _telegramBonusBusy,
             telegramBonusCanClaim: _telegramBonusCanClaim,
             telegramBonusError: _telegramBonusError,
-            bonusSummary: () => _bonusSummary,
-            bonusSummaryBusy: _bonusSummaryBusy,
-            bonusSummaryError: _bonusSummaryError,
-            bonusRewardBusy: () => _bonusRewardBusy,
+            bonusSummary: _bonusSummary,
+            bonusSummaryBusy: _rewards.value.busy,
+            onOpenRewards: _openRewards,
             accountRefreshBusy: _manualAccountRefreshBusy,
             onRefreshAccountSummary: _manualRefreshAccountSummary,
             onRefreshBonusSummary: () => _loadBonusSummary(force: true),
-            onSpinWheel: _spinBonusWheelInApp,
-            onCheckInCalendar: _checkInBonusCalendarInApp,
             warpPolicy: _managedWarpPolicy,
             warpRuntimeConsent: draft.warp,
             warpBusy: _warpPolicyBusy,
@@ -4619,6 +4820,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onFetchDevices: _fetchClientDevices,
             onRevokeDevice: _revokeClientDevice,
             onIssuePairingCode: _issueDevicePairingCode,
+            onTransfer: _transferAction,
             onCancelPairingCode: _cancelDevicePairingCode,
           ),
       (context) => _LocationsSection(
@@ -4657,6 +4859,9 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onAutomaticLocationSelected: _setAutomaticLocation,
             onPreferredNodeSelected: _setPreferredLocation,
             favoriteNodeCodes: _clientExperience.favoriteNodeCodes,
+            favoriteCountryCodes: _clientExperience.favoriteCountryCodes,
+            onFavoriteCountryToggle: (code) => _toggleFavoriteLocation(code, country: true),
+            onIncident: _showIncident,
             recentNodeCodes: _clientExperience.recentNodeCodes,
             onFavoriteNodeToggle: _toggleFavoriteLocation,
             onMtsBridge: widget.appContext.hostPlatform == HostPlatform.android && !_mtsBridgeBusy
@@ -4815,15 +5020,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                                 child: child,
                               ),
                             ),
-                            child: _firstSessionCoordinator.isChoice && _deviceLinks != null &&
-                                    widget.appContext.hostPlatform == HostPlatform.windows
+                            child: _firstSessionCoordinator.isRestore && _windowsQrLogin
                                 ? _DeviceLinkScreen(
-                                    key: const ValueKey('first-launch-choice-screen'),
+                                    key: const ValueKey('first-launch-qr-screen'),
                                     links: _deviceLinks!,
                                     platform: widget.appContext.hostPlatform.name,
                                     purpose: 'login',
-                                    onTrial: _completeFirstLaunchAsNewUser,
-                                    onCode: _openFirstLaunchRestore,
+                                    onBack: () => setState(() => _windowsQrLogin = false),
                                     onReceive: _receiveDeviceLink,
                                     notice: _firstSessionCoordinator.acquisitionState == FirstSessionAcquisitionState.idle
                                         ? null : _FirstLaunchAcquisitionNotice(state: _firstSessionCoordinator.acquisitionState),
@@ -4837,8 +5040,13 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                                     restoreCodeController:
                                         _firstLaunchRestoreCodeController,
                                     busy: _firstLaunchBusy,
-                                    onNewUser: _completeFirstLaunchAsNewUser,
+                                    onNewUser: _startTrialAndConnect,
                                     onReturningUser: _openFirstLaunchRestore,
+                                    onQrLogin: _deviceLinks != null && widget.appContext.hostPlatform == HostPlatform.windows
+                                        ? () => setState(() => _windowsQrLogin = true) : null,
+                                    onTransfer: _transferAction == null ? null : _openPhoneImport,
+                                    onBackupLogin: _deviceLinks == null ? null : () => _openRecoveryCode(signIn: true),
+                                    onGuestHelp: _openGuestRecovery,
                                     onBack: _backToFirstLaunchChoice,
                                     onRedeemCode: _redeemFirstLaunchRestoreCode,
                                     onOpenTelegram: _openDevicePairingBot,

@@ -8,7 +8,10 @@ class _ProfileSection extends StatelessWidget {
   const _ProfileSection({
     required this.part,
     this.pendingChanges,
+    this.returnOffer,
+    this.onReminders,
     this.subscriptionReadFailed = false,
+    this.pendingCheckout = false,
     required this.appContext,
     required this.freeProfileAccess,
     required this.loginRecoveryRequired,
@@ -30,13 +33,10 @@ class _ProfileSection extends StatelessWidget {
     required this.telegramBonusError,
     required this.bonusSummary,
     required this.bonusSummaryBusy,
-    required this.bonusSummaryError,
-    required this.bonusRewardBusy,
+    required this.onOpenRewards,
     required this.accountRefreshBusy,
     required this.onRefreshAccountSummary,
     required this.onRefreshBonusSummary,
-    required this.onSpinWheel,
-    required this.onCheckInCalendar,
     required this.warpPolicy,
     required this.warpRuntimeConsent,
     required this.warpBusy,
@@ -72,6 +72,7 @@ class _ProfileSection extends StatelessWidget {
     required this.onFetchDevices,
     required this.onRevokeDevice,
     required this.onIssuePairingCode,
+    this.onTransfer,
     required this.onCancelPairingCode,
   });
 
@@ -95,17 +96,12 @@ class _ProfileSection extends StatelessWidget {
   final bool telegramBonusCanClaim;
   final String? telegramBonusError;
 
-  /// Live getter into the shell state so the rewards sheet stays current
-  /// while it is open (the sheet lives outside this widget's subtree).
-  final AppFirstBonusSummary? Function() bonusSummary;
+  final AppFirstBonusSummary? bonusSummary;
   final bool bonusSummaryBusy;
-  final String? bonusSummaryError;
-  final bool Function() bonusRewardBusy;
+  final VoidCallback onOpenRewards;
   final bool accountRefreshBusy;
   final Future<void> Function() onRefreshAccountSummary;
   final Future<void> Function() onRefreshBonusSummary;
-  final Future<AppFirstBonusRewardResult?> Function() onSpinWheel;
-  final Future<void> Function() onCheckInCalendar;
   final WarpRuntimePolicy warpPolicy;
   final bool warpRuntimeConsent;
   final bool warpBusy;
@@ -120,6 +116,8 @@ class _ProfileSection extends StatelessWidget {
   final bool seasonalTheme;
   final ValueChanged<bool>? onSeasonalThemeChanged;
   final _ProfilePart part;
+  final Widget? returnOffer;
+  final VoidCallback? onReminders;
   final Widget? pendingChanges;
   final void Function({_RuleTarget? target}) onOpenRules;
   final VoidCallback onOpenLocations;
@@ -128,6 +126,7 @@ class _ProfileSection extends StatelessWidget {
   final bool bypassEnabled;
   final ClientSubscriptionInfo? subscriptionInfo;
   final bool subscriptionReadFailed;
+  final bool pendingCheckout;
   final PokrovSystemSurfacePreferences systemSurfacePreferences;
   final Future<bool> Function(PokrovSystemSurfacePreferences preferences)
       onSystemSurfacePreferencesChanged;
@@ -146,10 +145,11 @@ class _ProfileSection extends StatelessWidget {
   final Future<ClientDeviceList> Function() onFetchDevices;
   final _RemoveDevice onRevokeDevice;
   final Future<ClientDevicePairingCode> Function() onIssuePairingCode;
+  final VoidCallback? onTransfer;
   final Future<bool> Function(String pairingId) onCancelPairingCode;
 
   String _bonusHubValue() {
-    final summary = bonusSummary();
+    final summary = bonusSummary;
     if (bonusSummaryBusy) {
       return 'Обновляем';
     }
@@ -157,6 +157,10 @@ class _ProfileSection extends StatelessWidget {
       return _bonusPaidRequired(null)
           ? _PlatformProductCopy.telegramRewardLabel
           : 'Открыть';
+    }
+    if (summary.wheelState?.canSpin == true) return 'Можно крутить рулетку';
+    if (summary.loyalty case final loyalty? when loyalty.paidMonths > 0) {
+      return 'Стаж · ${_ruMonths(loyalty.paidMonths)}';
     }
     if (_bonusPaidRequired(summary)) {
       if (summary.channelBonusClaimed) {
@@ -189,10 +193,16 @@ class _ProfileSection extends StatelessWidget {
     onRedeem: (code) => onOpenHandoff('redeem', code),
     onTelegramCode: () => onOpenHandoff('telegram-login-code', ''),
     onEmailRecovery: () => onOpenHandoff('email-recovery', ''),
+    onBackupLogin: () => onOpenHandoff('backup-login', ''),
   );
+
+  VoidCallback? get _inviteFamily => subscriptionInfo?.familyCanInvite == true
+      ? () => onOpenHandoff('cabinet', '/devices/') : null;
 
   void _devices(BuildContext context) => _showDevicesSheet(
     context, onSupport: onOpenSupportHub,
+    onTransfer: onTransfer,
+    onInviteFamily: _inviteFamily,
     onFetchDevices: onFetchDevices, onRevokeDevice: onRevokeDevice,
     onIssuePairingCode: onIssuePairingCode, onCancelPairingCode: onCancelPairingCode,
   );
@@ -209,6 +219,10 @@ class _ProfileSection extends StatelessWidget {
         ui.PokrovRow(title: 'Почта', value: emailLinked ? 'Подтверждена' : 'Добавить',
           onTap: emailLinked ? null : () => _showEmailRecoverySheet(context,
             appContext: appContext, onOpenHandoff: onOpenHandoff)),
+        ui.PokrovRow(title: 'Резервный код', value: 'Получить', onTap: () {
+          Navigator.pop(context);
+          onOpenHandoff('recovery-code', '');
+        }),
         ui.PokrovRow(title: 'Личный кабинет', onTap: () => onOpenHandoff('cabinet', appContext.cabinetUrl)),
       ]),
     ));
@@ -231,7 +245,7 @@ class _ProfileSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final summary = bonusSummary();
+    final summary = bonusSummary;
     final linked = <String>[
       if (subscriptionInfo?.telegramLinked == true) 'Telegram',
       if (subscriptionInfo?.emailVerified == true) 'почта',
@@ -268,15 +282,40 @@ class _ProfileSection extends StatelessWidget {
         .where(_isRenderableHomePromoSlot).firstOrNull;
     final expires = _formatClientDate(subscriptionInfo?.expiresAt ?? '');
     final unknown = subscriptionInfo == null && freeProfileAccess == null;
+    final info = subscriptionInfo;
+    final activate = info?.lane == 'paidUnlimited' && info?.awaitingFirstConnection == true && !pendingCheckout;
+    final trial = !loginRecoveryRequired && info != null && !info.lifetime &&
+        (info.lane == 'trialPremium' || info.lane == 'bonusPremium');
+    final expiresAt = DateTime.tryParse(info?.expiresAt ?? '');
     final channelStep = summary?.channelBonusEligible == true && summary?.channelBonusClaimed != true;
-    final emailStep = subscriptionInfo != null && subscriptionInfo?.emailVerified != true;
+    final bonusFirst = trial && channelStep && !pendingCheckout && !subscriptionReadFailed &&
+        (expiresAt == null ? info.daysLeft > 1 : expiresAt.difference(DateTime.now()) > const Duration(days: 1));
+    final intro = info?.plans.where((plan) => plan.id == 'start_99').firstOrNull;
+    final purchase = pendingCheckout ? 'Проверить оплату'
+        : trial ? intro == null || intro.price.isEmpty ? 'Выбрать тариф' : 'Выбрать тариф от ${intro.price}'
+        : 'Продлить доступ';
+    void buy() => onOpenHandoff('renew', '');
+    void bonus() {
+      if (telegramBonusBusy) return;
+      if (telegramBonusCanClaim) return onClaimTelegramBonus();
+      if (info?.telegramLinked == false) return onCreateTelegramLink();
+      ui.showPokrovSheet<void>(context, (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        child: _RewardsTelegramCard(summary: summary, onTelegramBonus: onCheckTelegramBonus, onOpenHandoff: onOpenHandoff),
+      ));
+    }
+    final bonusDays = ruDays(_availableTelegramBonusDays(summary));
+    final emailStep = !trial && subscriptionInfo != null && subscriptionInfo?.emailVerified != true;
     final steps = <(ui.NextStepTip, VoidCallback)>[
-      if (channelStep) (ui.NextStepTip(title: 'Подпишись на канал', text: _telegramBonusHomeLabel(summary),
-          icon: Icons.send_rounded), telegramBonusCanClaim ? onClaimTelegramBonus : onCheckTelegramBonus),
+      if (bonusFirst) (ui.NextStepTip(title: purchase, text: 'Посмотреть сроки и способы оплаты',
+          icon: Icons.calendar_month_rounded), buy)
+      else if (channelStep) (ui.NextStepTip(title: telegramBonusCanClaim ? 'Забрать $bonusDays' : 'Ещё $bonusDays за Telegram',
+          text: telegramBonusError ?? 'За подписку на канал POKROV', icon: Icons.send_rounded), bonus),
       if (emailStep) (const ui.NextStepTip(title: 'Добавь почту', text: 'Чтобы не потерять доступ',
           icon: Icons.alternate_email_rounded), () => _account(context)),
     ];
     return ui.AccessScreen(
+      onGuide: () => onOpenHandoff('help-guide', 'account'),
       devicePanel: appContext.hostPlatform == HostPlatform.windows
           ? ui.PokrovCard(padding: const EdgeInsets.symmetric(vertical: 14), child: _DevicesSheet(
             key: ValueKey(subscriptionInfo),
@@ -295,13 +334,20 @@ class _ProfileSection extends StatelessWidget {
         },
         accessTitle: loginRecoveryRequired ? 'Нужно восстановить вход'
             : unknown ? (subscriptionReadFailed ? 'Не удалось проверить доступ' : 'Проверяем доступ…')
+            : activate || trial && info.awaitingFirstConnection ? '${ruDays(info!.daysLeft)} после подключения'
+            : trial && info.daysLeft > 0 ? _trialTimeLeft(info, sentence: true)
             : _accessMainLabel(appContext, summary, freeProfileAccess, subscriptionInfo),
         accessDetail: loginRecoveryRequired ? 'Войди по коду из Telegram или почты аккаунта.'
             : [
               if (subscriptionReadFailed)
                 unknown ? 'Проверь интернет и нажми «Обновить доступ».'
                     : 'Не удалось обновить доступ. Показаны последние данные.',
-              _freeProfileAccessNotice(freeProfileAccess) ?? (expires.isEmpty ? '' : 'До ' + expires),
+              _freeProfileAccessNotice(freeProfileAccess) ?? (expires.isEmpty ? '' : 'До $expires'),
+              if (trial && info.deviceUsage.isNotEmpty) 'Устройства · ${info.deviceUsage}',
+              if (trial) 'При покупке остаток сохранится.',
+              if (_formatClientDate(info?.familyExpiresAt ?? '').isNotEmpty)
+                'Семейное место на этом устройстве до ${_formatClientDate(info!.familyExpiresAt)}',
+              if (bonusFirst && telegramBonusError != null) telegramBonusError!,
               if (subscriptionInfo != null && (subscriptionInfo!.usageSource.isNotEmpty || subscriptionInfo!.trafficUsedBytes > 0))
                 'Трафик всех устройств · ${ui.formatTrafficBytes(subscriptionInfo!.trafficUsedBytes)}',
             ].where((line) => line.isNotEmpty).join('\n'),
@@ -309,30 +355,33 @@ class _ProfileSection extends StatelessWidget {
             : linked.isEmpty ? 'Добавить' : linked.join(' · '),
         bonuses: _bonusHubValue(),
       ),
-      adSlot: accountPromo == null ? null : _HomeAdminPromoCard(slot: accountPromo, compact: false,
-        keyPrefix: 'profile-promo', onOpenHandoff: onOpenHandoff, onPromoEvent: onPromoEvent),
+      adSlot: returnOffer == null && accountPromo == null ? null : Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (returnOffer != null) returnOffer!,
+          if (accountPromo != null) _HomeAdminPromoCard(slot: accountPromo, compact: false,
+            keyPrefix: 'profile-promo', onOpenHandoff: onOpenHandoff, onPromoEvent: onPromoEvent),
+        ]),
       accessActionLabel: loginRecoveryRequired ? 'Восстановить вход'
-          : unknown ? 'Открыть кабинет'
-          : subscriptionInfo?.lifetime == true ? 'Мои устройства' : 'Продлить доступ',
+          : unknown && !pendingCheckout ? 'Открыть кабинет'
+          : subscriptionInfo?.lifetime == true ? 'Мои устройства'
+          : activate ? 'Подключить VPN'
+          : bonusFirst ? telegramBonusBusy ? 'Проверяем…' : telegramBonusCanClaim
+              ? 'Забрать $bonusDays' : 'Получить $bonusDays за Telegram'
+          : purchase,
       onRenew: loginRecoveryRequired ? () => _showLoginOptions(context)
-          : unknown ? () => onOpenHandoff('cabinet', appContext.cabinetUrl)
+          : unknown && !pendingCheckout ? () => onOpenHandoff('cabinet', appContext.cabinetUrl)
           : subscriptionInfo?.lifetime == true ? () => _devices(context)
-          : () => _showSubscriptionSheet(context, appContext: appContext,
-        hasProvisionedAccess: hasProvisionedAccess, subscriptionInfo: subscriptionInfo,
-        onOpenHandoff: onOpenHandoff),
+          : activate ? () => onOpenHandoff('activate-vpn', '')
+          : bonusFirst ? bonus : buy,
       steps: [for (final step in steps) step.$1],
-      onStep: telegramBonusBusy ? null : (index) => steps[index].$2(),
+      onStep: (index) => steps[index].$2(),
       onDevices: () => _devices(context),
       onAddDevice: () => _devices(context),
+      onInviteFamily: _inviteFamily,
       onActivate: () => _showLoginOptions(context),
       onAccount: loginRecoveryRequired ? () => _showLoginOptions(context)
           : subscriptionInfo == null ? onRefreshAccountSummary : () => _account(context),
-      onBonuses: () => _showRewardsHubSheet(context, summary: bonusSummary,
-        rewardBusy: bonusRewardBusy, paidRequired: _bonusPaidRequired(summary),
-        onRefreshBonusSummary: onRefreshBonusSummary, onSpinWheel: onSpinWheel,
-        onTelegramBonus: telegramBonusBusy ? null
-            : telegramBonusCanClaim ? onClaimTelegramBonus : onCheckTelegramBonus,
-        onCheckInCalendar: onCheckInCalendar, onOpenHandoff: onOpenHandoff, onPromoEvent: onPromoEvent),
+      onBonuses: onOpenRewards,
       onTelegramProxy: () => onOpenHandoff('cabinet',
         Uri.parse(appContext.cabinetUrl).resolve('/telegram/').toString()),
       onShare: appShareBusy ? null : () => unawaited(onShareApp()),
@@ -373,6 +422,10 @@ class _ProfileSection extends StatelessWidget {
         value: _themeModeLabel(themeMode), keywords: 'тёмная светлая праздник оформление', icon: Icons.palette_outlined,
         onTap: () => _showThemeModeSheet(context, selected: themeMode, onChanged: onThemeModeChanged,
           seasonal: seasonalTheme, onSeasonalChanged: onSeasonalThemeChanged)),
+      if (onReminders != null)
+        ui.SettingsEntry(group: app, title: 'Напоминания', hint: 'Когда, куда и на какое устройство писать',
+          keywords: 'уведомления каналы почта Telegram подписка', icon: Icons.notifications_active_outlined,
+          onTap: onReminders!),
       ui.SettingsEntry(group: app, title: 'Уведомления', hint: 'Новости POKROV и ответы поддержки',
         value: notificationsUnread > 0 ? 'Новых: $notificationsUnread' : null, icon: Icons.notifications_none_rounded,
         onTap: () {
@@ -380,7 +433,7 @@ class _ProfileSection extends StatelessWidget {
           _showNotificationsSheet(context, notifications: notifications,
             usingCache: notificationsUsingCache, cachedAt: notificationsCachedAt,
             onRefresh: onRefreshNotifications, onDismiss: onDismissNotifications,
-            onOpenHandoff: onOpenHandoff);
+            onOpenHandoff: onOpenHandoff, onOpenAction: (action) => onOpenHandoff('notice', action));
         }),
       if (appSettings != null) ui.SettingsEntry(group: app, title: 'Работа приложения',
         hint: windows ? 'Автозапуск и сворачивание в трей' : 'Плитка в шторке и уведомление о VPN',
@@ -744,47 +797,6 @@ String _formatClientDate(String iso) {
   return '${two(local.day)}.${two(local.month)}.${local.year}';
 }
 
-void _showSubscriptionSheet(
-  BuildContext context, {
-  required SeedAppContext appContext,
-  required bool hasProvisionedAccess,
-  required ClientSubscriptionInfo? subscriptionInfo,
-  required void Function(String label, String value) onOpenHandoff,
-}) {
-  final plans = subscriptionInfo?.plans ?? const <ClientSubscriptionPlan>[];
-  var selected = plans.isEmpty ? '' : plans.first.id;
-  final renewUrl = subscriptionInfo?.renewUrl;
-  final renewTarget = renewUrl != null && renewUrl.toString().trim().isNotEmpty
-      ? renewUrl.toString() : appContext.checkoutUrl;
-  Navigator.of(context).push(MaterialPageRoute<void>(builder: (routeContext) =>
-    StatefulBuilder(builder: (context, setRouteState) => ui.RenewScreen(
-      data: ui.RenewViewData(
-        current: _accessMainLabel(appContext, null, null, subscriptionInfo),
-        plans: [for (final plan in plans) ui.PlanOption(
-          id: plan.id, short: plan.title, title: plan.title, price: plan.price,
-          perMonth: '', saving: '',
-        )],
-        selectedId: selected, introOffer: '',
-      ),
-      onSelect: (id) => setRouteState(() => selected = id),
-      onPay: () {
-        final checkout = Uri.tryParse(renewTarget);
-        final target = checkout == null || selected.isEmpty
-            ? renewTarget
-            : checkout.replace(queryParameters: {
-                ...checkout.queryParametersAll,
-                'plan': [selected],
-              }).toString();
-        Navigator.of(routeContext).pop();
-        onOpenHandoff('checkout', target);
-      },
-      onBack: () => Navigator.of(routeContext).pop(),
-      onActivationCode: () => _showRedeemSheet(context, hintCode: appContext.redeemHint,
-        onRedeem: (code) => onOpenHandoff('redeem', code)),
-    )),
-  ));
-}
-
 void _showEmailRecoverySheet(
   BuildContext context, {
   required SeedAppContext appContext,
@@ -792,10 +804,7 @@ void _showEmailRecoverySheet(
 }) {
   final emailUrl = Uri.parse(
     appContext.cabinetUrl,
-  ).replace(path: '/account/email');
-  final recoveryUrl = Uri.parse(
-    appContext.cabinetUrl,
-  ).replace(path: '/auth/recovery');
+  ).replace(path: '/settings/');
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -810,12 +819,12 @@ void _showEmailRecoverySheet(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Email и восстановление',
+              'Почта и восстановление',
               style: Theme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(height: 8),
             Text(
-              'Email нужен для восстановления доступа и входа в кабинет. Все действия открываются через короткую защищенную сессию.',
+              'Добавь почту в настройках кабинета, чтобы входить по коду из письма.',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: PokrovPalette.of(context).muted,
                     height: 1.35,
@@ -830,10 +839,10 @@ void _showEmailRecoverySheet(
                   key: const ValueKey('profile-email-add-action'),
                   onPressed: () {
                     Navigator.of(context).pop();
-                    onOpenHandoff('download', emailUrl.toString());
+                    onOpenHandoff('cabinet', emailUrl.toString());
                   },
                   icon: const Icon(Icons.alternate_email_rounded),
-                  label: const Text('Добавить email'),
+                  label: const Text('Добавить почту'),
                 ),
                 OutlinedButton.icon(
                   key: const ValueKey('profile-email-cabinet-action'),
@@ -848,7 +857,7 @@ void _showEmailRecoverySheet(
                   key: const ValueKey('profile-email-recovery-action'),
                   onPressed: () {
                     Navigator.of(context).pop();
-                    onOpenHandoff('download', recoveryUrl.toString());
+                    onOpenHandoff('email-recovery', '');
                   },
                   icon: const Icon(Icons.lock_reset_rounded),
                   label: const Text('Восстановить'),

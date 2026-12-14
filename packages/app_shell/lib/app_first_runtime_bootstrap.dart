@@ -5,7 +5,8 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart' show Sha256;
+import 'package:cryptography/cryptography.dart'
+    show AesGcm, Hkdf, Hmac, KeyPairType, SecretBox, SecretKey, Sha256, SimpleKeyPair, SimplePublicKey, X25519;
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -49,9 +50,13 @@ part 'src/connection/smart_connect_resolver.dart';
 part 'src/connection/candidate_ranker_shadow.dart';
 part 'src/connection/managed_manifest_decoder.dart';
 part 'src/connection/offline_invitation_bootstrap.dart';
+part 'src/features/rewards/rewards_data.dart';
 part 'src/observability/runtime_stats_outbox.dart';
 part 'src/observability/connection_diagnostics.dart';
+part 'src/features/support/client_care.dart';
+part 'src/features/support/support_outbox.dart';
 part 'src/features/onboarding/device_link_client.dart';
+part 'src/features/profile/checkout_client.dart';
 
 /// Build identity shared by provisioning, update checks, and diagnostics.
 ///
@@ -740,10 +745,6 @@ abstract interface class AppFirstBonusActionService {
   Future<AppFirstBonusRewardResult> spinBonusWheel({
     required HostPlatform hostPlatform,
   });
-
-  Future<AppFirstBonusRewardResult> checkInBonusCalendar({
-    required HostPlatform hostPlatform,
-  });
 }
 
 abstract interface class AppFirstWarpActionService {
@@ -902,6 +903,7 @@ String? pokrovAcquisitionPurposeForHost(HostPlatform hostPlatform) {
   return switch (hostPlatform) {
     HostPlatform.android => 'android_install',
     HostPlatform.windows => 'windows_install',
+    HostPlatform.linux => 'ubuntu_install',
     _ => null,
   };
 }
@@ -945,15 +947,17 @@ final class PokrovAcquisitionHandoff {
     required HostPlatform hostPlatform,
   }) {
     final expectedPurpose = pokrovAcquisitionPurposeForHost(hostPlatform);
-    final keys = uri.queryParametersAll.keys.toSet();
-    final handle = uri.queryParameters['handle']?.trim() ?? '';
-    final purpose = uri.queryParameters['purpose']?.trim().toLowerCase() ?? '';
+    final values = uri.queryParametersAll;
+    final handle = values['handle']?.singleOrNull ?? '';
+    final purpose = values['purpose']?.singleOrNull ?? '';
     if (expectedPurpose == null ||
         uri.scheme.toLowerCase() != 'pokrov' ||
         uri.host.toLowerCase() != 'acquisition' ||
         uri.path != '/continue' ||
-        keys.length != 2 ||
-        !keys.containsAll(const <String>{'handle', 'purpose'}) ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasPort ||
+        uri.hasFragment ||
+        values.length != 2 ||
         !RegExp(r'^[A-Za-z0-9_-]{32,160}$').hasMatch(handle) ||
         purpose != expectedPurpose) {
       return null;
@@ -1024,14 +1028,6 @@ abstract interface class AppFirstClientDataService {
     required String token,
     required String provider,
     String nodeCode = '',
-  });
-
-  Future<ClientSupportAssistantReply> askSupportAssistant({
-    required HostPlatform hostPlatform,
-    required String message,
-    int? ticketId,
-    String? assistantSessionId,
-    Map<String, Object?> safeDiagnostics = const <String, Object?>{},
   });
 }
 
@@ -1154,7 +1150,7 @@ abstract interface class AppFirstSmartAccessService {
 
 String? portalFailureUserMessage(PortalFailureReason? reason) => switch (reason) {
   PortalFailureReason.deviceLimitReached || PortalFailureReason.deviceLimitExceeded =>
-    'Все места для устройств заняты. Чтобы перенести доступ, напиши в поддержку POKROV.',
+    'Все места заняты. Выбери устройство, которое хочешь заменить.',
   PortalFailureReason.pairingNotFound || PortalFailureReason.pairingCodeInvalid =>
     'Код входа не найден или введён неверно. Проверь восемь символов или получи новый код в Telegram либо кабинете.',
   PortalFailureReason.pairingCodeExpired =>
@@ -1325,16 +1321,6 @@ String _clientText(Object? value, {String fallback = ''}) {
   return text.isEmpty ? fallback : text;
 }
 
-final RegExp _assistantSessionIdPattern = RegExp(r'^[A-Za-z0-9_-]{16,64}$');
-
-String? _clientAssistantSessionId(Object? value) {
-  if (value is! String) {
-    return null;
-  }
-  final text = value.trim();
-  return _assistantSessionIdPattern.hasMatch(text) ? text : null;
-}
-
 bool _clientBool(Object? value) {
   if (value is bool) {
     return value;
@@ -1387,6 +1373,7 @@ class ClientLocationsCatalog {
     required this.transportProfile,
     required this.query,
     this.serverStatuses = const [],
+    this.incidents = const [],
   });
 
   final ClientLocationAuto auto;
@@ -1396,6 +1383,7 @@ class ClientLocationsCatalog {
   final String transportProfile;
   final String query;
   final List<ClientServerStatus> serverStatuses;
+  final List<ClientIncident> incidents;
 
   factory ClientLocationsCatalog.fromJson(Map<String, dynamic> json) {
     return ClientLocationsCatalog(
@@ -1409,6 +1397,7 @@ class ClientLocationsCatalog {
       transportProfile:
           _clientText(json['transportProfile'] ?? json['transport_profile']),
       query: _clientText(json['query']),
+      incidents: _clientListOfMaps(json['incidents']).map(ClientIncident.fromJson).toList(growable: false),
       serverStatuses: _clientListOfMaps(json['serverStatuses'])
           .map(ClientServerStatus.fromJson)
           .toList(growable: false),
@@ -1679,8 +1668,13 @@ enum TelevisionPlatform {
 class ClientSubscriptionInfo {
   const ClientSubscriptionInfo({
     required this.lane,
+    this.awaitingFirstConnection = false,
+    this.trialActivatedAt = '',
+    this.firstConnectedAt = '',
     this.lifetime = false,
     this.deviceUsage = '',
+    this.familyCanInvite = false,
+    this.familyExpiresAt = '',
     this.accessState = '',
     this.smartAccessEligible = false,
     required this.expiresAt,
@@ -1688,6 +1682,7 @@ class ClientSubscriptionInfo {
     required this.autoRenew,
     required this.renewUrl,
     required this.plans,
+    this.startDeviceChoice,
     required this.trafficPolicy,
     this.trafficUsedBytes = 0,
     this.activeConnections = 0,
@@ -1701,8 +1696,13 @@ class ClientSubscriptionInfo {
   });
 
   final String lane;
+  final bool awaitingFirstConnection;
+  final String trialActivatedAt;
+  final String firstConnectedAt;
   final bool lifetime;
   final String deviceUsage;
+  final bool familyCanInvite;
+  final String familyExpiresAt;
   final String accessState;
   /// Server projection for presentation and preparation, never route authority.
   final bool smartAccessEligible;
@@ -1711,6 +1711,7 @@ class ClientSubscriptionInfo {
   final bool autoRenew;
   final Uri? renewUrl;
   final List<ClientSubscriptionPlan> plans;
+  final CheckoutDeviceChoice? startDeviceChoice;
   final Map<String, Object?> trafficPolicy;
   final int trafficUsedBytes;
   final int activeConnections;
@@ -1732,7 +1733,12 @@ class ClientSubscriptionInfo {
     final qaId = _clientText(qa['admission_id']);
     return ClientSubscriptionInfo(
       lane: _clientText(json['lane']),
+      awaitingFirstConnection: _clientBool(json['awaitingFirstConnection']),
+      trialActivatedAt: _clientText(json['trialActivatedAt']),
+      firstConnectedAt: _clientText(json['firstConnectedAt']),
       lifetime: _clientBool(json['hasLifetimeAccess']),
+      familyCanInvite: json['familyCanInvite'] == true,
+      familyExpiresAt: _clientText(json['familyExpiresAt']),
       deviceUsage: json['deviceCount'] == null ? '' : _deviceUsage(
         _clientInt(json['deviceCount']),
         json['deviceLimit'] == null ? null : _clientInt(json['deviceLimit']),
@@ -1747,6 +1753,7 @@ class ClientSubscriptionInfo {
       plans: _clientListOfMaps(json['plans'])
           .map(ClientSubscriptionPlan.fromJson)
           .toList(growable: false),
+      startDeviceChoice: CheckoutDeviceChoice.parse(_clientObjectMap(json['start_device_choice'])),
       trafficPolicy: _clientObjectMap(
         json['trafficPolicy'] ?? json['traffic_policy'],
       ),
@@ -1776,17 +1783,47 @@ class ClientSubscriptionPlan {
     required this.id,
     required this.title,
     required this.price,
+    this.amount = 0,
+    this.days = 0,
+    this.deviceLimit = 0,
+    this.loyaltyDays = 0,
+    this.discount = 0,
+    this.discountSource = '',
+    this.promoPlan = false,
+    this.promoEndsAt,
+    this.switchDays = 0,
+    this.switchUntil,
   });
 
   final String id;
   final String title;
   final String price;
+  final int amount;
+  final int days;
+  final int deviceLimit;
+  final int loyaltyDays;
+  final int discount;
+  final String discountSource;
+  final bool promoPlan;
+  final DateTime? promoEndsAt;
+  final int switchDays;
+  final DateTime? switchUntil;
 
   factory ClientSubscriptionPlan.fromJson(Map<String, dynamic> json) {
     return ClientSubscriptionPlan(
       id: _clientText(json['id']),
       title: _clientText(json['title']),
       price: _clientText(json['price']),
+      amount: _clientInt(json['final_price_rub']),
+      days: _clientInt(json['days']),
+      deviceLimit: _clientInt(json['deviceLimit']),
+      loyaltyDays: _clientInt(json['loyalty_days']),
+      discount: _clientInt(json['benefit_rub']),
+      discountSource: _clientText(_clientListOfMaps(json['discounts']).firstOrNull?['source']),
+      promoPlan: json['promo_plan'] == true,
+      promoEndsAt: DateTime.tryParse(_clientText(json['promo_ends_at'])),
+      switchDays: _clientInt(_clientObjectMap(json['switch_offer'])['reward_days']),
+      switchUntil: DateTime.tryParse(_clientText(_clientObjectMap(json['switch_offer'])['purchase_until'])),
     );
   }
 }
@@ -1802,19 +1839,22 @@ String _deviceUsage(int count, int? limit, bool unlimited) => limit != null
     ? '$count из $limit' : unlimited ? '$count · Без ограничений' : '$count';
 
 class ClientDeviceList {
-  const ClientDeviceList({required this.items, this.accountId = '', this.limit, this.unlimited = false});
+  const ClientDeviceList({required this.items, this.accountId = '', this.limit, this.unlimited = false, this.deviceCount});
 
   final List<ClientDeviceInfo> items;
   final String accountId;
   final int? limit;
   final bool unlimited;
 
-  String get usage => _deviceUsage(items.length, limit, unlimited);
-  bool get full => limit != null && items.length >= limit!;
+  final int? deviceCount;
+  int get occupied => deviceCount ?? items.length;
+  String get usage => _deviceUsage(occupied, limit, unlimited);
+  bool get full => limit != null && occupied >= limit!;
 
   factory ClientDeviceList.fromJson(Map<String, dynamic> json) {
     return ClientDeviceList(
       accountId: _clientText(json['accountId']),
+      deviceCount: json['deviceCount'] == null ? null : _clientInt(json['deviceCount']),
       limit: json['limit'] == null ? null : _clientInt(json['limit']),
       unlimited: json.containsKey('limit') && json['limit'] == null,
       items: _clientListOfMaps(json['items'])
@@ -1964,75 +2004,6 @@ class ClientPushRegistration {
       ok: json['ok'] != false,
       provider: _clientText(json['provider']),
       tokenHash: _clientText(json['tokenHash'] ?? json['token_hash']),
-    );
-  }
-}
-
-enum ClientSupportAssistantSource {
-  pokrovAssistant,
-  localFallback;
-
-  String get consumerLabel => switch (this) {
-        ClientSupportAssistantSource.pokrovAssistant => 'Помощник POKROV',
-        ClientSupportAssistantSource.localFallback => 'Локальная подсказка',
-      };
-
-  static ClientSupportAssistantSource fromJson(Object? value) {
-    switch (_clientText(value).toLowerCase()) {
-      case 'support_agent':
-      case 'support_ai':
-        return ClientSupportAssistantSource.pokrovAssistant;
-      case 'local_fallback':
-      default:
-        return ClientSupportAssistantSource.localFallback;
-    }
-  }
-}
-
-class ClientSupportAssistantReply {
-  const ClientSupportAssistantReply({
-    required this.reply,
-    required this.shouldEscalate,
-    required this.suggestedActions,
-    this.assistantSessionId,
-    this.source = ClientSupportAssistantSource.localFallback,
-  });
-
-  final String reply;
-  final bool shouldEscalate;
-  final List<ClientSupportAssistantAction> suggestedActions;
-  final String? assistantSessionId;
-  final ClientSupportAssistantSource source;
-
-  factory ClientSupportAssistantReply.fromJson(Map<String, dynamic> json) {
-    return ClientSupportAssistantReply(
-      reply: _clientText(json['reply']),
-      assistantSessionId: _clientAssistantSessionId(
-        json['assistantSessionId'] ?? json['assistant_session_id'],
-      ),
-      source: ClientSupportAssistantSource.fromJson(json['source']),
-      shouldEscalate:
-          _clientBool(json['shouldEscalate'] ?? json['should_escalate']),
-      suggestedActions: _clientListOfMaps(
-        json['suggestedActions'] ?? json['suggested_actions'],
-      ).map(ClientSupportAssistantAction.fromJson).toList(growable: false),
-    );
-  }
-}
-
-class ClientSupportAssistantAction {
-  const ClientSupportAssistantAction({
-    required this.key,
-    required this.label,
-  });
-
-  final String key;
-  final String label;
-
-  factory ClientSupportAssistantAction.fromJson(Map<String, dynamic> json) {
-    return ClientSupportAssistantAction(
-      key: _clientText(json['key']),
-      label: _clientText(json['label']),
     );
   }
 }
@@ -2428,8 +2399,7 @@ class AppFirstBonusSummary {
     required this.referralCount,
     required this.referralCode,
     required this.referralBonusDays,
-    required this.streakMonths,
-    required this.lastWheelSpin,
+    this.loyalty,
     required this.channelBonusPremiumDays,
     required this.channelBonusClaimedAt,
     required this.openingBonusPremiumDays,
@@ -2444,8 +2414,7 @@ class AppFirstBonusSummary {
     this.channelBonusEligible = true,
     this.channelBonusCanClaim = true,
     this.channelBonusReason = '',
-    this.wheelState = AppFirstBonusFeatureState.wheelDisabled,
-    this.calendarState = AppFirstBonusFeatureState.calendarDisabled,
+    this.wheelState,
     this.referralSummary = AppFirstReferralSummary.empty,
     this.promoSlots = AppFirstPromoSlots.empty,
     this.historyItems = const <AppFirstBonusHistoryItem>[],
@@ -2456,8 +2425,7 @@ class AppFirstBonusSummary {
   final int referralCount;
   final String referralCode;
   final int referralBonusDays;
-  final int streakMonths;
-  final String lastWheelSpin;
+  final ClientLoyalty? loyalty;
   final int channelBonusPremiumDays;
   final String channelBonusClaimedAt;
   final int openingBonusPremiumDays;
@@ -2472,8 +2440,7 @@ class AppFirstBonusSummary {
   final bool channelBonusEligible;
   final bool channelBonusCanClaim;
   final String channelBonusReason;
-  final AppFirstBonusFeatureState wheelState;
-  final AppFirstBonusFeatureState calendarState;
+  final ClientBonusWheel? wheelState;
   final AppFirstReferralSummary referralSummary;
   final AppFirstPromoSlots promoSlots;
   final List<AppFirstBonusHistoryItem> historyItems;
@@ -2481,16 +2448,6 @@ class AppFirstBonusSummary {
   final List<AppFirstQuestItem> questItems;
 
   bool get channelBonusClaimed => channelBonusClaimedAt.trim().isNotEmpty;
-}
-
-String _clientShortDateTime(String value) {
-  final parsed = DateTime.tryParse(value.trim())?.toLocal();
-  if (parsed == null) {
-    return value.trim();
-  }
-  String two(int part) => part.toString().padLeft(2, '0');
-  return '${two(parsed.day)}.${two(parsed.month)} в '
-      '${two(parsed.hour)}:${two(parsed.minute)}';
 }
 
 class AppFirstRewardAccess {
@@ -2571,6 +2528,7 @@ class AppFirstBonusRewardResult {
     required this.ok,
     required this.rewardDays,
     required this.rewardKey,
+    this.wheelState,
     required this.expiryAt,
     required this.summary,
     this.rewardKind = 'days',
@@ -2581,6 +2539,7 @@ class AppFirstBonusRewardResult {
   final bool ok;
   final int rewardDays;
   final String rewardKey;
+  final ClientBonusWheel? wheelState;
   final String expiryAt;
   final AppFirstBonusSummary? summary;
   final String rewardKind;
@@ -2690,105 +2649,6 @@ class AppFirstReferralHistoryItem {
   final String paidAt;
   final String holdUntil;
   final String rewardedAt;
-}
-
-class AppFirstBonusFeatureState {
-  const AppFirstBonusFeatureState({
-    required this.ok,
-    required this.enabled,
-    required this.state,
-    required this.featureFlag,
-    required this.featureFlagEnabled,
-    required this.actionEndpoint,
-    required this.lastActionAt,
-    required this.streakMonths,
-    this.eligible = true,
-    this.actionAllowed = true,
-    this.reason = '',
-    this.nextActionAt = '',
-    this.cooldownHours = 0,
-  });
-
-  static const wheelDisabled = AppFirstBonusFeatureState(
-    ok: true,
-    enabled: false,
-    state: 'disabled_until_feature_flag',
-    featureFlag: 'BONUS_WHEEL_ENABLED',
-    featureFlagEnabled: false,
-    actionEndpoint: '/api/bonuses/wheel/spin',
-    lastActionAt: '',
-    streakMonths: 0,
-    eligible: false,
-    actionAllowed: false,
-    reason: 'bonus_feature_disabled',
-  );
-
-  static const calendarDisabled = AppFirstBonusFeatureState(
-    ok: true,
-    enabled: false,
-    state: 'disabled_until_feature_flag',
-    featureFlag: 'BONUS_CALENDAR_ENABLED',
-    featureFlagEnabled: false,
-    actionEndpoint: '/api/bonuses/calendar/checkin',
-    lastActionAt: '',
-    streakMonths: 0,
-    eligible: false,
-    actionAllowed: false,
-    reason: 'bonus_feature_disabled',
-  );
-
-  final bool ok;
-  final bool enabled;
-  final String state;
-  final String featureFlag;
-  final bool featureFlagEnabled;
-  final String actionEndpoint;
-  final String lastActionAt;
-  final int streakMonths;
-  final bool eligible;
-  final bool actionAllowed;
-  final String reason;
-  final String nextActionAt;
-  final int cooldownHours;
-
-  bool get isVisible =>
-      ok && enabled && featureFlagEnabled && actionEndpoint.trim().isNotEmpty;
-
-  bool get canRun => isVisible && eligible && actionAllowed;
-
-  String get statusLabel {
-    if (canRun) {
-      return 'Готово';
-    }
-    if (!eligible && reason == 'active_paid_required') {
-      return 'После оплаты';
-    }
-    if (isVisible && state == 'cooldown') {
-      return 'Уже получено';
-    }
-    if (featureFlagEnabled) {
-      return 'На проверке';
-    }
-    return 'Недоступно';
-  }
-
-  String get availabilityText {
-    if (canRun) {
-      return 'Можно использовать';
-    }
-    if (!eligible && reason == 'active_paid_required') {
-      return 'Откроется после первой оплаты';
-    }
-    if (isVisible && state == 'cooldown') {
-      return nextActionAt.trim().isEmpty
-          ? 'Следующая попытка откроется позже'
-          : 'Следующая попытка: ${_clientShortDateTime(nextActionAt)}';
-    }
-    if (featureFlagEnabled) {
-      return 'Пока недоступно';
-    }
-    return 'POKROV покажет эту возможность, когда она станет доступна';
-  }
 }
 
 class AppFirstPromoSlots {
@@ -3250,19 +3110,6 @@ class AppFirstBonusHistoryItem {
   final int days;
   final int discountPct;
   final String codePreview;
-
-  String get compactValue {
-    if (days > 0) {
-      return '+$days дней';
-    }
-    if (discountPct > 0) {
-      return '-$discountPct%';
-    }
-    if (codePreview.isNotEmpty) {
-      return codePreview;
-    }
-    return occurredAt.isEmpty ? source : occurredAt;
-  }
 }
 
 class AppFirstRuntimeBootstrapper
@@ -4843,24 +4690,33 @@ class AppFirstRuntimeBootstrapper
     required HostPlatform hostPlatform,
     String targetPath = '/',
   }) async {
+    final target = Uri.tryParse(targetPath.trim().isEmpty ? '/' : targetPath);
+    if (target == null || target.hasScheme || target.hasAuthority ||
+        !target.path.startsWith('/') || target.hasQuery) {
+      throw const BootstrapFailure('Не удалось определить страницу кабинета.');
+    }
     final response = await _requestClientJsonWithSession(
       method: 'POST',
       path: '/api/client/cabinet-token',
       hostPlatform: hostPlatform,
+      allowInitialTrial: false,
       body: <String, Object?>{
-        'target_path': targetPath.trim().isEmpty ? '/' : targetPath,
+        'target_path': target.toString(),
       },
     );
     final token = _readText(response['token']);
-    final handoffUrlText = _readText(response['handoff_url']);
-    if (token.isEmpty || handoffUrlText.isEmpty) {
+    final handoffUrl = target.replace(
+      scheme: 'https', host: 'app.pokrov.space',
+      queryParameters: {'handoff_token': token},
+    );
+    if (token.isEmpty || Uri.tryParse(_readText(response['handoff_url'])) != handoffUrl) {
       throw const BootstrapFailure(
-        'POKROV could not create a cabinet handoff.',
+        'Не удалось подтвердить ссылку на кабинет.',
       );
     }
     return CabinetHandoff(
       token: token,
-      handoffUrl: Uri.parse(handoffUrlText),
+      handoffUrl: handoffUrl,
       expiresIn: Duration(
         seconds: max(0, _readInt(response['expires_in'])),
       ),
@@ -6338,35 +6194,6 @@ class AppFirstRuntimeBootstrapper
     return ClientPushRegistration.fromJson(response);
   }
 
-  @override
-  Future<ClientSupportAssistantReply> askSupportAssistant({
-    required HostPlatform hostPlatform,
-    required String message,
-    int? ticketId,
-    String? assistantSessionId,
-    Map<String, Object?> safeDiagnostics = const <String, Object?>{},
-  }) async {
-    final text = message.trim();
-    if (text.isEmpty) {
-      throw const BootstrapFailure('Support message is required.');
-    }
-    final validSessionId = _clientAssistantSessionId(assistantSessionId);
-    final response = await _requestClientJsonWithSession(
-      hostPlatform: hostPlatform,
-      method: 'POST',
-      path: '/api/client/support/assistant',
-      requestTimeoutOverride: supportAssistantRequestTimeout,
-      body: <String, Object?>{
-        'message': text,
-        'scope': 'support',
-        if (ticketId != null) 'ticketId': ticketId,
-        if (validSessionId != null) 'assistantSessionId': validSessionId,
-        'safeDiagnostics': _sanitizeWarpRuntimeMeta(safeDiagnostics),
-      },
-    );
-    return ClientSupportAssistantReply.fromJson(response);
-  }
-
   Future<String?> notificationCacheOwner({
     required HostPlatform hostPlatform,
   }) async {
@@ -6745,7 +6572,7 @@ class AppFirstRuntimeBootstrapper
           );
           final tier = _readMap(response['points_tier']);
           final wheel = _readMap(response['wheel']);
-          final calendar = _readMap(response['calendar']);
+          final loyalty = _readMap(response['loyalty']);
           final achievements = _readMap(response['achievements']);
           final rewardAccess = _readMap(response['reward_access']);
           final channelBonus = _readMap(response['channel_bonus']);
@@ -6789,8 +6616,7 @@ class AppFirstRuntimeBootstrapper
             referralCount: referralCount,
             referralCode: referralCode,
             referralBonusDays: referralBonusDays,
-            streakMonths: _readInt(response['streak_months']),
-            lastWheelSpin: _readText(response['last_wheel_spin']),
+            loyalty: loyalty.isEmpty ? null : ClientLoyalty.fromJson(loyalty),
             channelBonusPremiumDays:
                 _readInt(response['channel_bonus_premium_days']),
             channelBonusClaimedAt:
@@ -6813,24 +6639,7 @@ class AppFirstRuntimeBootstrapper
             channelBonusEligible: channelBonus['eligible'] == true,
             channelBonusCanClaim: channelBonus['can_claim'] == true,
             channelBonusReason: _readText(channelBonus['reason']),
-            wheelState: _readBonusFeatureState(
-              wheel,
-              fallback: AppFirstBonusFeatureState.wheelDisabled,
-              actionEndpointKey: 'spin_endpoint',
-              actionAllowedKey: 'can_spin',
-              nextActionAtKey: 'next_spin_at',
-              lastActionAtKeys: const <String>['last_spin_at'],
-            ),
-            calendarState: _readBonusFeatureState(
-              calendar,
-              fallback: AppFirstBonusFeatureState.calendarDisabled,
-              actionEndpointKey: 'checkin_endpoint',
-              actionAllowedKey: 'can_checkin',
-              lastActionAtKeys: const <String>[
-                'last_checkin_at',
-                'last_wheel_spin',
-              ],
-            ),
+            wheelState: ClientBonusWheel.fromJson(wheel),
             referralSummary: referralSummary,
             promoSlots: promoSlots,
             historyItems: historyItems,
@@ -6895,29 +6704,6 @@ class AppFirstRuntimeBootstrapper
   @override
   Future<AppFirstBonusRewardResult> spinBonusWheel({
     required HostPlatform hostPlatform,
-  }) {
-    return _runBonusRewardAction(
-      hostPlatform: hostPlatform,
-      path: '/api/bonuses/wheel/spin',
-      failureMessage: 'POKROV could not claim the wheel reward.',
-    );
-  }
-
-  @override
-  Future<AppFirstBonusRewardResult> checkInBonusCalendar({
-    required HostPlatform hostPlatform,
-  }) {
-    return _runBonusRewardAction(
-      hostPlatform: hostPlatform,
-      path: '/api/bonuses/calendar/checkin',
-      failureMessage: 'POKROV could not claim the calendar reward.',
-    );
-  }
-
-  Future<AppFirstBonusRewardResult> _runBonusRewardAction({
-    required HostPlatform hostPlatform,
-    required String path,
-    required String failureMessage,
   }) async {
     var state = await _loadOrCreateState(hostPlatform);
     final client = _createHttpClient(hostPlatform);
@@ -6936,7 +6722,7 @@ class AppFirstRuntimeBootstrapper
         try {
           final response = await _requestJson(
             method: 'POST',
-            path: path,
+            path: '/api/bonuses/wheel/spin',
             client: client,
             bearerToken: state.sessionToken,
             hostPlatform: hostPlatform,
@@ -6960,7 +6746,9 @@ class AppFirstRuntimeBootstrapper
         }
       }
 
-      if (rewardResponse == null) throw BootstrapFailure(failureMessage);
+      if (rewardResponse == null || rewardResponse['ok'] != true) {
+        throw const BootstrapFailure('Не удалось подтвердить результат рулетки.');
+      }
       final current = await _loadState(hostPlatform);
       if (current == null || !current.hasSession ||
           current.installId != state.installId ||
@@ -6976,7 +6764,6 @@ class AppFirstRuntimeBootstrapper
       try {
         summary = await fetchBonusSummary(hostPlatform: hostPlatform);
       } on Object {
-        if (rewardResponse['ok'] != true) rethrow;
         // Preserve the server acknowledgement without borrowing a cached
         // summary. The account binding is checked again before publication.
       }
@@ -6991,7 +6778,8 @@ class AppFirstRuntimeBootstrapper
       return AppFirstBonusRewardResult(
         ok: rewardResponse['ok'] == true,
         rewardDays: _readInt(rewardResponse['reward_days']),
-        rewardKey: _readText(rewardResponse['reward_key']),
+        rewardKey: _readText(rewardResponse['sector_key']),
+        wheelState: ClientBonusWheel.fromJson(_readMap(rewardResponse['state'])),
         expiryAt: _readText(rewardResponse['expiry_at']),
         summary: summary,
         rewardKind: _readText(rewardResponse['reward_kind']).isEmpty
@@ -7210,52 +6998,6 @@ class AppFirstRuntimeBootstrapper
     );
   }
 
-  AppFirstBonusFeatureState _readBonusFeatureState(
-    Map<String, dynamic> data, {
-    required AppFirstBonusFeatureState fallback,
-    required String actionEndpointKey,
-    required String actionAllowedKey,
-    String nextActionAtKey = '',
-    required List<String> lastActionAtKeys,
-  }) {
-    if (data.isEmpty) {
-      return fallback;
-    }
-    var lastActionAt = '';
-    for (final key in lastActionAtKeys) {
-      lastActionAt = _readText(data[key]);
-      if (lastActionAt.isNotEmpty) {
-        break;
-      }
-    }
-    return AppFirstBonusFeatureState(
-      ok: data['ok'] != false,
-      enabled: data['enabled'] == true,
-      state: _readText(data['state']).isEmpty
-          ? fallback.state
-          : _readText(data['state']),
-      featureFlag: _readText(data['feature_flag']).isEmpty
-          ? fallback.featureFlag
-          : _readText(data['feature_flag']),
-      featureFlagEnabled: data['feature_flag_enabled'] == true,
-      actionEndpoint: _readText(data[actionEndpointKey]).isEmpty
-          ? fallback.actionEndpoint
-          : _readText(data[actionEndpointKey]),
-      lastActionAt: lastActionAt,
-      streakMonths: _readInt(data['streak_months']),
-      eligible: data.containsKey('eligible')
-          ? data['eligible'] == true
-          : fallback.eligible,
-      actionAllowed: data.containsKey(actionAllowedKey)
-          ? data[actionAllowedKey] == true
-          : fallback.actionAllowed,
-      reason: _readText(data['reason']),
-      nextActionAt:
-          nextActionAtKey.isEmpty ? '' : _readText(data[nextActionAtKey]),
-      cooldownHours: _readInt(data['cooldown_hours']),
-    );
-  }
-
   Future<List<AppFirstBonusHistoryItem>> _fetchBonusHistoryItems({
     required Map<String, dynamic> summaryResponse,
     required HostPlatform hostPlatform,
@@ -7292,7 +7034,6 @@ class AppFirstRuntimeBootstrapper
             ),
           )
           .where((item) => item.title.isNotEmpty)
-          .take(3)
           .toList(growable: false);
     } on BootstrapFailure {
       return const <AppFirstBonusHistoryItem>[];
@@ -11845,6 +11586,7 @@ abstract interface class SupportTicketService {
     required String body,
     required String clientMessageId,
     bool requestOperator,
+    String? incidentId,
     String subject,
     Map<String, Object?> diagnostics,
   });
@@ -11855,11 +11597,24 @@ abstract interface class SupportTicketService {
     required String body,
     required String clientMessageId,
     bool requestOperator,
+    int? expectedVersion,
     RouteMode? routeMode,
     String statusLabel,
     Map<String, Object?> diagnostics,
   });
+
+  Future<({String summary, int version})> prepareHandoff(HostPlatform platform, int ticketId);
+
+  Future<SupportTicketThread> setTicketClosed(HostPlatform platform, int ticketId, bool closed);
+
+  Future<SupportActionResult> decideTicketAction(
+    HostPlatform platform, int ticketId, String actionId, bool confirm, {String? confirmationId, String? code}
+  );
 }
+
+typedef SupportVerification = ({String id, String via, int expiresIn});
+typedef SupportActionResult = ({SupportTicketThread ticket, SupportVerification? verification});
+typedef SupportProposedAction = ({String id, String label, String detail, String confirmLabel});
 
 class SupportTicketThread {
   const SupportTicketThread({
@@ -11872,6 +11627,10 @@ class SupportTicketThread {
     required this.closedAt,
     required this.lastMessagePreview,
     required this.messages,
+    this.assistantOnly = false,
+    this.waitingOn = '',
+    this.version = 0,
+    this.proposedAction,
   });
 
   final int id;
@@ -11883,6 +11642,10 @@ class SupportTicketThread {
   final String closedAt;
   final String lastMessagePreview;
   final List<SupportTicketMessage> messages;
+  final bool assistantOnly;
+  final String waitingOn;
+  final int version;
+  final SupportProposedAction? proposedAction;
 
   bool get isClosed => status.toLowerCase() == 'closed';
 }
@@ -12314,6 +12077,7 @@ class AppFirstSupportTicketService
         );
 
   final AppFirstRuntimeBootstrapper _bootstrapper;
+  late final SupportOutbox outbox = SupportOutbox(_bootstrapper);
   final Map<String, String> _supportSigningPublicKeysById;
   final SupportBundleEncryptedOutbox _supportBundleOutbox;
   final SupportBundleExportDestination _supportBundleExportDestination;
@@ -12356,6 +12120,8 @@ class AppFirstSupportTicketService
     'recent_error_category',
     'selected_region',
     'selected_country',
+    'tunnel_health',
+    'egress_health',
     'dns_health',
     'uplink_health',
     'device_name',
@@ -12587,7 +12353,7 @@ class AppFirstSupportTicketService
     required HostPlatform hostPlatform,
     int limit = 5,
   }) async {
-    final boundedLimit = limit.clamp(1, 20);
+    final boundedLimit = limit.clamp(1, 50);
     final response = await _requestJsonWithSession(
       method: 'GET',
       path: '/api/tickets?limit=$boundedLimit',
@@ -12624,6 +12390,7 @@ class AppFirstSupportTicketService
     required String body,
     required String clientMessageId,
     bool requestOperator = false,
+    String? incidentId,
     String subject = _defaultSubject,
     Map<String, Object?> diagnostics = const <String, Object?>{},
   }) async {
@@ -12632,68 +12399,21 @@ class AppFirstSupportTicketService
       throw const SupportTicketFailure('Сообщение не должно быть пустым.');
     }
 
-    var state = await _bootstrapper._loadOrCreateState(hostPlatform);
-    final client = _bootstrapper._createHttpClient(hostPlatform);
-    try {
-      for (var attempt = 0; attempt < 2; attempt += 1) {
-        if (!state.hasSession) {
-          state = await _startTrial(
-            state: state,
-            hostPlatform: hostPlatform,
-            client: client,
-          );
-        }
-
-        try {
-          final response = await _bootstrapper._requestJson(
-            method: 'POST',
-            path: '/api/tickets',
-            client: client,
-            bearerToken: state.sessionToken,
-            hostPlatform: hostPlatform,
-            requestTimeoutOverride: _bootstrapper.supportAssistantRequestTimeout,
-            body: <String, Object?>{
-              'subject': _trimForTicket(subject, 200).isEmpty
-                  ? _defaultSubject
-                  : _trimForTicket(subject, 200),
-              'body': cleanBody,
-              'client_message_id': clientMessageId,
-              if (requestOperator) 'request_operator': true,
-              if (diagnostics.isNotEmpty) ...{
-                'media_type': _diagnosticMediaType,
-                'media_payload': _diagnosticsPayload(
-                  hostPlatform: hostPlatform,
-                  routeMode: routeMode,
-                  statusLabel: statusLabel,
-                  diagnostics: diagnostics,
-                ),
-              },
-            },
-          );
-          return _receiptFromResponse(response);
-        } on BootstrapFailure catch (error) {
-          if (attempt == 0 &&
-              _bootstrapper._isSessionFailure(error.statusCode)) {
-            state = await _startTrial(
-              state: state,
-              hostPlatform: hostPlatform,
-              client: client,
-            );
-            continue;
-          }
-          throw SupportTicketFailure(
-            error.message,
-            statusCode: error.statusCode,
-          );
-        }
-      }
-
-      throw const SupportTicketFailure(
-        'POKROV не смог отправить обращение в поддержку.',
-      );
-    } finally {
-      client.close(force: true);
-    }
+    final response = await outbox.submit(hostPlatform, null, {
+      'subject': _trimForTicket(subject, 200).isEmpty ? _defaultSubject : _trimForTicket(subject, 200),
+      'body': cleanBody,
+      'client_message_id': clientMessageId,
+      if (requestOperator) 'request_operator': true,
+      if (incidentId != null) 'incident_id': incidentId,
+      if (diagnostics.isNotEmpty) ...{
+        'media_type': _diagnosticMediaType,
+        'media_payload': _diagnosticsPayload(
+          hostPlatform: hostPlatform, routeMode: routeMode, statusLabel: statusLabel,
+          diagnostics: diagnostics,
+        ),
+      },
+    });
+    return _receiptFromResponse(response);
   }
 
   @override
@@ -12703,6 +12423,7 @@ class AppFirstSupportTicketService
     required String body,
     required String clientMessageId,
     bool requestOperator = false,
+    int? expectedVersion,
     RouteMode? routeMode,
     String statusLabel = '',
     Map<String, Object?> diagnostics = const <String, Object?>{},
@@ -12714,6 +12435,7 @@ class AppFirstSupportTicketService
 
     final payload = <String, Object?>{
       'body': cleanBody,
+      if (expectedVersion != null) 'expected_version': expectedVersion,
       'client_message_id': clientMessageId,
       if (requestOperator) 'request_operator': true,
     };
@@ -12728,14 +12450,44 @@ class AppFirstSupportTicketService
         );
     }
 
-    final response = await _requestJsonWithSession(
-      method: 'POST',
-      path: '/api/tickets/$ticketId/messages',
-      hostPlatform: hostPlatform,
-      requestTimeoutOverride: _bootstrapper.supportAssistantRequestTimeout,
-      body: payload,
+    return _ticketThreadFromResponse(await outbox.submit(hostPlatform, ticketId, payload));
+  }
+
+  @override
+  Future<({String summary, int version})> prepareHandoff(HostPlatform platform, int ticketId) async {
+    final result = await _bootstrapper._requestClientJsonWithSession(
+      hostPlatform: platform, method: 'POST', path: '/api/tickets/$ticketId/summary',
+      allowInitialTrial: false, requestTimeoutOverride: _bootstrapper.supportAssistantRequestTimeout,
     );
-    return _ticketThreadFromResponse(response);
+    return (summary: _clientText(result['summary']), version: _readInt(result['version']));
+  }
+
+  @override
+  Future<SupportTicketThread> setTicketClosed(HostPlatform platform, int ticketId, bool closed) async =>
+      _ticketThreadFromResponse(await _bootstrapper._requestClientJsonWithSession(
+        hostPlatform: platform, method: 'POST', allowInitialTrial: false,
+        path: '/api/tickets/$ticketId/${closed ? 'close' : 'reopen'}',
+      ));
+
+  @override
+  Future<SupportActionResult> decideTicketAction(
+    HostPlatform platform, int ticketId, String actionId, bool confirm, {String? confirmationId, String? code}
+  ) async {
+    final result = await _bootstrapper._requestClientJsonWithSession(
+      hostPlatform: platform, method: 'POST', allowInitialTrial: false,
+      path: '/api/tickets/$ticketId/actions/${Uri.encodeComponent(actionId)}',
+      body: {
+        'decision': confirm ? 'confirm' : 'cancel',
+        if (confirm && confirmationId != null) 'confirmation_id': confirmationId,
+        if (confirm && code != null) 'code': code,
+      },
+    );
+    final step = _bootstrapper._readMap(result['verification']);
+    return (ticket: _ticketThreadFromResponse(result), verification: step.isEmpty ? null : (
+      id: _clientText(step['confirmation_id']),
+      via: _clientText(step['via']),
+      expiresIn: _readInt(step['expires_in']),
+    ));
   }
 
   Future<Map<String, dynamic>> _requestJsonWithSession({
@@ -12820,6 +12572,7 @@ class AppFirstSupportTicketService
 
   SupportTicketThread _ticketThreadFromMap(Map<String, dynamic> ticket) {
     final rawMessages = ticket['messages'];
+    final action = _bootstrapper._readMap(ticket['proposed_action']);
     final messages = rawMessages is List
         ? rawMessages
             .map((item) => _ticketMessageFromMap(_bootstrapper._readMap(item)))
@@ -12829,6 +12582,15 @@ class AppFirstSupportTicketService
     return SupportTicketThread(
       id: _readInt(ticket['id']),
       status: _bootstrapper._readText(ticket['status']),
+      assistantOnly: _clientBool(ticket['assistant_only']),
+      waitingOn: _clientText(ticket['waiting_on']),
+      version: _readInt(ticket['version']),
+      proposedAction: _clientText(action['id']).isEmpty ? null : (
+        id: _clientText(action['id']),
+        label: _clientText(action['label']),
+        detail: _clientText(action['detail']),
+        confirmLabel: _clientText(action['confirm_label'], fallback: 'Подтвердить'),
+      ),
       statusTitle: _bootstrapper._readText(ticket['status_title']),
       subject: _bootstrapper._readText(ticket['subject']),
       createdAt: _bootstrapper._readText(ticket['created_at']),

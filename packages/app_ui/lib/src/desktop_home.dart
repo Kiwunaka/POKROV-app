@@ -12,6 +12,7 @@ class _DesktopHome extends StatelessWidget {
       final split = size.maxWidth >= (scale > 22 ? 1040 : 830);
       final side = split ? (size.maxWidth * 0.335).clamp(324.0, 414.0) : size.maxWidth;
       final compact = MediaQuery.sizeOf(context).width < 610;
+      final sidebarHidesDays = !compact && (MediaQuery.sizeOf(context).width < 1120 || scale > 20);
       final padding = size.maxWidth > 960 ? 24.0 : 16.0;
       final showSide = split || home.locationsOpen;
       final shortcuts = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -35,6 +36,20 @@ class _DesktopHome extends StatelessWidget {
                   child: _Header(accessBadge: data.accessBadge, onAccess: home.onOpenAccess,
                     onNotifications: home.onNotifications, unread: data.notificationsUnread)),
                 _ConnectionBanner(home: home),
+                if (sidebarHidesDays && home.onOpenAccess != null)
+                  Row(children: [
+                    Expanded(child: home._autoBypass ?? const SizedBox.shrink()),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 188),
+                      child: TextButton.icon(
+                        onPressed: home.onOpenAccess,
+                        icon: const Icon(Icons.calendar_today_outlined, size: 17),
+                        label: Text(data.accessBadge),
+                      ),
+                    ),
+                  ])
+                else if (home._autoBypass case final toggle?) toggle,
+                if (home.trialReminder case final reminder?) reminder,
                 if (home.pendingChanges case final pending?) pending,
                 if (home.noticeBanner case final notice?) notice,
                 if (data.phase == ConnectionPhase.error && home.showErrorCard)
@@ -43,15 +58,6 @@ class _DesktopHome extends StatelessWidget {
                 if (home.connectionPath case final path?) ...[
                   const SizedBox(height: 14), path,
                 ],
-                if (data.autoWhitelistEnabled case final enabled?)
-                  CheckboxListTile(
-                    key: const ValueKey('home-auto-whitelist'),
-                    title: const Text('Автоматический обход'),
-                    value: enabled, controlAffinity: ListTileControlAffinity.leading,
-                    contentPadding: EdgeInsets.zero,
-                    onChanged: home.onAutoWhitelistChanged == null ? null :
-                        (value) => home.onAutoWhitelistChanged!(value!),
-                  ),
                 if (!split && !home.locationsOpen) shortcuts,
                 if (data.tip != null && home.onTip != null)
                   _TipCard(tip: data.tip!, onTap: home.onTip),
@@ -174,6 +180,7 @@ class _HomeProblem extends StatelessWidget {
       title: home.data.errorTitle,
       body: home.data.errorMessage ?? 'Проверь интернет или выбери другую страну.',
       actions: [
+        if (home.onRepair != null) _SmallButton(label: 'Проверить и восстановить', onTap: home.onRepair),
         if (home.onHelp != null) _SmallButton(label: 'Помощь', onTap: home.onHelp),
       ],
     ),

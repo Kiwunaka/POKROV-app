@@ -11,7 +11,8 @@ class SupportScreen extends StatefulWidget {
   const SupportScreen({super.key, required this.data, required this.onSend, required this.onBack,
     this.onTopic, this.onHuman, this.onAnswerAction, this.onRetry, this.onAssistant,
     this.retryLabel = 'Загрузить переписку', this.sendLabel = 'Отправить', this.onRemoveReport, this.onDraftChanged,
-    this.onReport, this.onFeedback, this.composer, this.composerFocus, this.scrollController, this.adSlot});
+    this.onReport, this.onFeedback, this.composer, this.composerFocus, this.scrollController, this.adSlot,
+    this.threadActions, this.hideComposer = false, this.onTickets, this.onNewQuestion});
 
   final SupportViewData data;
   final ValueChanged<String> onSend;
@@ -31,6 +32,10 @@ class SupportScreen extends StatefulWidget {
   final FocusNode? composerFocus;
   final ScrollController? scrollController;
   final Widget? adSlot;
+  final Widget? threadActions;
+  final bool hideComposer;
+  final VoidCallback? onTickets;
+  final VoidCallback? onNewQuestion;
 
   @override
   State<SupportScreen> createState() => _SupportScreenState();
@@ -65,6 +70,8 @@ class _SupportScreenState extends State<SupportScreen> {
   );
 
   List<(IconData, String, VoidCallback)> get _tools => [
+    if (widget.onNewQuestion != null) (Icons.add_comment_outlined, 'Новый вопрос', widget.onNewQuestion!),
+    if (widget.onTickets != null) (Icons.forum_outlined, 'Мои обращения', widget.onTickets!),
     if (widget.onReport != null) (Icons.description_outlined, 'Открыть диагностику', widget.onReport!),
     if (widget.onAssistant != null) (Icons.chat_bubble_outline_rounded, 'Спросить помощника', widget.onAssistant!),
     if (widget.onFeedback != null) (Icons.lightbulb_outline_rounded, 'Оставить отзыв', widget.onFeedback!),
@@ -74,7 +81,7 @@ class _SupportScreenState extends State<SupportScreen> {
     final rows = _tools;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (widget.onHuman != null)
-        SecondaryButton(label: 'Позвать оператора', onPressed: widget.onHuman),
+        SecondaryButton(label: 'Позвать человека', onPressed: widget.data.busy ? null : widget.onHuman),
       if (rows.isNotEmpty) PokrovCard(child: Column(children: [
         for (final (i, row) in rows.indexed)
           PokrovEntryRow(icon: row.$1, title: row.$2, onTap: row.$3, divider: i + 1 < rows.length),
@@ -134,8 +141,9 @@ class _SupportScreenState extends State<SupportScreen> {
         Semantics(liveRegion: true, child: Padding(padding: const EdgeInsets.all(12), child: Text(widget.data.busyLabel))),
       if (widget.data.notice != null) _notice(context)
       else if (widget.onRetry != null) LinkButton(label: widget.retryLabel, onPressed: widget.data.busy ? null : widget.onRetry),
+      if (widget.threadActions != null) widget.threadActions!,
       if (!wide && widget.onHuman != null) Padding(padding: const EdgeInsets.only(top: 12),
-        child: SecondaryButton(label: 'Позвать оператора', onPressed: widget.onHuman)),
+        child: SecondaryButton(label: 'Позвать человека', onPressed: widget.data.busy ? null : widget.onHuman)),
     ],
   );
 
@@ -228,7 +236,7 @@ class _SupportScreenState extends State<SupportScreen> {
           Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Expanded(child: Column(children: [
               Expanded(child: _conversation(context, wide: wide)),
-              _compose(context, wide, compact, box.maxHeight),
+              if (!widget.hideComposer) _compose(context, wide, compact, box.maxHeight),
             ])),
             if (wide) SizedBox(
               width: 312,

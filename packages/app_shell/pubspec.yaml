@@ -1,7 +1,7 @@
 name: pokrov_app_shell
 description: Beta app shell widgets for the POKROV client program.
 publish_to: none
-version: 2.2.3
+version: 2.3.0
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -45,5 +45,6 @@ flutter:
   uses-material-design: true
   assets:
     - assets/brand/
+    - assets/guides/
     - assets/licenses/native-go-NOTICES.txt
     - assets/models/

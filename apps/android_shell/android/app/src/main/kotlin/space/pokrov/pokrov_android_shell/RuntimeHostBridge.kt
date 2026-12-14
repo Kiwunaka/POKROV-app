@@ -95,7 +95,6 @@ class RuntimeHostBridge(
     private val pendingConnectGate = PendingRuntimeConnectGate()
     private val connectDeadlineHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var pendingConnectDeadlineWatchdog: Runnable? = null
-    private var notificationPermissionRequest: PendingRuntimeConnect? = null
     private var vpnPermissionRequest: PendingRuntimeConnect? = null
     @Volatile
     private var updateDownloadInProgress = false
@@ -519,39 +518,10 @@ class RuntimeHostBridge(
         )
     }
 
-    fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray,
-    ) {
-        if (requestCode == REQUEST_WIFI_PERMISSION) {
-            if (transportNetworkContext.isInitialized()) transportNetworkContext.value.candidateNetwork()
-            return
+    fun onRequestPermissionsResult(requestCode: Int) {
+        if (requestCode == REQUEST_WIFI_PERMISSION && transportNetworkContext.isInitialized()) {
+            transportNetworkContext.value.candidateNetwork()
         }
-        if (requestCode != REQUEST_NOTIFICATION_PERMISSION ||
-            !permissions.contains(Manifest.permission.POST_NOTIFICATIONS)
-        ) {
-            return
-        }
-        val pending = takeNotificationPermissionRequest() ?: return
-        if (!isCurrentPendingConnect(pending)) {
-            return
-        }
-        val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            AndroidOperationalJournal.record(
-                AndroidOperationalEvent.NOTIFICATION_PERMISSION,
-                AndroidOperationalOutcome.GRANTED,
-            )
-            AndroidRuntimeState.clearSystemNotificationWarning()
-        } else {
-            AndroidOperationalJournal.record(
-                AndroidOperationalEvent.NOTIFICATION_PERMISSION,
-                AndroidOperationalOutcome.DENIED,
-            )
-            AndroidRuntimeState.markSystemNotificationWarning()
-        }
-        connect(checkNotificationPermission = false, pendingRequest = pending)
     }
 
     fun handleDebugIntent(intent: Intent?) {
@@ -754,12 +724,10 @@ class RuntimeHostBridge(
     }
 
     private fun connect(
-        checkNotificationPermission: Boolean = true,
-        pendingRequest: PendingRuntimeConnect? = null,
-        clientRequestId: String? = pendingRequest?.clientRequestId,
-        expectedCoreModuleSha256: String? = pendingRequest?.coreModuleSha256,
-        expectedProfileDigest: String? = pendingRequest?.takeIf { it.coreModuleSha256 != null }?.profileDigest,
-        deadline: AndroidConnectDeadline? = pendingRequest?.deadline,
+        clientRequestId: String? = null,
+        expectedCoreModuleSha256: String? = null,
+        expectedProfileDigest: String? = null,
+        deadline: AndroidConnectDeadline? = null,
     ): Map<String, Any?> {
         if (clientRequestId != null && !AndroidConnectRequestOwner.owns(clientRequestId)) {
             return AndroidRuntimeState.snapshot()
@@ -825,50 +793,14 @@ class RuntimeHostBridge(
             )
             return AndroidRuntimeState.snapshot()
         }
-        val pending = pendingRequest ?: currentOrBeginPendingConnect(
+        val pending = currentOrBeginPendingConnect(
             stagedConfigPath, persistedProfile?.configDigest.orEmpty(), clientRequestId, expectedCoreModuleSha256, deadline)
         if (!isCurrentPendingConnect(pending)) {
             return AndroidRuntimeState.snapshot()
         }
 
-        if (checkNotificationPermission && foreground == null) {
-            when (notificationPermissionAction()) {
-                AndroidNotificationPermissionAction.REQUEST -> {
-                    if (!setNotificationPermissionRequest(pending)) {
-                        return AndroidRuntimeState.snapshot()
-                    }
-                    AndroidOperationalJournal.record(
-                        AndroidOperationalEvent.NOTIFICATION_PERMISSION,
-                        AndroidOperationalOutcome.REQUIRED,
-                    )
-                    AndroidNotificationPermissionStore.markAsked(activity)
-                    activity.runOnUiThread {
-                        ActivityCompat.requestPermissions(
-                            activity,
-                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                            REQUEST_NOTIFICATION_PERMISSION,
-                        )
-                    }
-                    return AndroidRuntimeState.snapshot()
-                }
-                AndroidNotificationPermissionAction.CONTINUE_WITH_WARNING -> {
-                    AndroidOperationalJournal.recordRateLimited(
-                        AndroidOperationalEvent.NOTIFICATION_PERMISSION,
-                        AndroidOperationalOutcome.DENIED,
-                    )
-                    AndroidRuntimeState.markSystemNotificationWarning()
-                }
-                AndroidNotificationPermissionAction.WAIT_FOR_RESULT ->
-                    return AndroidRuntimeState.snapshot()
-                AndroidNotificationPermissionAction.CONTINUE -> {
-                    AndroidOperationalJournal.recordRateLimited(
-                        AndroidOperationalEvent.NOTIFICATION_PERMISSION,
-                        AndroidOperationalOutcome.ALREADY_GRANTED,
-                    )
-                    AndroidRuntimeState.clearSystemNotificationWarning()
-                }
-            }
-        }
+        // Notification consent is separate from permission to start the VPN.
+        refreshNotificationPermissionWarning()
 
         val prepareIntent = VpnService.prepare(activity)
         if (prepareIntent != null) {
@@ -1067,7 +999,6 @@ class RuntimeHostBridge(
                 if (AndroidConnectRequestOwner.expire(request)) {
                     pendingConnectGate.cancelClientRequest(request)
                     synchronized(pendingConnectLock) {
-                        if (notificationPermissionRequest?.clientRequestId == request) notificationPermissionRequest = null
                         if (vpnPermissionRequest?.clientRequestId == request) vpnPermissionRequest = null
                     }
                     AndroidRuntimeState.markFailure("connect_deadline",
@@ -1097,7 +1028,6 @@ class RuntimeHostBridge(
         if (accepted) {
             val awaitingPermission = pendingConnectGate.cancelClientRequest(request)
             synchronized(pendingConnectLock) {
-                if (notificationPermissionRequest?.clientRequestId == request) notificationPermissionRequest = null
                 if (vpnPermissionRequest?.clientRequestId == request) vpnPermissionRequest = null
             }
             // The service checks this exact request again when the intent is
@@ -1127,7 +1057,6 @@ class RuntimeHostBridge(
         if (!AndroidConnectRequestOwner.cancel(request)) { respond(false); return }
         pendingConnectGate.cancelClientRequest(request)
         synchronized(pendingConnectLock) {
-            if (notificationPermissionRequest?.clientRequestId == request) notificationPermissionRequest = null
             if (vpnPermissionRequest?.clientRequestId == request) vpnPermissionRequest = null
         }
         if (AndroidConnectRequestOwner.settleBeforeServiceAdmission(request)) {
@@ -1505,25 +1434,6 @@ class RuntimeHostBridge(
         return AndroidRuntimeState.snapshot()
     }
 
-    private fun notificationPermissionAction(): AndroidNotificationPermissionAction {
-        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(
-                activity,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        return AndroidNotificationPermissionPlanner.decide(
-            sdkInt = Build.VERSION.SDK_INT,
-            granted = granted,
-            askedBefore = AndroidNotificationPermissionStore.wasAsked(activity),
-            shouldShowRationale = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ActivityCompat.shouldShowRequestPermissionRationale(
-                    activity,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ),
-            requestInFlight = hasNotificationPermissionRequest(),
-        )
-    }
-
     private fun refreshNotificationPermissionWarning() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             return
@@ -1534,8 +1444,7 @@ class RuntimeHostBridge(
         ) == PackageManager.PERMISSION_GRANTED
         when {
             granted -> AndroidRuntimeState.clearSystemNotificationWarning()
-            !hasNotificationPermissionRequest() &&
-                AndroidNotificationPermissionStore.wasAsked(activity) ->
+            AndroidNotificationPermissionStore.wasAsked(activity) ->
                 AndroidRuntimeState.markSystemNotificationWarning()
         }
     }
@@ -1546,7 +1455,6 @@ class RuntimeHostBridge(
         val (pending, created) = pendingConnectGate.acquire(configPath, profileDigest, clientRequestId, coreModuleSha256, deadline)
         if (created) {
             synchronized(pendingConnectLock) {
-                notificationPermissionRequest = null
                 vpnPermissionRequest = null
             }
             AndroidRuntimeState.markConnectionRequested()
@@ -1556,7 +1464,6 @@ class RuntimeHostBridge(
 
     private fun invalidatePendingConnect() {
         synchronized(pendingConnectLock) {
-            notificationPermissionRequest = null
             vpnPermissionRequest = null
         }
         pendingConnectGate.invalidate()
@@ -1565,28 +1472,6 @@ class RuntimeHostBridge(
     private fun isCurrentPendingConnect(pending: PendingRuntimeConnect): Boolean =
         pendingConnectGate.isCurrent(pending) && AndroidRuntimeState.isConnectionPending() &&
             (pending.clientRequestId == null || AndroidConnectRequestOwner.owns(pending.clientRequestId))
-
-    private fun setNotificationPermissionRequest(pending: PendingRuntimeConnect): Boolean =
-        synchronized(pendingConnectLock) {
-            if (!pendingConnectGate.isCurrent(pending)) {
-                false
-            } else {
-                notificationPermissionRequest = pending
-                true
-            }
-        }
-
-    private fun takeNotificationPermissionRequest(): PendingRuntimeConnect? =
-        synchronized(pendingConnectLock) {
-            notificationPermissionRequest.also {
-                notificationPermissionRequest = null
-            }
-        }
-
-    private fun hasNotificationPermissionRequest(): Boolean =
-        synchronized(pendingConnectLock) {
-            notificationPermissionRequest != null
-        }
 
     private fun setVpnPermissionRequest(pending: PendingRuntimeConnect): Boolean =
         synchronized(pendingConnectLock) {
@@ -2023,6 +1908,5 @@ class RuntimeHostBridge(
             "runtimeEngine.installClientUpdate"
         private const val METHOD_SHARE_INSTALLED_APP = "runtimeEngine.shareInstalledApp"
         private const val REQUEST_WIFI_PERMISSION = 14073
-        private const val REQUEST_NOTIFICATION_PERMISSION = 14074
     }
 }

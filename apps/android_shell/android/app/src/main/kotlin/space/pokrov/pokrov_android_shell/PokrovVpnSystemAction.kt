@@ -4,7 +4,6 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import java.io.File
@@ -73,11 +72,6 @@ internal object PokrovVpnSystemAction {
                 quickSettingsEligible = validProfile?.canStartFromQuickSettings() == true &&
                     !AndroidConnectRequestOwner.blocksStart(null),
                 vpnPermissionRequired = VpnService.prepare(context) != null,
-                notificationPermissionRequestRequired =
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-                        android.content.pm.PackageManager.PERMISSION_GRANTED &&
-                        !AndroidNotificationPermissionStore.wasAsked(context),
             ),
             profile = validProfile,
         )

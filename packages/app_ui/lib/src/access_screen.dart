@@ -17,8 +17,10 @@ class AccessScreen extends StatelessWidget {
     this.onStep,
     this.onDevices,
     this.onAddDevice,
+    this.onInviteFamily,
     this.onActivate,
     this.onAccount,
+    this.onGuide,
     this.onBonuses,
     this.onTelegramProxy,
     this.onShare,
@@ -33,8 +35,10 @@ class AccessScreen extends StatelessWidget {
   final ValueChanged<int>? onStep;
   final VoidCallback? onDevices;
   final VoidCallback? onAddDevice;
+  final VoidCallback? onInviteFamily;
   final VoidCallback? onActivate;
   final VoidCallback? onAccount;
+  final VoidCallback? onGuide;
   final VoidCallback? onBonuses;
   final VoidCallback? onTelegramProxy;
   final VoidCallback? onShare;
@@ -43,13 +47,19 @@ class AccessScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final family = [
+      if (onInviteFamily != null)
+        (Icons.group_add_outlined, 'Пригласить близкого', 'Выделить свободное место без передачи кода входа', onInviteFamily),
+    ];
     final device = [
       if (onDevices != null) (Icons.devices_rounded, 'Устройства', 'Где ты вошёл в POKROV', onDevices),
-      if (onAddDevice != null) (Icons.add_to_home_screen_rounded, 'Добавить устройство', 'Получить код для входа на другом устройстве', onAddDevice),
+      if (onAddDevice != null) (Icons.add_to_home_screen_rounded,
+          family.isEmpty ? 'Добавить устройство' : 'Добавить своё устройство', 'Получить код для входа на другом устройстве', onAddDevice),
+      ...family,
     ];
     final account = [
       if (onActivate != null) (Icons.key_rounded, 'Ввести код', '«Код для входа» или «Код активации»', onActivate),
-      if (onAccount != null) (Icons.alternate_email_rounded, 'Telegram и почта', 'Чтобы не потерять доступ', onAccount),
+      if (onAccount != null) (Icons.alternate_email_rounded, 'Telegram и почта', 'Привязать аккаунт или получить резервный код', onAccount),
     ];
     final more = [
       if (onBonuses != null) (Icons.card_giftcard_rounded, 'Бонусы и друзья', 'Дополнительные дни к доступу', onBonuses),
@@ -68,7 +78,11 @@ class AccessScreen extends StatelessWidget {
     );
     return PokrovPageColumns(
         leading: [
-          Text('Доступ', style: pokrovTextStyle(context, PokrovText.title), textScaler: pokrovTitleScaler(context)),
+          Row(children: [
+            Expanded(child: Text('Доступ', style: pokrovTextStyle(context, PokrovText.title), textScaler: pokrovTitleScaler(context))),
+            if (onGuide != null) IconButton(onPressed: onGuide, tooltip: 'Как войти на другом устройстве',
+              icon: const Icon(Icons.help_outline_rounded)),
+          ]),
           SizedBox(height: 12),
           _AccessCard(data: data, onRenew: onRenew, actionLabel: accessActionLabel),
           if (adSlot != null) Padding(padding: const EdgeInsets.only(top: 12), child: adSlot!),
@@ -92,7 +106,10 @@ class AccessScreen extends StatelessWidget {
             if (more.isNotEmpty) ...[const SectionLabel('Ещё'), group(more)],
           ],
         ],
-        wideTrailing: devicePanel == null ? null : [devicePanel!],
+        wideTrailing: devicePanel == null ? null : [
+          if (family.isNotEmpty) ...[group(family), const SizedBox(height: 12)],
+          devicePanel!,
+        ],
     );
   }
 }

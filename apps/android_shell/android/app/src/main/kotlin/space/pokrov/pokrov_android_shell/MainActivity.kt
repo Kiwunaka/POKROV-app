@@ -22,6 +22,8 @@ class MainActivity : FlutterActivity() {
     private var pushBridge: AndroidPushBridge? = null
     private var runtimeChannel: MethodChannel? = null
     private var acquisitionLinksChannel: MethodChannel? = null
+    private var pendingAcquisitionUri: String? = null
+    private var acquisitionLinksReady = false
     private var supportExportChannel: MethodChannel? = null
     private var runtimeHostBridge: RuntimeHostBridge? = null
     private var vkCaptchaSurface: PokrovVkCaptchaSurface? = null
@@ -40,14 +42,29 @@ class MainActivity : FlutterActivity() {
         ).also { channel ->
             channel.setMethodCallHandler(runtimeHostBridge)
         }
+        pendingAcquisitionUri = acquisitionUri(intent)
         acquisitionLinksChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             ACQUISITION_LINKS_CHANNEL_NAME,
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "getInitialUri" -> result.success(acquisitionUri(intent))
+                    "getInitialUri" -> {
+                        acquisitionLinksReady = true
+                        result.success(pendingAcquisitionUri)
+                        pendingAcquisitionUri = null
+                    }
                     "getTelevisionPlatform" -> result.success(televisionPlatform())
+                    "openTransferCamera" -> {
+                        try {
+                            startActivity(android.content.Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+                            result.success(true)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            result.success(false)
+                        } catch (_: SecurityException) {
+                            result.success(false)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -97,6 +114,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        pushBridge?.onResume()
         PokrovVkCaptchaHost.attach(this)
         PokrovQuickSettingsTileService.ensureActiveModeRegistration(this)
         PokrovQuickSettingsTileService.requestRefresh(this)
@@ -124,7 +142,11 @@ class MainActivity : FlutterActivity() {
         pushBridge?.acceptIntent(intent)
         runtimeHostBridge?.handleDebugIntent(intent)
         acquisitionUri(intent)?.let { uri ->
-            acquisitionLinksChannel?.invokeMethod("uriChanged", uri)
+            if (acquisitionLinksReady) {
+                acquisitionLinksChannel?.invokeMethod("uriChanged", uri)
+            } else {
+                pendingAcquisitionUri = uri
+            }
         }
     }
 
@@ -168,7 +190,7 @@ class MainActivity : FlutterActivity() {
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
-        runtimeHostBridge?.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        runtimeHostBridge?.onRequestPermissionsResult(requestCode)
         pushBridge?.permissionChanged(requestCode)
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
@@ -180,6 +202,8 @@ class MainActivity : FlutterActivity() {
         runtimeChannel = null
         acquisitionLinksChannel?.setMethodCallHandler(null)
         acquisitionLinksChannel = null
+        acquisitionLinksReady = false
+        pendingAcquisitionUri = null
         supportExportChannel?.setMethodCallHandler(null)
         supportExportChannel = null
         pendingSupportExport?.bytes?.fill(0)
@@ -197,18 +221,20 @@ class MainActivity : FlutterActivity() {
     private fun acquisitionUri(intent: android.content.Intent?): String? {
         val uri = intent?.data ?: return null
         if (intent.action != android.content.Intent.ACTION_VIEW) return null
+        if (intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
         if (uri.scheme == "https") {
             return uri.toString().takeIf {
                 uri.authority == "app.pokrov.space" && uri.path == "/device-link/" &&
                     uri.query == null && uri.encodedFragment?.matches(Regex("[a-zA-Z0-9_-]{32}")) == true
             }
         }
-        val acquisition = uri.host.equals("acquisition", ignoreCase = true) && uri.path == "/continue"
-        val pairing = uri.host.equals("pair", ignoreCase = true) && uri.path.isNullOrEmpty()
-        if (!uri.scheme.equals("pokrov", ignoreCase = true) ||
-            !(acquisition || pairing)
-        ) {
-            return null
+        // pokrov://open/ is handled by the activity itself, without forwarding
+        // any arguments or changing the current account.
+        if (uri.scheme != "pokrov" || uri.encodedFragment != null) return null
+        when (uri.authority) {
+            "acquisition" -> if (uri.path != "/continue") return null
+            "pair", "renew" -> if (!uri.path.isNullOrEmpty() && uri.path != "/") return null
+            else -> return null
         }
         return uri.toString().takeIf { it.length <= 512 }
     }

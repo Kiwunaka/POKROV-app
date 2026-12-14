@@ -53,8 +53,6 @@ class _DeviceLinkScreen extends StatefulWidget {
     required this.onReceive,
     this.platform = 'windows',
     this.purpose = 'login',
-    this.onTrial,
-    this.onCode,
     this.onBack,
     this.onDone,
     this.notice,
@@ -63,8 +61,6 @@ class _DeviceLinkScreen extends StatefulWidget {
   final String platform;
   final String purpose;
   final Future<bool> Function(DeviceLinkTicket) onReceive;
-  final VoidCallback? onTrial;
-  final VoidCallback? onCode;
   final VoidCallback? onBack;
   final VoidCallback? onDone;
   final Widget? notice;
@@ -80,8 +76,9 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
   bool _receiving = false;
   String _status = 'loading';
   int _revision = 0;
-  bool get _tv => widget.platform != 'windows';
-  bool get _login => widget.purpose == 'login';
+  bool get _tv => widget.platform == 'android_tv' || widget.platform == 'google_tv';
+  bool get _transfer => widget.purpose == 'transfer';
+  bool get _login => widget.purpose == 'login' || _transfer;
 
   @override
   void initState() {
@@ -143,7 +140,7 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
     try {
       next = await widget.links.status(ticket);
       if (!mounted || ticket != _ticket) return;
-      if (_login && (next == 'approved' || next == 'completed')) {
+      if (_login && (next == 'approved' || next == 'delivered' || next == 'completed')) {
         setState(() {
           _receiving = true;
           _status = 'receiving';
@@ -190,6 +187,7 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
       'limit' => 'Все места заняты',
       _ when widget.purpose == 'devices' => 'Мои устройства',
       _ when widget.purpose == 'renew' => 'Продли на телефоне',
+      _ when _transfer => 'Перенести доступ',
       _ when _alternative => 'Вход без камеры',
       _ => 'Войди с телефона',
     };
@@ -197,12 +195,14 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
       'failed' || 'offline' => _status == 'failed'
           ? 'Проверь соединение и запроси код ещё раз.'
           : 'Проверяем связь. Если ты уже подтвердил вход, дождись ответа.',
-      'limit' => 'Освободи место в списке устройств на телефоне и подтверди вход ещё раз.',
+      'limit' => 'На телефоне выбери, какое устройство заменить, и подтверди вход.',
       'expired' || 'cancelled' || 'declined' => 'Получи новый QR-код и повтори подтверждение с телефона.',
       'receiving' => 'Проверяем доступ. VPN можно будет включить отдельно.',
       _ when widget.purpose == 'devices' => 'Отсканируй код, чтобы управлять устройствами с телефона.',
       _ when widget.purpose == 'renew' =>
         'Отсканируй код и выбери срок на телефоне. После оплаты срок обновится здесь.',
+      _ when _transfer =>
+        'На старом телефоне открой «Мои устройства» и выбери «Перенести на новый телефон».',
       _ when _alternative =>
         'В кабинете на телефоне открой «Устройства» и нажми «Добавить ТВ». Введи код телевизора и сверь цифры на обоих экранах.',
       _ => 'Наведи камеру на QR-код. Сверь цифры на обоих экранах и подтверди вход.',
@@ -220,9 +220,9 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
             ? const BorderSide(color: Color(0xffffb343), width: 4)
             : BorderSide.none));
     return PopScope(
-      canPop: !_alternative && widget.onBack == null,
+      canPop: !_receiving && !_alternative && widget.onBack == null,
       onPopInvokedWithResult: (popped, _) {
-        if (popped) return;
+        if (popped || _receiving) return;
         if (_alternative) {
           setState(() => _alternative = false);
         } else {
@@ -236,7 +236,8 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
               (bounds.maxWidth < 930 && MediaQuery.textScalerOf(context).scale(16) > 24);
           final padding = compact ? 20.0 : (bounds.maxWidth * .052).clamp(28.0, 100.0);
           final side = math.min(compact ? bounds.maxWidth - padding * 2 : bounds.maxWidth * .34,
-              (bounds.maxHeight * .54).clamp(225.0, _tv ? 472.0 : 350.0));
+              _transfer ? (bounds.maxHeight * .35).clamp(195.0, 320.0)
+                  : (bounds.maxHeight * .54).clamp(225.0, _tv ? 472.0 : 350.0));
           final graphic = expired
               ? Icon(_status == 'declined' ? Icons.close_rounded : Icons.qr_code_rounded,
                   size: math.min(side, 155), color: white)
@@ -280,28 +281,10 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
               FilledButton.icon(
                 autofocus: !expired,
                 style: actionStyle,
-                onPressed: widget.onBack,
+                onPressed: _receiving ? null : widget.onBack,
                 icon: const Icon(Icons.arrow_back_rounded),
                 label: const Text('Назад'),
               ),
-            if (widget.onCode != null)
-              FilledButton.icon(
-                  key: const ValueKey('first-launch-returning-user'),
-                  style: actionStyle,
-                  autofocus: !expired,
-                  onPressed: _receiving ? null : widget.onCode,
-                  icon: const Icon(Icons.key_rounded),
-                  label: const Text('У меня есть код')),
-            if (widget.onTrial != null)
-              OutlinedButton(
-                  key: const ValueKey('first-launch-new-user'),
-                  onPressed: _receiving ? null : widget.onTrial,
-                  style: OutlinedButton.styleFrom(
-                      foregroundColor: white,
-                      backgroundColor: const Color(0x9f002c20),
-                      minimumSize: const Size(0, 48),
-                      side: const BorderSide(color: Color(0x99ffffff))),
-                  child: const Text('Начать бесплатно')),
           ]);
           final explanation =
               Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -333,6 +316,12 @@ class _DeviceLinkScreenState extends State<_DeviceLinkScreen> {
                             : 19,
                     fontWeight: FontWeight.w500)),
             if (ticket != null && !expired && !_receiving) ...[
+              if (_transfer) ...[
+                const SizedBox(height: 16),
+                const Text('Код для ввода вручную', style: TextStyle(color: white, fontSize: 15)),
+                SelectableText(ticket.phoneCode, key: const ValueKey('phone-transfer-code'),
+                    style: const TextStyle(color: white, fontSize: 24, letterSpacing: 2, fontWeight: FontWeight.w700)),
+              ],
               const SizedBox(height: 24),
               Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 16, children: [
                 Text('Код для сверки', style: TextStyle(color: white, fontSize: _tv ? 21 : 16)),
@@ -444,13 +433,14 @@ class _LinkBackground extends CustomPainter {
 class _PhoneLinkReview extends StatefulWidget {
   const _PhoneLinkReview(
       {required this.id, required this.links, required this.onBrowser, required this.onDevices,
-       required this.onLoginProgress});
+       required this.onLoginProgress, required this.exportSettings});
 
   final String id;
   final DeviceLinkClient links;
   final Future<bool> Function(Uri) onBrowser;
   final Future<void> Function() onDevices;
   final ValueChanged<bool> onLoginProgress;
+  final Map<String, Object?> Function() exportSettings;
 
   @override
   State<_PhoneLinkReview> createState() => _PhoneLinkReviewState();
@@ -463,6 +453,8 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
   String? _error;
   Timer? _timer;
   Uri? _checkout;
+  bool _withSettings = true;
+  bool _transferNotices = false;
 
   @override
   void initState() {
@@ -476,7 +468,7 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
     super.dispose();
   }
 
-  Future<void> _load({bool? approve}) async {
+  Future<void> _load({bool? approve, DeviceReplacement? replace}) async {
     if (_busy) return;
     _timer?.cancel();
     final before = _view;
@@ -486,16 +478,22 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
       _error = null;
     });
     try {
-      final result = approve == null
-          ? await widget.links.review(widget.id)
-          : await widget.links.decide(widget.id, before!, approve: approve);
+      final result = replace != null
+          ? await widget.links.replaceDevice(widget.id, before!, replace,
+              settings: before.purpose == 'transfer' && _withSettings ? widget.exportSettings() : null,
+              transferNotices: _transferNotices)
+          : approve != null
+              ? await widget.links.decide(widget.id, before!, approve: approve)
+              : before?.status == 'approved' || before?.status == 'delivered'
+                  ? await widget.links.progress(widget.id)
+                  : await widget.links.review(widget.id);
       if (result.purpose == 'login' && result.status != before?.status &&
           (result.status == 'approved' || result.status == 'completed')) {
         onLoginProgress(result.status == 'completed');
       }
       if (!mounted) return;
       _view = result;
-      if (result.status == 'approved') {
+      if (result.status == 'approved' || result.status == 'delivered') {
         _timer = Timer(const Duration(seconds: 4), () => unawaited(_load()));
       }
       final url = result.checkout;
@@ -509,7 +507,9 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
       }
     } on BootstrapFailure catch (failure) {
       if (!mounted) return;
-      if (failure.statusCode == 401 || failure.code == 'login_required') {
+      if (failure.code == 'fresh_auth_required') {
+        await _open(deviceLinkBrowserUrl(widget.id, chooseAccount: true));
+      } else if (failure.statusCode == 401 || failure.code == 'login_required') {
         _view = DeviceLinkReview.fromJson({'status': 'sign_in'});
       } else {
         _error = switch (failure.code) {
@@ -548,29 +548,32 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
   Widget build(BuildContext context) {
     final data = _view;
     final status = data?.status;
-    final login = data?.purpose == 'login' || data?.purpose == '';
+    final transfer = data?.purpose == 'transfer';
+    final login = data?.purpose == 'login' || data?.purpose == '' || transfer;
     final devices = data?.purpose == 'devices';
     final ready = status == 'ready';
     final full = status == 'limit';
-    final onlyPhone = full && data?.onlyCurrentDevice == true;
+    final onlyPhone = full && data?.onlyCurrentDevice == true && data?.replacements.isEmpty == true;
     final profile = status == 'wrong_account' || status == 'sign_in';
     final tv = data?.television == true;
-    final target = tv ? 'ТВ' : 'ПК';
+    final target = transfer ? 'нового телефона' : tv ? 'ТВ' : 'ПК';
     final title = switch (status) {
       'limit' => 'Все места заняты',
-      'approved' => 'Ждём ответ от $target',
+      'approved' || 'delivered' => 'Ждём ответ от $target',
+      'phone_required' => 'Открой POKROV на старом телефоне',
       'completed' => login ? 'Вход подтверждён' : 'Готово',
       'declined' => 'Запрос отклонён',
       'expired' || 'cancelled' => 'Запрос закрыт',
       'sign_in' => 'Войди для подтверждения',
       'wrong_account' => 'ТВ связан с другим аккаунтом',
       'ready' when devices => 'Мои устройства',
+      'ready' when transfer => 'Перенести доступ?',
       'ready' when !login => data!.lifetime ? 'Бессрочный доступ' : 'Продление на ТВ',
       'ready' => tv ? 'Это твой телевизор?' : 'Это твой компьютер?',
       _ => _error == null ? 'Проверяем запрос…' : 'Проверь соединение',
     };
-    final primary = full
-        ? onlyPhone ? 'Посмотреть устройства' : 'Освободить место'
+    final primary = transfer ? 'Подтвердить перенос' : full
+        ? onlyPhone ? 'Посмотреть устройства' : 'Выбрать устройство'
         : devices
             ? 'Открыть устройства'
             : !login
@@ -578,7 +581,9 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
                 : _resuming
                     ? 'Продолжить вход на $target'
                     : 'Подтвердить вход';
-    final prompt = login
+    final prompt = transfer
+        ? 'Сверь названия телефонов и цифры. Старый телефон потеряет доступ, когда новый подтвердит вход.'
+        : login
         ? 'Сверь код на обоих экранах. Подтверди вход, только если узнаёшь устройство.'
         : devices
             ? 'Изменения затронут только выбранный аккаунт.'
@@ -622,7 +627,7 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
                   onlyPhone
                       ? 'Место занято этим телефоном. Для входа на $target освободи место через кабинет или выбери другой аккаунт.'
                       : full
-                      ? 'Выбери старое устройство. После отвязки вернись сюда и подтверди вход отдельно.'
+                      ? 'Выбери старое устройство. Оно потеряет доступ только после входа на новом. Срок и число мест сохранятся.'
                       : prompt,
                   style: const TextStyle(
                       fontFamily: ui.pokrovFontFamily,
@@ -638,7 +643,13 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
           ui.PokrovCard(
               padding: const EdgeInsets.all(18),
               child: Column(children: [
-                Icon(tv ? Icons.tv_rounded : Icons.desktop_windows_rounded, color: tokens.accent),
+                Icon(transfer ? Icons.smartphone_rounded : tv ? Icons.tv_rounded : Icons.desktop_windows_rounded, color: tokens.accent),
+                if (transfer && data!.replacements.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text('С этого телефона · ${data.replacements.single.name}', textAlign: TextAlign.center),
+                  const Icon(Icons.arrow_downward_rounded),
+                  const Text('На новый телефон'),
+                ],
                 const SizedBox(height: 6),
                 Text(data!.name,
                     textAlign: TextAlign.center,
@@ -664,11 +675,25 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
                     textAlign: TextAlign.center,
                     style: TextStyle(color: tokens.muted)),
               ])),
+          if (transfer) ...[
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero, value: _withSettings, title: const Text('Предложить мои настройки'),
+              subtitle: const Text('На новом телефоне можно проверить и изменить выбор.'),
+              onChanged: _busy ? null : (v) => setState(() => _withSettings = v == true),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero, value: _transferNotices, title: const Text('Перенести напоминания'),
+              subtitle: const Text('Если они приходят сюда, отправлять их на новый телефон.'),
+              onChanged: _busy ? null : (v) => setState(() => _transferNotices = v == true),
+            ),
+          ],
           const SizedBox(height: 14),
         ] else if (profile)
           const Text('Войди в кабинете только для этого действия. Аккаунт и VPN на телефоне сохранятся.')
         else if (status == 'expired' || status == 'cancelled')
           Text('Покажи новый QR-код на $target и отсканируй его телефоном.')
+        else if (status == 'completed' && transfer)
+          const Text('Доступ перенесён. Продолжи на новом телефоне.')
         else if (status == 'completed' && login)
           Text('На $target нажми «Подключить», чтобы включить VPN.'),
         if (_busy) const LinearProgressIndicator(),
@@ -686,7 +711,12 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
                 onPressed: _busy
                     ? null
                     : () async {
-                        if (full || devices) {
+                        if (transfer && data!.replacements.length == 1) {
+                          await _load(replace: data.replacements.single);
+                        } else if (full && data!.replacements.isNotEmpty) {
+                          final selected = await _chooseReplacement(context, data);
+                          if (mounted && selected != null) await _load(replace: selected);
+                        } else if (full || devices) {
                           await _devices();
                           if (mounted && devices && _view?.status == 'ready') await _load(approve: true);
                         } else {
@@ -698,7 +728,7 @@ class _PhoneLinkReviewState extends State<_PhoneLinkReview> {
           if (login)
             TextButton(onPressed: _busy ? null : () => _load(approve: false), child: const Text('Отклонить')),
         ],
-        if (profile || ((ready || full) && login))
+        if (!transfer && (profile || ((ready || full) && login)))
           OutlinedButton(
               onPressed: _busy ? null : () => _open(deviceLinkBrowserUrl(widget.id, chooseAccount: true)),
               child: Text(profile

@@ -258,7 +258,7 @@ void main() {
 
   testWidgets('start, country and route pages with a way back', (tester) async {
     await _pump(tester, StartScreen(onStart: _noop, onHaveCode: _noop));
-    expect(find.text('Начать бесплатно'), findsOneWidget);
+    expect(find.text('Подключиться бесплатно'), findsOneWidget);
     var back = 0;
     var manual = 0;
     var bridge = 0;
@@ -418,22 +418,28 @@ void main() {
     await _pump(tester, RenewScreen(data: PokrovSampleData.renew(), onSelect: (_) {}, onPay: _noop, onBack: _noop));
     expect(find.text('Перейти к оплате · 2 000 ₽'), findsOneWidget);
     final catalog = RenewViewData(current: 'Доступ активен', selectedId: 'intro', introOffer: '', plans: [
-      const PlanOption(id: 'intro', short: 'Первый месяц', title: 'Первый месяц', price: '100 ₽', perMonth: '', saving: ''),
-      for (final plan in PokrovSampleData.plans) PlanOption(id: plan.id, short: plan.title,
+      const PlanOption(id: 'intro', short: '30 дней · 1 устройство', title: 'Первый месяц', price: '100 ₽', perMonth: '+2 дня за стаж', saving: ''),
+      for (final plan in PokrovSampleData.plans) PlanOption(id: plan.id, short: plan.short,
         title: plan.title, price: plan.price, perMonth: '', saving: ''),
     ]);
     for (final scale in [1.0, 2.0]) {
-      await _pump(tester, RenewScreen(data: catalog, onSelect: (_) {}, onPay: _noop, onBack: _noop), textScale: scale);
+      await _pump(tester, RenewScreen(key: ValueKey(scale), data: catalog, onSelect: (_) {}, onPay: _noop, onBack: _noop), textScale: scale);
+      expect(find.text('Перейти к оплате · 100 ₽'), findsOneWidget);
+      expect(find.text('+2 дня за стаж'), findsOneWidget);
+      expect(find.text(catalog.plans.last.title), findsNothing);
+      await tester.ensureVisible(find.text('Все сроки'));
+      await tester.tap(find.text('Все сроки'));
+      await tester.pumpAndSettle();
       for (final plan in catalog.plans) {
-        final label = find.descendant(of: find.byType(PokrovSegmented), matching: find.text(plan.title));
+        final label = find.text(plan.title);
         expect(tester.renderObject<RenderParagraph>(label).didExceedMaxLines, isFalse,
           reason: 'the full platform plan title must remain readable at $scale text scale');
       }
     }
     await _pump(tester, SupportScreen(data: PokrovSampleData.support, onSend: (_) {}, onBack: _noop, onHuman: _noop));
-    expect(find.text('Позвать оператора'), findsOneWidget);
+    expect(find.text('Позвать человека'), findsOneWidget);
     await _pump(tester, BonusesScreen(data: PokrovSampleData.bonuses, onBack: _noop));
-    expect(find.text('+24'), findsOneWidget);
+    expect(find.text('3 месяца'), findsOneWidget);
     for (final on in [true, false]) {
       await _pump(tester, DiagnosticsScreen(data: PokrovSampleData.diagnostics(on: on), onBack: _noop, onSend: _noop));
       expect(find.text('Отправить отчёт в поддержку'), findsOneWidget);
@@ -466,7 +472,7 @@ void main() {
     await tester.pump();
     expect(sent, ['Не открывается сайт']);
     expect(composer.text, 'Не открывается сайт', reason: 'only the real send controller may clear an accepted draft');
-    await tester.tap(find.text('Позвать оператора'));
+    await tester.tap(find.text('Позвать человека'));
     expect(human, isTrue);
     expect(find.text('Переподключить'), findsNothing, reason: 'no fabricated assistant action without a callback');
     await tester.pumpWidget(const SizedBox.shrink());

@@ -115,13 +115,14 @@ abstract final class PokrovSampleData {
   );
 
   static const bonuses = BonusesViewData(
-    total: '+24',
-    totalCaption: 'дня уже получено',
-    breakdown: 'Старт +14 · Telegram +10',
+    total: '3 месяца',
+    totalCaption: 'Оплаченный стаж',
+    breakdown: 'Начислено 9 дней. За 6 месяцев добавим ещё 14 дней.',
     items: [
       BonusItem(title: 'Подписка на Telegram-канал', subtitle: 'Получено', state: BonusState.done),
       BonusItem(title: 'Пригласить друга', subtitle: 'Откроется после первой оплаты', state: BonusState.locked),
-      BonusItem(title: 'Рулетка и календарь', subtitle: 'Откроются после первой оплаты', state: BonusState.locked),
+      BonusItem(id: 'wheel', title: 'Рулетка', subtitle: 'Одна попытка раз в 14 дней', state: BonusState.available),
+      BonusItem(id: 'gift', title: 'Подарить подписку', subtitle: 'Открытка с личным пожеланием', state: BonusState.available),
     ],
     achievements: [
       Achievement('Добро пожаловать', earned: true),
@@ -129,8 +130,6 @@ abstract final class PokrovSampleData {
       Achievement('Под защитой', earned: false),
       Achievement('Вместе с POKROV', earned: false),
       Achievement('Первая удача', earned: false),
-      Achievement('Первая отметка', earned: false),
-      Achievement('7 отметок', earned: false),
       Achievement('Первый друг', earned: false),
     ],
   );

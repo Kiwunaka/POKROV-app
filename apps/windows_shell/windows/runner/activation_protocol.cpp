@@ -8,6 +8,8 @@ namespace {
 constexpr char kAcquisitionPrefix[] = "pokrov://acquisition/continue?";
 constexpr char kPairingPrefix[] = "pokrov://pair?";
 constexpr char kPairingRootPrefix[] = "pokrov://pair/?";
+constexpr char kRenewalPrefix[] = "pokrov://renew?code=";
+constexpr char kRenewalRootPrefix[] = "pokrov://renew/?code=";
 
 void AppendUint16(std::vector<std::uint8_t>* output, std::uint16_t value) {
   output->push_back(static_cast<std::uint8_t>(value & 0xFF));
@@ -53,8 +55,10 @@ bool IsValidMessage(const Message& message) {
 }  // namespace
 
 bool IsPokrovAcquisitionUri(const std::string& value) {
-  return IsBoundedAscii(value) &&
+  return IsBoundedAscii(value) && value.find('#') == std::string::npos &&
          (value.rfind(kAcquisitionPrefix, 0) == 0 ||
+          value.rfind(kRenewalPrefix, 0) == 0 ||
+          value.rfind(kRenewalRootPrefix, 0) == 0 ||
           value.rfind(kPairingPrefix, 0) == 0 ||
           value.rfind(kPairingRootPrefix, 0) == 0);
 }

@@ -1,14 +1,13 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
+import 'package:pokrov_app_shell/acquisition_links.dart';
 import 'package:pokrov_app_shell/app_shell.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
 
-import 'acquisition_links.dart';
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final acquisitionLinks = PokrovAndroidAcquisitionLinks();
+  final acquisitionLinks = PokrovAcquisitionLinks();
   final television = switch (await acquisitionLinks.televisionPlatform()) {
     'android_tv' => TelevisionPlatform.android,
     'google_tv' => TelevisionPlatform.google,

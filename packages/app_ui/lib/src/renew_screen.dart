@@ -4,120 +4,208 @@ import 'models.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
-/// «Продлить доступ»: term picker, one clear price card and an honest note
-/// that payment opens in the browser.
-class RenewScreen extends StatelessWidget {
-  const RenewScreen({super.key, required this.data, required this.onSelect, required this.onPay, required this.onBack, this.onIntroOffer, this.onActivationCode});
+/// The caller supplies plans in the customer's order of preference.
+class RenewScreen extends StatefulWidget {
+  const RenewScreen({
+    super.key,
+    required this.data,
+    required this.onSelect,
+    required this.onPay,
+    required this.onBack,
+    this.onIntroOffer,
+    this.onActivationCode,
+    this.onAnnualVisible,
+    this.onAsk,
+    this.details,
+    this.error = '',
+    this.payLabel = 'Перейти к оплате',
+    this.busy = false,
+  });
 
   final RenewViewData data;
   final ValueChanged<String> onSelect;
-  final VoidCallback onPay;
+  final VoidCallback? onPay;
   final VoidCallback onBack;
-  final VoidCallback? onIntroOffer;
-  final VoidCallback? onActivationCode;
+  final VoidCallback? onIntroOffer, onActivationCode, onAnnualVisible, onAsk;
+  final Widget? details;
+  final String error, payLabel;
+  final bool busy;
+
+  @override
+  State<RenewScreen> createState() => _RenewScreenState();
+}
+
+class _RenewScreenState extends State<RenewScreen> {
+  final _annual = GlobalKey();
+  final _viewport = GlobalKey();
+  bool expanded = false;
+
+  void _reportOffer() {
+    if (widget.onAnnualVisible == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+      final card = _annual.currentContext?.findRenderObject() as RenderBox?;
+      final window = _viewport.currentContext?.findRenderObject() as RenderBox?;
+      if (card == null || window == null || !card.hasSize || !window.hasSize) return;
+      final center = card.localToGlobal(card.size.center(Offset.zero), ancestor: window);
+      if ((Offset.zero & window.size).contains(center)) widget.onAnnualVisible?.call();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final data = widget.data;
     final plan = data.selected;
-    final index = data.plans.indexWhere((p) => p.id == data.selectedId);
+    final all = expanded || data.plans.indexWhere((p) => p.id == data.selectedId) >= 3;
+    final busy = widget.busy;
+    _reportOffer();
     return Scaffold(
       body: SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: SingleChildScrollView(child: Column(
+        child: Center(
+            child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                    child: NotificationListener<ScrollNotification>(
+                  onNotification: (event) {
+                    _reportOffer();
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    key: _viewport,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      BackCircle(onPressed: widget.onBack),
+                      const SizedBox(height: 12),
+                      Text(data.plans.any((p) => p.id == 'start_99') ? 'Выбери подписку' : 'Продлить доступ',
+                          style: pokrovTextStyle(context, PokrovText.title),
+                          textScaler: pokrovTitleScaler(context)),
+                      const SizedBox(height: 6),
+                      Text(data.current, style: pokrovTextStyle(context, PokrovText.body)),
+                      const SizedBox(height: 16),
+                      for (final option in all ? data.plans : data.plans.take(3))
+                        _PlanCard(
+                          key: option.id == '12_months' && widget.onAnnualVisible != null
+                              ? _annual
+                              : ValueKey(option.id),
+                          option: option,
+                          selected: option.id == data.selectedId,
+                          onTap: busy ? null : () => widget.onSelect(option.id),
+                        ),
+                      if (!all && data.plans.length > 3)
+                        Center(
+                            child: TextButton.icon(
+                          onPressed: busy ? null : () => setState(() => expanded = true),
+                          label: const Text('Все сроки'),
+                          icon: const Icon(Icons.expand_more_rounded),
+                        )),
+                      if (widget.onIntroOffer != null && data.introOffer.isNotEmpty)
+                        LinkButton(label: data.introOffer, onPressed: widget.onIntroOffer),
+                      if (widget.details != null) widget.details!,
+                      if (widget.onActivationCode != null)
+                        LinkButton(label: 'Есть код активации? Ввести', onPressed: widget.onActivationCode),
+                    ]),
+                  ),
+                )),
+                if (widget.error.isNotEmpty)
+                  Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child:
+                          Text(widget.error, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+                const SizedBox(height: 8),
+                PrimaryButton(
+                  label: busy
+                      ? 'Проверяем условия…'
+                      : plan == null
+                          ? 'Выбери тариф'
+                          : '${widget.payLabel} · ${plan.price}',
+                  onPressed: busy || plan == null ? null : widget.onPay,
+                ),
+                if (widget.onAsk != null)
+                  LinkButton(
+                      label: 'Попросить оплатить', onPressed: busy || plan == null ? null : widget.onAsk),
+              ],
+            ),
+          ),
+        )),
+      ),
+    );
+  }
+}
+
+class _PlanCard extends StatelessWidget {
+  const _PlanCard({super.key, required this.option, required this.selected, required this.onTap});
+
+  final PlanOption option;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = pokrovColor(context, PokrovColors.accent);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        inMutuallyExclusiveGroup: true,
+        child: Material(
+          color: pokrovColor(context, selected ? PokrovColors.accentWash : PokrovColors.surface),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(
+                  color: selected ? accent : pokrovColor(context, PokrovColors.line),
+                  width: selected ? 2 : 1)),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-              BackCircle(onPressed: onBack),
-              SizedBox(height: 12),
-              Text('Продлить доступ', style: pokrovTextStyle(context, PokrovText.title), textScaler: pokrovTitleScaler(context)),
-              Text(data.current, style: pokrovTextStyle(context, PokrovText.body)),
-              SizedBox(height: 16),
-              if (data.plans.isNotEmpty) LayoutBuilder(builder: (context, constraints) {
-                final scale = MediaQuery.textScalerOf(context);
-                var segmentWidth = 58.0;
-                for (final plan in data.plans) {
-                  final label = TextPainter(
-                    text: TextSpan(text: plan.short, style: const TextStyle(
-                      fontFamily: pokrovFontFamily, fontSize: 13, fontWeight: FontWeight.w700)),
-                    textDirection: Directionality.of(context), textScaler: scale,
-                    maxLines: 1,
-                  )..layout();
-                  if (label.width + 24 > segmentWidth) segmentWidth = label.width + 24;
-                  label.dispose();
-                }
-                return SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: (data.plans.length * segmentWidth).clamp(constraints.maxWidth, double.infinity),
-                    child: PokrovSegmented(
-                labels: [for (final p in data.plans) p.short],
-                index: index < 0 ? data.plans.length - 1 : index,
-                onChanged: (i) => onSelect(data.plans[i].id),
-                height: scale.scale(46),
-              )));
-              }),
-              SizedBox(height: 12),
-              if (plan != null) AnimatedSwitcher(
-                duration: PokrovMotion.quick,
-                transitionBuilder: (child, a) => FadeTransition(opacity: a, child: ScaleTransition(scale: Tween(begin: 0.97, end: 1.0).animate(a), child: child)),
-                child: Container(
-                  key: ValueKey(plan.id),
-                  width: double.infinity,
-                  padding: EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: pokrovColor(context, PokrovColors.surface),
-                    borderRadius: BorderRadius.circular(26),
-                    border: Border.all(color: pokrovColor(context, PokrovColors.accent), width: 2),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(child: Text(plan.title, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
-                          if (plan.saving.isNotEmpty)
-                            Container(
-                              padding: EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                              decoration: BoxDecoration(color: pokrovColor(context, PokrovColors.accentSoft), borderRadius: BorderRadius.circular(999)),
-                              child: Text(plan.saving, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: pokrovColor(context, PokrovColors.accentText))),
-                            ),
-                        ],
-                      ),
-                      SizedBox(height: 4),
-                      Text(plan.price, textScaler: pokrovTitleScaler(context), style: TextStyle(fontFamily: pokrovDisplayFontFamily, fontSize: 32, fontWeight: FontWeight.w700)),
-                      if (plan.perMonth.isNotEmpty) Text(plan.perMonth, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: pokrovColor(context, PokrovColors.accent))),
-                      SizedBox(height: 4),
-                    ],
-                  ),
-                ),
-              ),
-              if (onIntroOffer != null && data.introOffer.isNotEmpty) LinkButton(label: '${data.introOffer} ›', onPressed: onIntroOffer),
-              Container(
-                padding: EdgeInsets.all(14),
-                decoration: BoxDecoration(color: pokrovColor(context, PokrovColors.accentSoft), borderRadius: BorderRadius.circular(18)),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(Icons.info_outline_rounded, size: 18, color: pokrovColor(context, PokrovColors.accent)),
-                    SizedBox(width: 10),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Icon(selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+                        color: selected ? accent : pokrovColor(context, PokrovColors.faint), size: 23),
+                    const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        'Оплата откроется в браузере на защищённой странице. Подтверди там срок и вернись сюда — доступ обновится.',
-                        style: TextStyle(fontSize: 13, height: 1.45, color: pokrovColor(context, PokrovColors.accentText)),
-                      ),
-                    ),
-                  ],
-                ),
+                        child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                          Text(option.title, style: pokrovTextStyle(context, PokrovText.rowStrong)),
+                          Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                            if (option.originalPrice.isNotEmpty)
+                              Text(option.originalPrice,
+                                  style: pokrovTextStyle(context, PokrovText.body)
+                                      .copyWith(decoration: TextDecoration.lineThrough)),
+                            Text(option.price,
+                                textScaler: pokrovTitleScaler(context),
+                                style: pokrovTextStyle(context, PokrovText.heading).copyWith(fontSize: 18)),
+                          ]),
+                        ])),
+                  ]),
+                  const SizedBox(height: 6),
+                  if (option.short.isNotEmpty)
+                    Text(option.short, style: pokrovTextStyle(context, PokrovText.body)),
+                  Wrap(spacing: 12, runSpacing: 4, children: [
+                    if (option.perMonth.isNotEmpty)
+                      Text(option.perMonth,
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: accent)),
+                    if (option.saving.isNotEmpty)
+                      Text(option.saving,
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: accent)),
+                  ]),
+                  if (option.comparison.isNotEmpty)
+                    Text(option.comparison, style: pokrovTextStyle(context, PokrovText.caption)),
+                ],
               ),
-              ],
-              ))),
-              SizedBox(height: 16),
-              PrimaryButton(label: plan == null ? 'Перейти к оплате' : 'Перейти к оплате · ${plan.price}', onPressed: onPay, height: 58),
-              if (onActivationCode != null) Center(child: LinkButton(label: 'Есть код активации? Ввести', onPressed: onActivationCode)),
-            ],
+            ),
           ),
         ),
       ),

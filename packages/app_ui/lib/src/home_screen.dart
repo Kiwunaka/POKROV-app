@@ -22,6 +22,8 @@ class HomeScreen extends StatelessWidget {
     this.onEditTiles,
     this.onTip,
     this.onHelp,
+    this.onRepair,
+    this.trialReminder,
     this.desktop = false,
     this.dnsOnly = false,
     this.locations,
@@ -58,9 +60,20 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback? onEditTiles;
   final VoidCallback? onTip;
   final VoidCallback? onHelp;
+  final VoidCallback? onRepair;
+  final Widget? trialReminder;
   final Widget? connectionPath;
   final Widget? noticeBanner;
   final Widget? adSlot;
+
+  Widget? get _autoBypass => data.autoWhitelistEnabled == null ? null : CheckboxListTile(
+    key: const ValueKey('home-auto-whitelist'),
+    title: const Text('Автоматический обход'),
+    value: data.autoWhitelistEnabled,
+    onChanged: onAutoWhitelistChanged == null ? null : (value) => onAutoWhitelistChanged!(value!),
+    controlAffinity: ListTileControlAffinity.leading,
+    contentPadding: EdgeInsets.zero,
+  );
 
   String get _connectionStatus => switch (data.phase) {
     ConnectionPhase.on => dnsOnly ? 'SmartDNS включён' : 'VPN подключён',
@@ -86,20 +99,13 @@ class HomeScreen extends StatelessWidget {
           _Header(accessBadge: data.accessBadge, onAccess: onOpenAccess, onNotifications: onNotifications, unread: data.notificationsUnread),
           const SizedBox(height: 8),
           _MobileProtection(home: this),
+          if (_autoBypass case final toggle?) toggle,
+          if (trialReminder case final reminder?) reminder,
           if (pendingChanges != null) pendingChanges!,
           if (error && showErrorCard) _HomeProblem(home: this),
           if (statistics != null) statistics!,
           if (noticeBanner case final banner?) ...[const SizedBox(height: 8), banner],
           if (data.tiles.isNotEmpty || onEditTiles != null) _QuickActions(home: this),
-          if (data.autoWhitelistEnabled case final enabled?)
-            CheckboxListTile(
-              key: const ValueKey('home-auto-whitelist'),
-              title: const Text('Автоматический обход'),
-              value: enabled,
-              onChanged: onAutoWhitelistChanged == null ? null : (value) => onAutoWhitelistChanged!(value!),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-            ),
           if (connectionPath case final path?) ...[const SizedBox(height: 10), path],
           if (!error && data.tip != null && onTip != null) ...[
             const SizedBox(height: 12),
@@ -263,18 +269,18 @@ class _SmallButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 48,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
       child: TextButton(
         onPressed: onTap,
         style: TextButton.styleFrom(
           backgroundColor: pokrovColor(context, PokrovColors.surface),
           foregroundColor: pokrovColor(context, PokrovColors.ink),
-          padding: EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           textStyle: TextStyle(fontFamily: pokrovFontFamily, fontSize: 15, fontWeight: FontWeight.w700),
         ),
-        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        child: Text(label, textAlign: TextAlign.center),
       ),
     );
   }

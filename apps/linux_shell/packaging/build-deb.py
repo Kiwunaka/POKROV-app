@@ -122,7 +122,7 @@ def main():
         build_package(
             args, "pokrov", version, install_desktop,
             f"Depends: pokrov-cli (= {version}), libc6 (>= 2.39), libstdc++6, "
-            "libgtk-3-0t64, libsecret-1-0, polkitd\n"
+            "libgtk-3-0t64, libsecret-1-0, polkitd, desktop-file-utils\n"
             "Recommends: gnome-keyring, policykit-1-gnome\n"
             "Description: POKROV VPN desktop client\n"
             " Flutter desktop client for Ubuntu 24.04 amd64.\n",
