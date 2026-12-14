@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_secure_storage/test/test_flutter_secure_storage_platform.dart';
+import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pokrov_app_shell/app_shell.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
@@ -34,6 +36,11 @@ class _Fixture {
   int rejectRefreshCount = 0;
   int rewards = 0;
   int starts = 0;
+  String? firstProof;
+  bool interruptedTrial = false;
+  bool requireRecovery = false;
+  bool proofOutsideTrial = false;
+  bool proofReused = false;
   int refreshes = 0;
   final emailRequests = <String>[];
   final recoveryInstalls = <String>[];
@@ -91,6 +98,10 @@ class _Fixture {
   Future<void> handle(HttpRequest request) async {
     final body = await utf8.decoder.bind(request).join();
     final path = request.uri.path;
+    final proof = request.headers.value('X-POKROV-Bootstrap-Proof');
+    if (proof != null && (path != '/api/client/session/start-trial' || body.contains(proof))) {
+      proofOutsideTrial = true;
+    }
     final authorization =
         request.headers.value(HttpHeaders.authorizationHeader) ?? '';
     if (path == '/api/client/subscription') authorized.add(authorization);
@@ -115,6 +126,20 @@ class _Fixture {
       }}));
     } else if (path == '/api/client/session/start-trial') {
       starts += 1;
+      proofReused = firstProof != null && firstProof == proof;
+      firstProof ??= proof;
+      if (interruptedTrial && starts == 1) {
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        await socket.close();
+        return;
+      }
+      if (requireRecovery) {
+        request.response.statusCode = HttpStatus.conflict;
+        request.response.headers.set('X-POKROV-Auth-Error', 'device_recovery_required');
+        request.response.write('{}');
+        await request.response.close();
+        return;
+      }
       request.response.write(jsonEncode({
         'session': {
           'access_token': 'trial-access',
@@ -521,6 +546,67 @@ void main() {
     f.release.complete();
     expect((await f.fetch()).lane, 'paid');
     await f.expectState('A', 'trial-access');
+    expect(f.starts, 1);
+  });
+
+  test('an interrupted first start retries the same attempt once', () async {
+    final f = await _Fixture.create();
+    f.interruptedTrial = true;
+    f.release.complete();
+    final runtime = AppFirstRuntimeBootstrapper(
+      apiBaseUrl: 'http://127.0.0.1:${f.server.port}/',
+      supportDirectoryResolver: () async => f.directory,
+      sessionSecretStore: f.secrets,
+      deviceNameResolver: (_) async => 'Phone',
+      delayScheduler: (_) async {},
+    );
+    final info = await runtime.fetchClientSubscription(hostPlatform: HostPlatform.android);
+    expect(info.lane, 'paid');
+    expect(f.starts, 2);
+    expect(f.proofReused, isTrue);
+    expect(f.proofOutsideTrial, isFalse);
+  });
+
+  for (final host in HostPlatform.values) {
+    test('an interrupted ${host.name} setup resumes from protected storage after restart', () async {
+      final f = await _Fixture.create();
+      f.interruptedTrial = true;
+      f.release.complete();
+      final previous = FlutterSecureStoragePlatform.instance;
+      addTearDown(() => FlutterSecureStoragePlatform.instance = previous);
+      final entries = <String, String>{};
+      FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform(entries);
+      Future<ClientSubscriptionInfo> restart() => AppFirstRuntimeBootstrapper(
+        apiBaseUrl: 'http://127.0.0.1:${f.server.port}/',
+        supportDirectoryResolver: () async => f.directory,
+        deviceNameResolver: (_) async => 'Test device',
+        maxRequestAttempts: 1,
+      ).fetchClientSubscription(hostPlatform: host);
+      await expectLater(restart(), throwsA(isA<BootstrapFailure>()));
+      final proof = f.firstProof ?? '';
+      expect(proof.length, 43);
+      expect(entries.values.contains(proof), isTrue);
+      final file = File('${f.directory.path}/app-first-session-${host.name}.json');
+      expect((await file.readAsString()).contains(proof), isFalse);
+      expect((await restart()).lane, 'paid');
+      expect(f.proofReused, isTrue);
+      expect(f.proofOutsideTrial, isFalse);
+      expect(entries.values.any((value) => value.contains(proof)), isFalse);
+      expect((await file.readAsString()).contains(proof), isFalse);
+      expect((await restart()).lane, 'paid');
+      expect(f.starts, 2);
+    });
+  }
+
+  test('a previously registered installation prompts for account recovery', () async {
+    final f = await _Fixture.create();
+    f.requireRecovery = true;
+    f.release.complete();
+    await expectLater(f.fetch(), throwsA(isA<BootstrapFailure>()
+        .having((error) => error.code, 'code', 'device_recovery_required')
+        .having((error) => error.message, 'message', contains('Восстановить вход'))));
+    await f.expectState('', '');
+    expect(f.authorized, isEmpty);
     expect(f.starts, 1);
   });
 

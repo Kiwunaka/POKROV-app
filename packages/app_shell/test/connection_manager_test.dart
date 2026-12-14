@@ -722,6 +722,7 @@ class _CheckoutAccount extends _StartupAccountBootstrapper implements CheckoutCl
   CheckoutTicket? stored;
   String? selection;
   String? resumed;
+  Future<String> Function()? readPending;
   int invoices = 0;
   bool granted = false;
   bool awaitingConnection = false;
@@ -742,6 +743,7 @@ class _CheckoutAccount extends _StartupAccountBootstrapper implements CheckoutCl
   @override
   Future<String> resume({CheckoutTicket? ticket, String? ref}) async {
     resumed = ticket?.id;
+    if (ticket == null && readPending != null) return readPending!();
     return ticket == null ? '' : 'fixture';
   }
   @override
@@ -2646,6 +2648,63 @@ void main() {
     )));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('native checkout keeps the cancelled Android selection across a failed payment check', (tester) async {
+    final account = _CheckoutAccount()..selection = '1_month';
+    await checkoutShell(tester, account);
+    Future<void> tap(String text) async {
+      final item = find.text(text);
+      await tester.ensureVisible(item);
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.byKey(const ValueKey('nav-access')));
+    await tester.pumpAndSettle();
+    await tap('Выбрать тариф от 100 ₽');
+    await tap('100 ₽');
+    await tap('Выбрать оплату · 100 ₽');
+    await tap('Отменить оформление');
+    expect(account.selection, 'start_99');
+
+    account.readPending = () async => throw const BootstrapFailure('timeout', apiFailureKind: 'request_timeout');
+    await tap('Выбрать тариф от 100 ₽');
+    expect(find.textContaining('Не удалось связаться с POKROV'), findsOneWidget);
+    expect(find.byType(ui.RenewScreen), findsNothing);
+
+    final pending = Completer<String>();
+    account.readPending = () => pending.future;
+    await tester.tap(find.text('Повторить'));
+    await tester.pump();
+    expect(find.byType(ui.RenewScreen), findsNothing);
+    pending.complete('');
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрать оплату · 100 ₽'), findsOneWidget);
+    expect(account.stored, isNull);
+    expect(account.invoices, 0);
+    expect(account.opened, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('native checkout restores the saved plan once the catalog is available', (tester) async {
+    final account = _CheckoutAccount()
+      ..selection = '1_month'
+      ..subscriptionGate = (Completer<ClientSubscriptionInfo>()
+        ..complete(ClientSubscriptionInfo.fromJson({'lane': 'trialPremium', 'daysLeft': 5, 'plans': []})));
+    await checkoutShell(tester, account);
+    await tester.tap(find.byKey(const ValueKey('nav-access')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Выбрать тариф'));
+    await tester.pumpAndSettle();
+    expect(find.text('Тарифы временно недоступны'), findsOneWidget);
+    expect(find.textContaining('Условия изменились'), findsNothing);
+    account.subscriptionGate = null;
+    await tester.tap(find.text('Обновить'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрать оплату · 250 ₽'), findsOneWidget);
+    expect(account.invoices, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('native checkout selects a supported method and resumes just the issued Android order', (tester) async {
     final account = _CheckoutAccount();

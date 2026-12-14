@@ -446,7 +446,7 @@ packages:
       path: "../../packages/app_shell"
       relative: true
     source: path
-    version: "2.3.0"
+    version: "2.3.1"
   pokrov_app_ui:
     dependency: transitive
     description:

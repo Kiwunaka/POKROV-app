@@ -53,7 +53,7 @@ extension _CheckoutNavigation on _PokrovSeedShellState {
                   child: _TvViewport(child: screen))));
     } on Object {
       if (mounted && revision == _accountUiRevision && (!restore || _websiteRenewalCode != null)) {
-        showPokrovSnack(context, 'Не удалось открыть заказ. Обнови доступ и повтори.',
+        showPokrovSnack(context, 'Не удалось открыть оплату. Обнови доступ и повтори.',
             tone: PokrovSnackTone.danger);
       }
     } finally {
@@ -135,6 +135,7 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
   String get platform => shell._television?.id ?? shell.widget.appContext.hostPlatform.name;
   ClientSubscriptionInfo? get info => shell._subscriptionInfo;
   ClientSubscriptionPlan? get choice => plans.where((p) => p.id == selected).firstOrNull;
+  bool get plansReady => plans.isNotEmpty && plans.every((p) => p.amount > 0 && p.days > 0 && p.deviceLimit > 0);
   CheckoutDeviceChoice? get devices => selected == 'start_99' || tv ? info?.startDeviceChoice : null;
   final email = TextEditingController();
   Timer? timer;
@@ -185,6 +186,7 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
   }
 
   Future<void> _start() async {
+    var failedStep = 'Не удалось загрузить тарифы. Попробуй ещё раз.';
     try {
       if (info == null && ticket == null) await shell._refreshSubscriptionInfo();
       if (!current) return;
@@ -197,6 +199,9 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
       }
       if (widget.orderRef != null) ticket = null;
       if (!tv || widget.orderRef != null) {
+        failedStep = widget.orderRef == null
+            ? 'Не удалось проверить, есть ли незавершённые платежи. Повтори проверку.'
+            : 'Не удалось узнать статус заказа. Повтори проверку.';
         final pending = await client.resume(ref: widget.orderRef);
         if (!current) return;
         if (pending.isNotEmpty) {
@@ -211,14 +216,16 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
         if (devices != null && plans.any((p) => p.id == 'start_99')) {
           setState(() => step = _CheckoutStep.plans);
         } else {
+          failedStep = 'Не удалось получить QR-код. Попробуй ещё раз.';
           await _showQr(null);
         }
         return;
       }
+      failedStep = 'Не удалось восстановить выбор тарифа. Попробуй ещё раз.';
       final saved = widget.preferredPlan ?? await client.selected();
       if (!current) return;
       selected = saved == null || saved.isEmpty ? plans.firstOrNull?.id ?? '' : saved;
-      if (choice == null && saved != null) _noLongerAvailable(saved);
+      if (plansReady && choice == null && saved != null) _noLongerAvailable(saved);
       setState(() => step = _CheckoutStep.plans);
       if (widget.approval != null) {
         await _approve(widget.approval!);
@@ -230,12 +237,24 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
           }
         });
       }
-    } on Object {
-      if (current)
-        setState(() {
-          step = _CheckoutStep.error;
-          error = 'Не удалось проверить прошлую оплату. Проверь интернет и повтори.';
-        });
+    } on Object catch (failure) {
+      if (!current) return;
+      setState(() {
+        step = _CheckoutStep.error;
+        error = switch (failure) {
+          BootstrapFailure(code: 'session_changed' || 'login_required') =>
+            'Данные входа изменились. Открой раздел «Доступ» ещё раз.',
+          BootstrapFailure(apiFailureKind: 'request_tls' || 'origin_tls') =>
+            'Не удалось установить безопасное соединение с POKROV. Проверь дату и время на устройстве.',
+          BootstrapFailure(
+            apiFailureKind: 'request_socket' || 'request_timeout' || 'request_http' ||
+                'origin_socket' || 'origin_timeout' || 'origin_http',
+          ) ||
+          TimeoutException() || SocketException() =>
+            'Не удалось связаться с POKROV. Проверь подключение и повтори.',
+          _ => failedStep,
+        };
+      });
     }
   }
 
@@ -318,7 +337,7 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
     setState(() {
       annual = null;
       plans = _sortCheckoutPlans(info!.plans);
-      if (choice == null) _noLongerAvailable(selected);
+      if (plansReady && selected.isNotEmpty && choice == null) _noLongerAvailable(selected);
       keepDevice = null;
     });
   }
@@ -761,9 +780,9 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
     final welcome = plans.where((p) => p.id == 'start_99').firstOrNull;
     final month = plans.where((p) => p.id == '1_month').firstOrNull;
     final promoEndsAt = choice?.promoEndsAt;
-    if (plans.isEmpty || plans.any((p) => p.amount <= 0 || p.days <= 0 || p.deviceLimit <= 0)) {
-      return _panel('Не удалось получить тарифы', [
-        const Text('Проверь интернет и обнови список.'),
+    if (!plansReady) {
+      return _panel('Тарифы временно недоступны', [
+        const Text('Обнови список через минуту.'),
         ui.PrimaryButton(label: 'Обновить', onPressed: () => _run(_refreshPlans)),
       ]);
     }
@@ -1181,7 +1200,7 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
           _message('Вернись на сайт POKROV. Там проверь сумму и выбери способ оплаты.'),
           ui.PrimaryButton(label: 'Готово', onPressed: _back),
         ]),
-      _CheckoutStep.error => _panel('Проверка заказа', [
+      _CheckoutStep.error => _panel(widget.orderRef == null ? 'Оформление подписки' : 'Проверка заказа', [
           ui.PrimaryButton(
               label: 'Повторить',
               onPressed: () {

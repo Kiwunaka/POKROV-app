@@ -120,7 +120,7 @@ extension _ReminderActions on _PokrovSeedShellState {
     if (care == null) return false;
     final owner = _accountUiRevision;
     return await Navigator.of(context).push<bool>(MaterialPageRoute(
-          builder: (context) => _ReminderPreferences(
+          builder: (context) => ReminderPreferencesPage(
             care: care,
             trial: trial,
             prepareDevice: _prepareReminderDevice,
@@ -148,8 +148,9 @@ extension _ReminderActions on _PokrovSeedShellState {
   }
 }
 
-class _ReminderPreferences extends StatefulWidget {
-  const _ReminderPreferences({
+class ReminderPreferencesPage extends StatefulWidget {
+  const ReminderPreferencesPage({
+    super.key,
     required this.care,
     required this.trial,
     required this.prepareDevice,
@@ -161,17 +162,19 @@ class _ReminderPreferences extends StatefulWidget {
   final bool Function() current;
 
   @override
-  State<_ReminderPreferences> createState() => _ReminderPreferencesState();
+  State<ReminderPreferencesPage> createState() => _ReminderPreferencesState();
 }
 
-class _ReminderPreferencesState extends State<_ReminderPreferences> {
+class _ReminderPreferencesState extends State<ReminderPreferencesPage> {
   static const _topics = {
     'trial': 'За сутки до конца пробного доступа',
     'renewal': 'Пора продлить подписку',
     'checkout': 'Если я не закончил покупку',
-    'offers': 'Бонусы и подарки за возвращение',
-    'feedback': 'Короткие опросы о работе POKROV',
     'help': 'Помощь с первым подключением',
+  };
+  static const _regionalTopics = {
+    'offers': 'Бонусные предложения',
+    'feedback': 'Опросы о POKROV',
   };
   static const _names = {'app': 'Приложение', 'telegram': 'Telegram', 'email': 'Почта'};
   ClientReminders? _data;
@@ -204,8 +207,8 @@ class _ReminderPreferencesState extends State<_ReminderPreferences> {
           ...data.selected,
           if (widget.trial) ...['enabled', 'trial']
         };
-        _primary = data.channels.contains(data.primary) ? data.primary : '';
-        _backup = data.channels.contains(data.backup) ? data.backup : '';
+        _primary = data.availablePrimary;
+        _backup = data.availableBackup;
         _device = data.devices.containsKey(data.device) ? data.device : '';
         _useHere = _device.isNotEmpty && _device == data.thisDevice;
         _country = data.country;
@@ -219,47 +222,70 @@ class _ReminderPreferencesState extends State<_ReminderPreferences> {
 
   Future<void> _save() async {
     if (_busy || !widget.current()) return;
+    final data = _data!;
     final enabled = _selected.contains('enabled');
     final app = _primary == 'app' || _backup == 'app';
-    if (enabled && (_selected.contains('offers') || _selected.contains('feedback')) && _country.isEmpty) {
-      setState(() => _error = 'Для опросов и предложений укажи страну или выключи эти два пункта.');
-      return;
+    final countryChanged = _country != data.country;
+    final changes = <String, Object?>{
+      if (enabled != data.selected.contains('enabled')) 'enabled': enabled,
+      if (enabled)
+        for (final name in [..._topics.keys, ..._regionalTopics.keys])
+          if (_selected.contains(name) != data.selected.contains(name)) name: _selected.contains(name),
+      if (enabled && countryChanged) 'country': _country.isEmpty ? null : _country,
+    };
+    if (enabled) {
+      for (final entry in _regionalTopics.entries) {
+        if (_selected.contains(entry.key) &&
+            (countryChanged || !data.selected.contains(entry.key)) &&
+            !data.allows(entry.key, _country)) {
+          setState(() => _error = _country.isEmpty
+              ? 'Укажи страну или отключи «${entry.value}».'
+              : 'Чтобы сохранить страну, отключи «${entry.value}».');
+          return;
+        }
+      }
     }
-    if (enabled && (_primary.isEmpty || app && !_useHere && _device.isEmpty)) {
+    final deviceChanged = app &&
+        (_useHere ? data.thisDevice.isEmpty || data.thisDevice != data.device : _device != data.device);
+    final channelChanged = _primary != data.availablePrimary || _backup != data.availableBackup;
+    final needsDelivery = enabled && (changes.containsValue(true) || channelChanged || deviceChanged);
+    if (needsDelivery && (_primary.isEmpty || app && !_useHere && _device.isEmpty)) {
       setState(() => _error = _primary.isEmpty ? 'Выбери основной канал.' : 'Выбери одно устройство.');
       return;
     }
+    final prepareHere = enabled &&
+        app &&
+        _useHere &&
+        (deviceChanged || changes['enabled'] == true || (data.primary != 'app' && data.backup != 'app'));
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      if (enabled && app && _useHere && !await widget.prepareDevice()) {
+      if (prepareHere && !await widget.prepareDevice()) {
         if (mounted)
           setState(() => _error =
               'На этом устройстве уведомления недоступны. Разреши их в настройках телефона или выбери другой канал.');
         return;
       }
       if (!mounted || !widget.current()) return;
-      final here = enabled && app && _useHere ? await widget.care.reminders() : null;
+      final here = prepareHere ? await widget.care.reminders() : null;
       if (!mounted || !widget.current()) return;
       if (here != null && !here.devices.containsKey(here.thisDevice)) {
         setState(() => _error = 'Устройство не удалось подтвердить. Выбери другой канал или повтори.');
         return;
       }
-      final result = await widget.care.reminders({
-        'enabled': enabled,
-        'timezone': _localReminderZone(),
-        for (final name in _topics.keys) name: _selected.contains(name),
-        if (enabled) ...{
-          'primary': _primary,
-          'backup': _backup.isEmpty ? null : _backup,
-          if (app) 'device_id': here?.thisDevice ?? _device,
-          if (_country != _data?.country) 'country': _country.isEmpty ? null : _country,
-        },
-      });
+      if (enabled) {
+        if (_primary != data.availablePrimary) changes['primary'] = _primary;
+        if (_backup != data.availableBackup) changes['backup'] = _backup.isEmpty ? null : _backup;
+        if (deviceChanged) changes['device_id'] = here?.thisDevice ?? _device;
+        if (channelChanged || deviceChanged || changes['enabled'] == true || changes['trial'] == true) {
+          changes['timezone'] = _localReminderZone();
+        }
+      }
+      final result = changes.isEmpty ? data : await widget.care.reminders(changes);
       if (!mounted || !widget.current()) return;
-      if (enabled && !result.deliverable) {
+      if (needsDelivery && !result.deliverable) {
         setState(() => _error = 'Доставку пока не удалось подтвердить. Выбери другой канал.');
         return;
       }
@@ -279,18 +305,15 @@ class _ReminderPreferencesState extends State<_ReminderPreferences> {
     }
   }
 
-  Widget _toggle(String key, String title) => SwitchListTile(
+  Widget _toggle(String key, String title, {String? hint}) => SwitchListTile(
         value: _selected.contains(key),
+        contentPadding: EdgeInsets.zero,
         title: Text(title),
-        subtitle: (key == 'offers' || key == 'feedback') && (_data?.countries.isEmpty ?? true)
-            ? const Text('Сейчас недоступно')
-            : null,
-        onChanged: _busy ||
-                ((key == 'offers' || key == 'feedback') &&
-                    (_data?.countries.isEmpty ?? true) &&
-                    !_selected.contains(key))
+        subtitle: hint == null ? null : Text(hint),
+        onChanged: _busy
             ? null
             : (value) => setState(() {
+                  _error = null;
                   if (value) {
                     _selected.add(key);
                   } else {
@@ -298,6 +321,37 @@ class _ReminderPreferencesState extends State<_ReminderPreferences> {
                   }
                 }),
       );
+
+  List<Widget> _regionalSettings(ClientReminders data) {
+    final countries = data.countries;
+    final visible = _regionalTopics.entries.where(
+      (entry) => data.allows(entry.key, _country) || _selected.contains(entry.key),
+    );
+    if (countries.isEmpty && visible.isEmpty) return const [];
+    return [
+      const ui.SectionLabel('Предложения и опросы'),
+      if (countries.isNotEmpty) ...[
+        _choice('Страна проживания', _country, {
+          '': 'Не указана',
+          for (final code in {...countries, if (_country.isNotEmpty) _country})
+            code: code == 'KZ' ? 'Казахстан' : _locationCountryDisplayName(code, code),
+        }, (v) {
+          _country = v;
+          _error = null;
+        }),
+        if (_country.isEmpty) const Text('Выбери страну проживания, чтобы увидеть доступные темы.'),
+        if (_country.isNotEmpty && !countries.contains(_country))
+          const Text('Для выбранной страны сейчас нет доступных тем.'),
+      ],
+      if (visible.isNotEmpty)
+        ui.PokrovCard(
+            child: Column(children: [
+          for (final entry in visible)
+            _toggle(entry.key, entry.value,
+                hint: data.allows(entry.key, _country) ? null : 'Можно только отключить.'),
+        ])),
+    ];
+  }
 
   Widget _choice(String title, String value, Map<String, String> options, ValueChanged<String> change) =>
       Padding(
@@ -367,7 +421,11 @@ class _ReminderPreferencesState extends State<_ReminderPreferences> {
                       if (data != null) ...[
                         if (widget.trial)
                           const Text('Чтобы напомнить о конце пробного доступа, выбери доступный канал.'),
-                        ui.PokrovCard(child: _toggle('enabled', 'Получать напоминания')),
+                        ui.PokrovCard(
+                            child: _toggle('enabled', 'Получать напоминания',
+                                hint: !_selected.contains('enabled') && data.selected.contains('enabled')
+                                    ? 'При сохранении отключим все темы во всех каналах.'
+                                    : null)),
                         if (_selected.contains('enabled')) ...[
                           const ui.SectionLabel('Куда писать'),
                           _choice('Основной канал', _primary, {'': 'Выбери канал', ...channels}, (v) {
@@ -401,20 +459,7 @@ class _ReminderPreferencesState extends State<_ReminderPreferences> {
                               child: Column(children: [
                             for (final entry in _topics.entries) _toggle(entry.key, entry.value),
                           ])),
-                          if (_selected.contains('offers') || _selected.contains('feedback')) ...[
-                            const SizedBox(height: 14),
-                            _choice(
-                                'Страна проживания',
-                                _country,
-                                {
-                                  '': 'Не указана',
-                                  for (final code in {...data.countries, if (_country.isNotEmpty) _country})
-                                    code: _locationCountryDisplayName(code, code)
-                                },
-                                (v) => _country = v),
-                            const Text(
-                                'Опросы и предложения доступны в отдельных странах. Страна подключения VPN на выбор не влияет.'),
-                          ],
+                          ..._regionalSettings(data),
                           if (_selected.contains('trial') && data.confirmedTime != null)
                             Padding(
                                 padding: const EdgeInsets.only(top: 10),

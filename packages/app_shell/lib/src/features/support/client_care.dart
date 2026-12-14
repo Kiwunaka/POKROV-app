@@ -11,7 +11,11 @@ class ClientReminders {
           for (final device in (data['devices'] as List? ?? const []).whereType<Map>())
             _clientText(device['id']): _clientText(device['label']),
         },
-        countries = (data['countries'] as List? ?? const []).whereType<String>().toSet(),
+        topicCountries = {
+          for (final entry in _clientMap(data['topic_countries']).entries)
+            if (const {'offers', 'feedback'}.contains(entry.key))
+              entry.key: (entry.value as List? ?? const []).whereType<String>().toSet(),
+        },
         country = _clientText(data['country']),
         thisDevice = _clientText(data['this_device_id']),
         primary = _clientText(data['primary']),
@@ -23,8 +27,13 @@ class ClientReminders {
 
   final Set<String> selected;
   final Set<String> channels;
+  String get availablePrimary => channels.contains(primary) ? primary : '';
+  String get availableBackup => channels.contains(backup) ? backup : '';
   final Map<String, String> devices;
-  final Set<String> countries;
+  final Map<String, Set<String>> topicCountries;
+  Set<String> get countries => topicCountries.values.expand((codes) => codes).toSet();
+  bool allows(String topic, String residence) =>
+      residence.isNotEmpty && topicCountries[topic]?.contains(residence) == true;
   final String country;
   final String thisDevice;
   final String primary;

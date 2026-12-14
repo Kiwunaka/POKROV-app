@@ -447,7 +447,18 @@ Future<void> _writeAppFirstStateFileAtomically(
   }
 }
 
+const _bootstrapProofHeader = 'X-POKROV-Bootstrap-Proof';
+
+String _newBootstrapProof() {
+  final random = Random.secure();
+  final bytes = List<int>.generate(32, (_) => random.nextInt(256));
+  return base64Url.encode(bytes).replaceAll('=', '');
+}
+
 abstract interface class AppFirstSessionSecretStore {
+  Future<String> initialTrialProof(HostPlatform hostPlatform, String installId);
+  Future<void> clearInitialTrialProof(HostPlatform hostPlatform, String installId);
+
   Future<String?> readSessionToken({
     required HostPlatform hostPlatform,
     required String installId,
@@ -542,6 +553,25 @@ class FlutterSecureAppFirstSessionSecretStore
 
   final PokrovSecureStorage _storage;
 
+  String _proofKey(HostPlatform hostPlatform, String installId) =>
+      'pokrov.app_first.bootstrap.${hostPlatform.name}.${installId.trim()}';
+
+  @override
+  Future<String> initialTrialProof(HostPlatform hostPlatform, String installId) async {
+    final key = _proofKey(hostPlatform, installId);
+    final pending = await _storage.read(key: key);
+    if (pending != null && RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(pending)) {
+      return pending;
+    }
+    final proof = _newBootstrapProof();
+    await _storage.write(key: key, value: proof);
+    return proof;
+  }
+
+  @override
+  Future<void> clearInitialTrialProof(HostPlatform hostPlatform, String installId) =>
+      _storage.delete(key: _proofKey(hostPlatform, installId));
+
   String _key({
     required HostPlatform hostPlatform,
     required String installId,
@@ -632,6 +662,16 @@ class FlutterSecureAppFirstSessionSecretStore
 
 class MemoryAppFirstSessionSecretStore implements AppFirstSessionSecretStore {
   final Map<String, String> _values = <String, String>{};
+  final Map<String, String> _pendingTrials = <String, String>{};
+
+  @override
+  Future<String> initialTrialProof(HostPlatform hostPlatform, String installId) async =>
+      _pendingTrials.putIfAbsent(_key(hostPlatform, installId), _newBootstrapProof);
+
+  @override
+  Future<void> clearInitialTrialProof(HostPlatform hostPlatform, String installId) async {
+    _pendingTrials.remove(_key(hostPlatform, installId));
+  }
 
   String _key(HostPlatform hostPlatform, String installId) =>
       '${hostPlatform.name}:${installId.trim()}';
@@ -7380,25 +7420,42 @@ class AppFirstRuntimeBootstrapper
     }
     final effectiveState =
         latest != null && latest.installId == state.installId ? latest : state;
-    final response = await _requestJson(
-      method: 'POST',
-      path: '/api/client/session/start-trial',
-      client: client,
-      body: <String, Object?>{
-        'install_id': effectiveState.installId,
-        'device_name': await _deviceName(hostPlatform),
-        'platform': hostPlatform.name,
-        if (hostPlatform == HostPlatform.windows && !transportManifestEnabled) ...{
-          'prepare_awg31': true,
-          'prepare_hy2': true,
-        },
-        'os_version': _trim(Platform.operatingSystemVersion, 64),
-        'app_version': pokrovClientVersion,
-        'locale': _trim(Platform.localeName, 32),
-        'time_zone': _trim(DateTime.now().timeZoneName, 64),
-      },
-      hostPlatform: hostPlatform,
+    final file = await _stateFile(hostPlatform);
+    // Keep an interrupted attempt across restarts without writing any
+    // credential into the bootstrap JSON or using the public install ID as proof.
+    final proof = await _withAppFirstStateFileLock(
+      file,
+      () => _sessionSecretStore.initialTrialProof(hostPlatform, effectiveState.installId),
     );
+    final Map<String, dynamic> response;
+    try {
+      response = await _requestJson(
+        method: 'POST',
+        path: '/api/client/session/start-trial',
+        client: client,
+        headers: {_bootstrapProofHeader: proof},
+        requireHttps: !_loopbackHosts.contains(Uri.parse(apiBaseUrl).host),
+        body: <String, Object?>{
+          'install_id': effectiveState.installId,
+          'device_name': await _deviceName(hostPlatform),
+          'platform': hostPlatform.name,
+          if (hostPlatform == HostPlatform.windows && !transportManifestEnabled) ...{
+            'prepare_awg31': true,
+            'prepare_hy2': true,
+          },
+          'os_version': _trim(Platform.operatingSystemVersion, 64),
+          'app_version': pokrovClientVersion,
+          'locale': _trim(Platform.localeName, 32),
+          'time_zone': _trim(DateTime.now().timeZoneName, 64),
+        },
+        hostPlatform: hostPlatform,
+      );
+    } on BootstrapFailure catch (failure) {
+      if (failure.code == 'device_recovery_required') {
+        await _sessionSecretStore.clearInitialTrialProof(hostPlatform, effectiveState.installId);
+      }
+      rethrow;
+    }
 
     final session = _readMap(response['session']);
     final provisioning = _readMap(response['provisioning']);
@@ -7418,7 +7475,6 @@ class AppFirstRuntimeBootstrapper
     );
     final managedManifestPath = _readText(managedManifest['url']);
 
-    final file = await _stateFile(hostPlatform);
     return _withAppFirstStateFileLock(file, () async {
       final current = await _loadStateFromFile(hostPlatform, file);
       if (current != null && current.installId == effectiveState.installId &&
@@ -7448,6 +7504,7 @@ class AppFirstRuntimeBootstrapper
         canonicalAccountId: _readText(session['canonical_account_id'] ?? response['canonical_account_id']),
         installId: nextState.installId);
       await _persistStateToFile(hostPlatform: hostPlatform, file: file, state: nextState);
+      await _sessionSecretStore.clearInitialTrialProof(hostPlatform, effectiveState.installId);
       return nextState;
     });
   }
@@ -10678,12 +10735,14 @@ class AppFirstRuntimeBootstrapper
     }
     bool networkFailure(BootstrapFailure error) =>
         !const {HttpStatus.unauthorized, HttpStatus.forbidden}.contains(error.observedHttpStatus) &&
-        (error._proxyConnectFailure || const {
+        (error._proxyConnectFailure ||
+            (headers.containsKey(_bootstrapProofHeader) && error.apiFailureKind == 'request_http') || const {
           'origin_socket', 'origin_timeout', 'request_socket', 'request_timeout',
         }.contains(error.apiFailureKind));
     bool canRetry(BootstrapFailure error) => const {'origin_socket', 'origin_timeout'}
         .contains(error.apiFailureKind) ||
         (error._proxyConnectFailure && error.apiFailureKind == 'origin_http') ||
+        headers.containsKey(_bootstrapProofHeader) ||
         const {'GET', 'HEAD'}.contains(method.toUpperCase());
     Future<bool> prepareProxy() async {
       _managedRequestOwners[client]?.requireActive();
@@ -10758,8 +10817,9 @@ class AppFirstRuntimeBootstrapper
     }
     BootstrapFailure? lastFailure;
     final operation = '$method $path';
-    final retryable = allowRetries && method.trim().toUpperCase() == 'GET';
-    final attemptLimit = retryable ? maxRequestAttempts : 1;
+    final initialTrial = headers.containsKey(_bootstrapProofHeader);
+    final retryable = allowRetries && (method.trim().toUpperCase() == 'GET' || initialTrial);
+    final attemptLimit = !retryable ? 1 : initialTrial ? min(2, maxRequestAttempts) : maxRequestAttempts;
     final managedProfileRequest =
         method == 'GET' && path.split('?').first == _defaultManagedManifestPath;
     for (var attempt = 0; attempt < attemptLimit; attempt += 1) {
@@ -10782,7 +10842,9 @@ class AppFirstRuntimeBootstrapper
           method,
           requestUri,
         );
-        if (requireHttps) request.followRedirects = false;
+        if (requireHttps || initialTrial) {
+          request.followRedirects = false;
+        }
         request.headers.set(HttpHeaders.acceptHeader, 'application/json');
         request.headers.set(
           HttpHeaders.userAgentHeader,
@@ -11185,6 +11247,8 @@ class AppFirstRuntimeBootstrapper
         : const <String>['https://app.pokrov.space/'];
   }
 
+  static const _loopbackHosts = <String>{'127.0.0.1', '::1', 'localhost'};
+
   static bool _isTrustedApiFallback(Uri primary, Uri fallback) {
     final primaryHost = primary.host.toLowerCase();
     final fallbackHost = fallback.host.toLowerCase();
@@ -11199,13 +11263,12 @@ class AppFirstRuntimeBootstrapper
     if (ownedPair) {
       return true;
     }
-    const loopbackHosts = <String>{'127.0.0.1', '::1', 'localhost'};
     return primary.scheme == 'http' &&
         fallback.scheme == 'http' &&
         primary.path == '/' &&
         fallback.path == '/' &&
-        loopbackHosts.contains(primaryHost) &&
-        loopbackHosts.contains(fallbackHost);
+        _loopbackHosts.contains(primaryHost) &&
+        _loopbackHosts.contains(fallbackHost);
   }
 
   Future<List<int>> _readBoundedResponseBytes(
