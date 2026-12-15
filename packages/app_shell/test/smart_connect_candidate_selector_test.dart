@@ -134,6 +134,34 @@ void main() {
         candidates, countryOnly: false, catalog: _catalog(candidates)), [bridge, udp]);
   });
 
+  test('offline recovery reaches direct VPN when all bridge aliases fail', () async {
+    final current = _candidate(0, bridge: 'lampa');
+    final alias = _candidate(1, node: 'de2', bridge: 'rf2');
+    final cinema = _candidate(2, node: 'de3', bridge: 'mini');
+    final otherCountry = _candidate(3, node: 'ch', country: 'CH');
+    final direct = _candidate(4, node: 'de2');
+    final routes = [current, alias, cinema, otherCountry, direct];
+    final saved = SmartConnectCandidateSelector.cacheAlternatives(current, routes,
+        countryOnly: true, catalog: _catalog(routes));
+    expect(saved, [cinema, direct]);
+
+    // The local store can also contain old profiles for the same bridge.
+    final attempted = <TransportCandidate>[];
+    final result = await SmartConnectCandidateSelector().select(
+      catalog: _catalog([current, alias, ...saved, otherCountry]), network: 'offline',
+      preferredCountryCode: 'DE', platform: HostPlatform.windows,
+      recoveryCandidateRef: current.candidateRef, serialProbes: true,
+      cancelled: Completer<void>().future,
+      probe: (candidate, _, __) async {
+        attempted.add(candidate);
+        return candidate == direct ? _success(candidate)
+            : const SmartConnectCandidateProbeResult.failure('connect_failed');
+      },
+    );
+    expect(result.profileName, direct.candidateRef);
+    expect(attempted, [current, cinema, direct]);
+  });
+
   test('country Auto caches an independent bridge that survives recovery selection', () async {
     final selected = _candidate(0, node: 'de2', bridge: 'mini-xhttp');
     final otherCountry = _candidate(1, node: 'ch', country: 'CH', bridge: 'mini-xhttp');

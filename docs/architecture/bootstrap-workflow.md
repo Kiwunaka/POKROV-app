@@ -13,6 +13,8 @@ The shell restores [persisted state](persisted-state-contract.md), reads the ins
 
 The runtime package verifies and materializes a managed profile for the selected route mode. The profile can come from the authenticated backend or from the protected cache while ordinary access remains valid. Reevaluate entitlement, policy and catalog restrictions at reuse. Cached location display data cannot restore a connection. Service restrictions or revocation must settle on the affected runtime before another route can use it.
 
+For a bridge connection, the protected cache prioritizes an independent physical bridge and an ordinary direct VPN route when available. Recovery keeps a direct VPN option within its three probes if the first two options both require bridges. Manual country and protocol restrictions still apply.
+
 The native host accepts the prepared identity and owns the VPN service or installed privileged helper. Start, cancel, restart, stop and proof results are scoped to that identity. A stale callback or completed previous operation does not settle the current attempt. If route intent or uplink changes while connecting, invalidate the affected work. See the [host runtime contract](platform-privilege-runtime-contract.md).
 
 Use the runtime's owned egress check for the selected route before reporting a usable connection. Windows uses the longer carrier timeout for Slipstream's initial and periodic HTTPS checks. A resolved address, native process start or transport socket alone does not establish protection. A failed reserve or expired grant must not be presented as an active route.

@@ -30,10 +30,13 @@ class SmartConnectSelectionExhausted implements Exception {
 class SmartConnectCandidateSelector {
   static String? _bridgeHost(TransportCandidate candidate) => switch (candidate.bridgeId) {
     'mini' || 'mini-xhttp' => 'cinema',
-    'lampa' || 'rf2' || 'rf2-xhttp' || 'ru_spb' || 'ru_spb-xhttp' => 'lampa',
+    'lampa' || 'rf2' || 'rf2-xhttp' || 'rf2-awg-de2' || 'ru_spb' || 'ru_spb-xhttp' => 'lampa',
     'runode' => 'runode',
     _ => null,
   };
+
+  static bool _directVPN(TransportCandidate candidate) =>
+      candidate.bridgeId == null && candidate.warpMode == null && !candidate.usesWhitelistTransport;
 
   static TransportCandidate? _independentIngress(
       TransportCandidate selected, Iterable<TransportCandidate> candidates) {
@@ -41,10 +44,10 @@ class SmartConnectCandidateSelector {
     if (selectedHost == null) return null;
     final bridges = candidates.where((candidate) {
       final host = _bridgeHost(candidate);
-      return host != null && host != selectedHost;
+      return host != null && host != selectedHost &&
+          candidate.bridgeId != 'rf2-awg-de2' && candidate.warpMode == null;
     });
-    final direct = candidates.where((candidate) =>
-        candidate.bridgeId == null && candidate.warpMode == null);
+    final direct = candidates.where(_directVPN);
     bool anotherExit(TransportCandidate candidate) => candidate.nodeCode != selected.nodeCode;
     return bridges.where(anotherExit).firstOrNull ?? bridges.firstOrNull ??
         direct.where(anotherExit).firstOrNull ?? direct.firstOrNull;
@@ -74,10 +77,10 @@ class SmartConnectCandidateSelector {
     if (first != null) {
       alternatives.add(first);
       variants.add((first.protocol, first.transport, first.protection, first.bridgeId));
-      if (first == ingressReserve && first.bridgeId != null) {
-        // RAW/XHTTP aliases share an ingress. Keep a protocol reserve beside
-        // the independent bridge so recovery's UDP slot does not evict it.
-        final protocol = ordered.where((candidate) => candidate != first &&
+      if (selected.bridgeId != null && first.bridgeId != null) {
+        // A second bridge alone cannot recover when every bridge is down.
+        final protocol = ordered.where(_directVPN).firstOrNull ??
+            ordered.where((candidate) => candidate != first &&
             (candidate.protocol, candidate.transport, candidate.protection) !=
                 (selected.protocol, selected.transport, selected.protection)).firstOrNull;
         if (protocol != null) {
@@ -275,7 +278,12 @@ class SmartConnectCandidateSelector {
       final ingress = previous == null ? null : _independentIngress(previous, candidates);
       final alternate = ingress != null && ingress != candidates.first ? ingress : candidates[1];
       final attempts = [candidates.first, alternate];
-      final remaining = candidates.where((candidate) => !attempts.contains(candidate)).toList();
+      var remaining = candidates.where((candidate) => !attempts.contains(candidate)).toList();
+      // Spend the last slot on a direct VPN if both earlier choices depend on bridges.
+      if (attempts.every((candidate) => candidate.bridgeId != null)) {
+        final direct = remaining.where(_directVPN).toList();
+        if (direct.isNotEmpty) remaining = direct;
+      }
       attempts.add(remaining.first);
       final networks = attempts.map((candidate) => candidate.network).toSet();
       var reserve = networks.length == 1 ? remaining.skip(1).where((candidate) =>
