@@ -277,6 +277,19 @@ void main() {
       });
       await tester.pump();
       expect(tester.widget<SwitchListTile>(consent).value, isTrue);
+      if (platform == HostPlatform.android) {
+        await tester.tap(find.text('У меня уже есть доступ'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        const code = 'P-ABCD-EFGH-IJKL-MNOP';
+        service.startupReceipt.value = (code: code, delivered: false);
+        await tester.pump();
+        expect(find.textContaining('Поддержка пока его не видит'), findsOneWidget);
+        service.startupReceipt.value = (code: code, delivered: true);
+        await tester.pump();
+        expect(find.textContaining('Отчёт о входе доставлен'), findsOneWidget);
+        expect(find.text(code), findsOneWidget);
+      }
       await tester.pumpWidget(const SizedBox.shrink());
     }, skip: pokrovPrivateClient);
   }

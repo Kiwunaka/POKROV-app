@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pokrov_app_shell/app_first_runtime_bootstrap.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
@@ -10,6 +11,113 @@ import 'package:pokrov_observability_runtime/observability_runtime.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('startup failures keep their original network across login and retry without an identity', () async {
+    final previous = HttpOverrides.current;
+    HttpOverrides.global = null;
+    final directory = await Directory.systemTemp.createTemp('startup-diagnostics-');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var network = 'wifi';
+    messenger.setMockMethodCallHandler(channel, (call) async =>
+        call.method == 'runtimeEngine.candidateNetwork' ? {'network_class': network} : null);
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(channel, null);
+      HttpOverrides.global = previous;
+      await server.close(force: true);
+      await directory.delete(recursive: true);
+    });
+    const platform = HostPlatform.windows;
+    final reports = <Map<String, dynamic>>[];
+    var accepted = false;
+    var activationCalls = 0;
+    final deliveryFailed = Completer<void>();
+    unawaited(() async {
+      await for (final request in server) {
+        final body = await utf8.decoder.bind(request).join();
+        request.response.headers.contentType = ContentType.json;
+        switch (request.uri.path) {
+          case '/api/auth/email/otp/start':
+            request.response.statusCode = 503;
+            request.response.write('{"message":"private-fixture"}');
+          case '/api/client/session/start-trial':
+            if (++activationCalls == 1) {
+              request.response.statusCode = 503;
+              request.response.write('{}');
+            } else {
+              request.response.write(jsonEncode({'session': {'session_token': 'fixture', 'account_id': 'qa-account'},
+                'provisioning': {'status': 'ready', 'sync_ok': true}}));
+            }
+          case '/api/redeem':
+            request.response.write('{"ok":true,"kind":"promo","result":{}}');
+          case '/api/public/diagnostics/startup':
+            expect(request.headers.value(HttpHeaders.authorizationHeader), isNull);
+            expect(request.headers.value(HttpHeaders.cookieHeader), isNull);
+            expect(request.uri.query, isEmpty);
+            reports.add(jsonDecode(body) as Map<String, dynamic>);
+            request.response.statusCode = accepted ? 200 : 503;
+            request.response.write(accepted ? '{"ok":true}' : '{}');
+            if (!deliveryFailed.isCompleted) deliveryFailed.complete();
+          default:
+            request.response.statusCode = 404;
+        }
+        await request.response.close();
+      }
+    }());
+    final secrets = MemoryAppFirstSessionSecretStore();
+    AppFirstRuntimeBootstrapper restart() => AppFirstRuntimeBootstrapper(
+      sessionSecretStore: secrets,
+      apiBaseUrl: 'http://127.0.0.1:${server.port}/', supportDirectoryResolver: () async => directory,
+      delayScheduler: (_) async {},
+    );
+    final first = restart();
+    Future<void> failedLogin(AppFirstRuntimeBootstrapper app) => expectLater(
+        app.requestEmailLoginCode(hostPlatform: platform, email: 'private-fixture@example.invalid'),
+        throwsA(isA<BootstrapFailure>()));
+    await failedLogin(first);
+    expect(first.connectionDiagnostics.startupReceipt.value, isNull);
+    await first.connectionDiagnostics.setEnabled(platform, true);
+    await failedLogin(first);
+    await deliveryFailed.future.timeout(const Duration(seconds: 4));
+    final initial = reports.single;
+    expect(initial['operation'], 'email_start');
+    expect(initial['network_class'], 'wifi');
+    expect(initial['outcome'], 'failed');
+    expect(first.connectionDiagnostics.startupReceipt.value?.delivered, isFalse);
+    network = 'cellular';
+    accepted = true;
+    final resumed = restart();
+    await resumed.connectionDiagnostics.enabled(platform);
+    await resumed.redeemCode(hostPlatform: platform, code: 'fixture-code');
+    await resumed.connectionDiagnostics.start(platform, null);
+    final until = DateTime.now().add(const Duration(seconds: 4));
+    while (resumed.connectionDiagnostics.startupReceipt.value?.delivered != true &&
+        DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(reports, hasLength(3));
+    expect(reports[1], initial);
+    expect(reports.last, containsPair('outcome', 'recovered'));
+    expect(reports.last['cause'], 'server');
+    expect(reports.last['attempts'], 2);
+    expect(reports.last['network_class'], 'cellular');
+    expect(reports.last['code'], isNot(initial['code']));
+    expect(jsonEncode(reports), isNot(matches('private-fixture|qa-account|install_id|session|device_id|email@')));
+    accepted = false;
+    await failedLogin(resumed);
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (reports.length == 3 && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(reports, hasLength(4));
+    await resumed.connectionDiagnostics.setEnabled(platform, false);
+    expect(resumed.connectionDiagnostics.startupReceipt.value, isNull);
+    final stored = File('${directory.path}/connection-diagnostics-startup-windows.json');
+    expect(jsonDecode(await stored.readAsString())['pending'], isEmpty);
+    await resumed.connectionDiagnostics.setEnabled(platform, true);
+    expect(jsonDecode(await stored.readAsString())['pending'], isEmpty);
+  });
 
   test('detailed diagnostics retry after restart and opt-out clears pending reports', () async {
     final previousOverrides = HttpOverrides.current;
@@ -127,6 +235,33 @@ void main() {
     await disabled.start(platform, null);
     await fresh.reportRuntimeStats(hostPlatform: platform, runtimePhase: 'app_opened', connected: false);
     expect(reports.map((report) => report['runtime_phase']), ['app_opened']);
+    accepts = false;
+    for (final number in [4, 5]) {
+      final attempt = disabled.beginAttempt(platform, number)!;
+      attempt.enter(ConnectionDiagnosticStage.profile);
+      if (number == 5) {
+        attempt.recordCandidate('de', 'vless_reality',
+            const SmartConnectCandidateProbeResult.failure('timeout', duration: Duration(milliseconds: 20)));
+        attempt.enter(ConnectionDiagnosticStage.routeSwitch);
+      }
+      attempt.enter(ConnectionDiagnosticStage.core);
+      await attempt.finish('verified', node: 'nl', egressDurationMs: 120);
+      final rows = pending().where((row) => row['attempt_number'] == number);
+      final result = rows.singleWhere((row) => row['runtime_phase'] == 'connect_diagnostic');
+      final steps = result['connection_diagnostic']['steps'] as List;
+      expect(steps.last, containsPair('stage', 'egress'));
+      expect(result['selected_node_code'], 'nl');
+      final points = rows.where((row) => row['runtime_phase'] == 'connect_trace')
+          .expand((row) => (row['connection_trace']['points'] as List).cast<Map>()).toList();
+      if (number == 4) {
+        expect(steps, hasLength(1));
+        expect(points.single['outcome'], 'started');
+      } else {
+        expect(steps.map((step) => step['stage']), contains('route_switch'));
+        expect(points.singleWhere((point) => point['kind'] == 'candidate')['passed'], isFalse);
+      }
+    }
+    await disabled.setEnabled(platform, false);
   });
 
   test('account-action diagnostics survive the real runtime stats outbox', () async {

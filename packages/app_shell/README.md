@@ -25,6 +25,11 @@ Entrypoints and behavior:
   detailed-only setting leaves reporting disabled. Revocation clears pending
   runtime and release-health reports. Local connection checks and manual
   support exports remain available.
+- Pre-login failures and recovered retries use a separate queue and a random
+  support code. A new session never authenticates these deliveries. The
+  recovery and diagnostics screens distinguish pending reports from those
+  acknowledged by the API. Normal verified attempts keep a start marker and
+  the final egress proof. Failed and recovered attempts retain ordered steps.
 - an authenticated, existing-session-only release-health baseline reader for
   the exact current build. Diagnostics keeps the response in memory, accepts
   only closed weekly sample/failure bands, hides comparison below the privacy

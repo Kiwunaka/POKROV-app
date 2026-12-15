@@ -9,6 +9,7 @@ import 'package:cryptography/cryptography.dart'
     show AesGcm, Hkdf, Hmac, KeyPairType, SecretBox, SecretKey, Sha256, SimpleKeyPair, SimplePublicKey, X25519;
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
@@ -53,6 +54,7 @@ part 'src/connection/offline_invitation_bootstrap.dart';
 part 'src/features/rewards/rewards_data.dart';
 part 'src/observability/runtime_stats_outbox.dart';
 part 'src/observability/connection_diagnostics.dart';
+part 'src/observability/startup_diagnostics.dart';
 part 'src/features/support/client_care.dart';
 part 'src/features/support/support_outbox.dart';
 part 'src/features/onboarding/device_link_client.dart';
@@ -10734,13 +10736,15 @@ class AppFirstRuntimeBootstrapper
     void Function(String, int?)? onProgress, Future<void> Function(Duration)? waitForRetry,
     void Function(int, String?)? onResponse,
   }) async {
+    final startup = bearerToken.isEmpty && method == 'POST'
+        ? connectionDiagnostics._startup.begin(hostPlatform, path) : null;
     Future<Map<String, dynamic>> request({required bool retries}) => _requestJsonDirect(
       method: method, path: path, hostPlatform: hostPlatform, client: client,
       bearerToken: bearerToken, body: body, headers: headers, rawBody: rawBody,
       rawContentType: rawContentType, requestTimeoutOverride: requestTimeoutOverride,
       maximumResponseBytes: maximumResponseBytes, allowRetries: retries,
       responseDecoder: responseDecoder, requireHttps: requireHttps,
-      onProgress: onProgress, waitForRetry: waitForRetry, onResponse: onResponse);
+      onProgress: onProgress, waitForRetry: waitForRetry, onResponse: onResponse, startup: startup);
     final board = _mtsApiBootstrap.boardUrl;
     final key = _mtsApiBootstrap.publicKey;
     final eligible = hostPlatform == HostPlatform.android && path.startsWith('/api/') &&
@@ -10774,35 +10778,40 @@ class AppFirstRuntimeBootstrapper
       useProxy(port);
       return true;
     }
-    final proxyFirst = eligible && _preferApiProxy;
-    final usingProxy = proxyFirst && await prepareProxy();
-    final proxyUnavailable = proxyFirst && !usingProxy;
-    if (proxyUnavailable) _preferApiProxy = false;
-    if (eligible && !usingProxy) client.findProxy = (_) => 'DIRECT';
-    try {
-      return await request(retries: eligible ? false : allowRetries);
-    } on BootstrapFailure catch (error) {
-      if (!eligible || !networkFailure(error)) rethrow;
-      if (usingProxy) {
-        _preferApiProxy = false;
-        if (!canRetry(error)) rethrow;
-        _managedRequestOwners[client]?.requireActive();
-        client.findProxy = (_) => 'DIRECT';
-        return request(retries: false);
-      }
-      if (proxyUnavailable || !canRetry(error) || !await prepareProxy()) rethrow;
+    Future<Map<String, dynamic>> send() async {
+      final proxyFirst = eligible && _preferApiProxy;
+      final usingProxy = proxyFirst && await prepareProxy();
+      final proxyUnavailable = proxyFirst && !usingProxy;
+      if (proxyUnavailable) _preferApiProxy = false;
+      if (eligible && !usingProxy) client.findProxy = (_) => 'DIRECT';
       try {
-        final response = await request(retries: false);
-        _preferApiProxy = true;
-        return response;
-      } on BootstrapFailure catch (proxyError) {
-        if (networkFailure(proxyError)) _preferApiProxy = false;
-        rethrow;
+        return await request(retries: eligible ? false : allowRetries);
+      } on BootstrapFailure catch (error) {
+        if (!eligible || !networkFailure(error)) rethrow;
+        startup?.retry(error);
+        if (usingProxy) {
+          _preferApiProxy = false;
+          if (!canRetry(error)) rethrow;
+          _managedRequestOwners[client]?.requireActive();
+          client.findProxy = (_) => 'DIRECT';
+          return request(retries: false);
+        }
+        if (proxyUnavailable || !canRetry(error) || !await prepareProxy()) rethrow;
+        try {
+          final response = await request(retries: false);
+          _preferApiProxy = true;
+          return response;
+        } on BootstrapFailure catch (proxyError) {
+          if (networkFailure(proxyError)) _preferApiProxy = false;
+          rethrow;
+        }
       }
     }
+    return startup == null ? send() : startup.track(send);
   }
 
   Future<Map<String, dynamic>> _requestJsonDirect({
+    _StartupAttempt? startup,
     required String method,
     required String path,
     required HostPlatform hostPlatform,
@@ -10843,6 +10852,7 @@ class AppFirstRuntimeBootstrapper
       int? observedHttpStatus;
       String? requestId;
       try {
+        startup?.started();
         onProgress?.call('api_origin', null);
         final selectedBaseUrl = await _resolveApiBaseUrl(
           client: client,
@@ -10960,6 +10970,7 @@ class AppFirstRuntimeBootstrapper
             throw failure;
           }
           lastFailure = failure;
+          startup?.retry(failure);
           onProgress?.call('http_retry', null);
           await (waitForRetry ?? _delayScheduler)(_retryDelayForAttempt(attempt));
           continue;
@@ -11067,6 +11078,7 @@ class AppFirstRuntimeBootstrapper
         rethrow;
       }
 
+      startup?.retry(lastFailure);
       onProgress?.call('http_retry', null);
       await (waitForRetry ?? _delayScheduler)(_retryDelayForAttempt(attempt));
     }

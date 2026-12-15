@@ -7,9 +7,10 @@ import 'widgets.dart';
 /// «Для поддержки»: a human summary, four plain checks, the masked support
 /// code and one send button. Raw evidence stays behind [onTechnical].
 class DiagnosticsScreen extends StatelessWidget {
-  const DiagnosticsScreen({super.key, required this.data, required this.onBack, required this.onSend, this.onCopyCode, this.onTechnical, this.onRefresh});
+  const DiagnosticsScreen({super.key, required this.data, required this.onBack, required this.onSend, this.onCopyCode, this.onTechnical, this.onRefresh, this.startupNotice});
 
   final DiagnosticsViewData data;
+  final Widget? startupNotice;
   final VoidCallback onBack;
   final VoidCallback? onSend;
   final VoidCallback? onCopyCode;
@@ -80,6 +81,7 @@ class DiagnosticsScreen extends StatelessWidget {
               ),
             ),
             SizedBox(height: 12),
+            if (startupNotice != null) startupNotice!,
             if (data.supportCode.isNotEmpty) PokrovCard(
               padding: EdgeInsets.all(16),
               child: Row(

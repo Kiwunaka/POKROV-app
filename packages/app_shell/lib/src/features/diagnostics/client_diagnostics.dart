@@ -1211,6 +1211,7 @@ String _maskedSupportCode(String code) {
 class PokrovDiagnosticsScreen extends StatefulWidget {
   const PokrovDiagnosticsScreen({
     required this.initialReport,
+    this.startupNotice,
     required this.onRefresh,
     required this.onOpenProtection,
     required this.onOpenSupport,
@@ -1229,6 +1230,7 @@ class PokrovDiagnosticsScreen extends StatefulWidget {
   });
 
   final PokrovDiagnosticsReport initialReport;
+  final Widget? startupNotice;
   final Future<PokrovDiagnosticsReport> Function() onRefresh;
   final Future<ClientReleaseHealthBaseline> Function()? onReleaseHealthRefresh;
   final VoidCallback onOpenProtection;
@@ -1572,6 +1574,7 @@ class _PokrovDiagnosticsScreenState extends State<PokrovDiagnosticsScreen> {
     final maskedCode = _maskedSupportCode(_report.supportCode);
     return ui.DiagnosticsScreen(
       key: const ValueKey('diagnostics-screen'),
+      startupNotice: widget.startupNotice,
       data: ui.DiagnosticsViewData(
         headline: headline,
         body: _deliveryError ?? _refreshError ?? (_sending ? 'Отправляем отчёт…'

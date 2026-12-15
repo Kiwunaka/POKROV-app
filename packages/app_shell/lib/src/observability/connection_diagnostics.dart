@@ -46,6 +46,7 @@ final class ConnectionDiagnosticAttempt {
   Timer? _traceTimer;
   Object? _lastRuntime;
   int _traceCount = 0;
+  bool _needsDetail = false;
   int _routeCount = 0;
   ConnectionDiagnosticStage? _stage;
   ConnectionDiagnosticStage? _lastStage;
@@ -173,27 +174,24 @@ final class ConnectionDiagnosticAttempt {
       _owner._preferenceRevision == _preferenceRevision;
 
   void _tracePoint(Map<String, Object?> point) {
-    if (!_canTrace || _traceCount >= 64 || _traceClock.elapsed.inHours >= 24)
-      return;
+    if (!_canTrace || _traceClock.elapsed.inHours >= 24) return;
+    if (point['passed'] == false || point['error_code'] != null ||
+        point['stage'] == 'route_switch' || point['outcome'] == 'failed' ||
+        (point['kind'] == 'bound_probe' && point['outcome'] != 'pass')) {
+      _needsDetail = true;
+    }
+    if (_traceCount >= 64) return;
     final item = {
       ...point,
       'at_ms': _traceClock.elapsedMilliseconds,
       'sequence': _traceCount + 1
     };
-    if (_trace.length == 8 ||
-        utf8
-                .encode(jsonEncode({
-                  'points': [..._trace, item]
-                }))
-                .length >
-            2600) {
-      unawaited(_flushTrace());
-    }
     _trace.add(item);
     _traceCount++;
+    // Keep the live start marker. A clean success needs only the egress proof.
     if (_traceCount == 1) {
       unawaited(_flushTrace());
-    } else {
+    } else if (_needsDetail) {
       _traceTimer ??=
           Timer(const Duration(seconds: 3), () => unawaited(_flushTrace()));
     }
@@ -202,16 +200,21 @@ final class ConnectionDiagnosticAttempt {
   Future<void> _flushTrace() async {
     _traceTimer?.cancel();
     _traceTimer = null;
-    if (_trace.isEmpty) return;
     final points = _trace.toList();
     _trace.clear();
-    if (!_canTrace) return;
-    await _owner._queue(_platform, _binding,
-        phase: 'connect_trace',
-        detail: {
-          'connection_trace': {'points': points}
-        },
-        attempt: number);
+    for (var start = 0; start < points.length;) {
+      if (!_canTrace) return;
+      var end = min(start + 8, points.length);
+      while (end > start + 1 &&
+          utf8.encode(jsonEncode({'points': points.sublist(start, end)})).length > 2600) {
+        end--;
+      }
+      await _owner._queue(_platform, _binding,
+          phase: 'connect_trace',
+          detail: {'connection_trace': {'points': points.sublist(start, end)}},
+          attempt: number);
+      start = end;
+    }
   }
 
   void confirmPermission() {
@@ -248,6 +251,8 @@ final class ConnectionDiagnosticAttempt {
             ? egressDurationMs
             : null);
     _finished = true;
+    final brief = outcome == 'verified' && !_needsDetail;
+    if (brief) _trace.clear();
     final traceDelivery = _flushTrace();
     if (!_canTrace) return;
     unawaited(_owner._rememberStage(_platform, _binding, number, _lastStage,
@@ -257,7 +262,7 @@ final class ConnectionDiagnosticAttempt {
       _binding,
       phase: 'connect_diagnostic',
       detail: {
-        'connection_diagnostic': {'outcome': outcome, 'steps': _steps}
+        'connection_diagnostic': {'outcome': outcome, 'steps': brief ? [_steps.last] : _steps}
       },
       attempt: number,
       network: network,
@@ -272,6 +277,8 @@ final class AppFirstConnectionDiagnostics {
   AppFirstConnectionDiagnostics._(this._owner);
 
   final AppFirstRuntimeBootstrapper _owner;
+  late final _StartupDiagnostics _startup = _StartupDiagnostics(this);
+  ValueNotifier<StartupReceipt?> get startupReceipt => _startup.latest;
   static const _native = MethodChannel('space.pokrov/runtime_engine');
   bool? _enabled;
   bool get collecting => _enabled == true;
@@ -326,6 +333,7 @@ final class AppFirstConnectionDiagnostics {
     _owner._runtimeProbeReports.clear();
     _owner._lastNetworkContextAt = null;
     _releaseHealth?.setCollectionStart(null);
+    _startup.stop();
     final setting = await _file(platform, 'setting');
     await _withAppFirstStateFileLock(setting, () async {
       if (revision != _preferenceRevision) return;
@@ -340,6 +348,7 @@ final class AppFirstConnectionDiagnostics {
         }
       });
       await _owner._runtimeStatsOutbox.clearDiagnostics(platform);
+      await _startup.clear(platform);
       if (enabled && revision == _preferenceRevision) {
         await save();
         if (revision != _preferenceRevision) return;
@@ -358,6 +367,7 @@ final class AppFirstConnectionDiagnostics {
   Future<void> start(
       HostPlatform platform, PreviousExitReport? dartExit) async {
     if (!supports(platform) || !await enabled(platform)) return;
+    _startup.flush(platform);
     if (_starting != null) return _starting;
     final pending = _start(platform, dartExit);
     _starting = pending;

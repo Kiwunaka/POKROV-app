@@ -343,6 +343,7 @@ class _FirstLaunchGate extends StatelessWidget {
                         maxWidth: 560,
                       ),
                       child: _FirstLaunchRestoreScreen(
+                              diagnostics: diagnostics,
                               codeController: restoreCodeController,
                               busy: busy,
                               onBack: onBack,
@@ -455,7 +456,8 @@ class _ConnectionDiagnosticsChoiceState extends State<_ConnectionDiagnosticsChoi
       ),
       Text(
         'Отправлять версию приложения, тип сети, этапы подключения и ошибки. '
-        'После входа привязываем отчёты к аккаунту и устройству. По IP определяем оператора и примерный город. '
+        'До входа отчёты не связаны с аккаунтом. После входа привязываем новые отчёты к аккаунту и устройству. '
+        'По IP определяем оператора и примерный город. '
         'Историю сайтов не собираем.',
         style: TextStyle(fontSize: 13, height: 1.4, color: color),
       ),
@@ -528,8 +530,45 @@ bool _looksLikeDevicePairingCode(String value) {
   return RegExp(r'^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$').hasMatch(normalized);
 }
 
+class _StartupReportNotice extends StatelessWidget {
+  const _StartupReportNotice(this.service);
+  final AppFirstConnectionDiagnostics? service;
+
+  @override
+  Widget build(BuildContext context) {
+    final receipt = service?.startupReceipt;
+    if (receipt == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<StartupReceipt?>(
+      valueListenable: receipt,
+      builder: (context, report, _) {
+        if (report == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: ui.PokrovCard(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(report.delivered
+                  ? 'Отчёт о входе доставлен. Назови этот код поддержке.'
+                  : 'Отчёт о входе ждёт отправки. Поддержка пока его не видит. Попробуем снова автоматически.'),
+              TextButton.icon(
+                icon: const Icon(Icons.copy_rounded, size: 18),
+                label: Text(report.code, semanticsLabel: 'Скопировать код отчёта о входе ${report.code}'),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: report.code));
+                  if (context.mounted) showPokrovSnack(context, 'Код отчёта скопирован.');
+                },
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _FirstLaunchRestoreScreen extends StatelessWidget {
   const _FirstLaunchRestoreScreen({
+    required this.diagnostics,
     required this.codeController,
     required this.busy,
     required this.onBack,
@@ -543,6 +582,7 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
     required this.onGuestHelp,
   });
 
+  final AppFirstConnectionDiagnostics? diagnostics;
   final TextEditingController codeController;
   final bool busy;
   final VoidCallback onBack;
@@ -704,6 +744,7 @@ class _FirstLaunchRestoreScreen extends StatelessWidget {
                 icon: const Icon(Icons.web_outlined),
                 label: const Text('Открыть кабинет'),
               ),
+              _StartupReportNotice(diagnostics),
               TextButton.icon(
                 onPressed: busy ? null : onGuestHelp,
                 icon: const Icon(Icons.chat_bubble_outline_rounded),

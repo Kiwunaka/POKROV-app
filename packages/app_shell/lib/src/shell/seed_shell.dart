@@ -3607,6 +3607,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
               listenable: _supportModeController,
               builder: (context, child) => PokrovDiagnosticsScreen(
                 initialReport: _buildDiagnosticsReport(),
+                startupNotice: _StartupReportNotice(_detailedConnectionDiagnostics),
                 onStartFirstProviderQa: _connectionManager.firstProviderQaAdmissionId == null ? null : () async {
                   final id = _connectionManager.firstProviderQaAdmissionId;
                   if (id == null) throw const RoutingCatalogFailure('smart_access_qa_unavailable');
