@@ -281,11 +281,17 @@ class ManagedProfileCacheInputs {
     return selected;
   }
 
-  bool matchesRoute(TransportCandidate row, TransportCandidate? manual) {
+  ManagedProfileCacheInputs forReboot(TransportCandidate target) => ManagedProfileCacheInputs(
+    hostPlatform: hostPlatform, routeMode: routeMode, selectedApps: selectedApps, temporary: true,
+    preferredCountryCode: target.countryCode,
+    preferredCandidateRef: preferredNodeCode.isEmpty && preferredCandidateRef.isEmpty ? '' : target.candidateRef,
+  );
+
+  bool matchesRoute(TransportCandidate row, TransportCandidate? manual, {bool allowCountryChange = false}) {
     if (!usesSelectedWhitelistProfile(row, preferredCandidateRef)) return false;
     if (manual != null) {
       if (row.candidateRef == manual.candidateRef) return true;
-      return row.warpMode == null && row.countryCode == manual.countryCode &&
+      return row.warpMode == null && (allowCountryChange || row.countryCode == manual.countryCode) &&
           row.profileRef == manual.profileRef && row.protocol == manual.protocol &&
           row.transport == manual.transport && row.protection == manual.protection &&
           row.flow == manual.flow && row.network == manual.network &&
@@ -335,7 +341,7 @@ class ManagedProfileCacheInputs {
   }
 }
 
-typedef ExitReview = ({int switchAfter, ManagedProfilePayload? profile});
+typedef ExitReview = ({int switchAfter, String rebootCountry, ManagedProfilePayload? profile});
 typedef ExitRecoveryGrant = ({
   RuntimeProfileGrant access,
   Future<ExitReview?> Function(String source, String country, Future<void> cancelled) review,
@@ -3804,7 +3810,7 @@ class AppFirstRuntimeBootstrapper
         }
       }
 
-      if (!candidateOnly && rememberManifest) {
+      if (!candidateOnly && rememberManifest && !inputs.temporary) {
         await _persistStateToFile(hostPlatform: inputs.hostPlatform, file: file, state: current.copyWith(
           profileRevision: selected.revision,
           managedManifestPath: primary.manifest.managedManifestPath,
@@ -5948,13 +5954,16 @@ class AppFirstRuntimeBootstrapper
   // the only writer of rotating credentials.
   void _rememberResolvedProfiles(ManagedProfileCacheInputs inputs, _StoredBootstrapState state,
       _ManagedManifestEnvelope manifest, int cacheGeneration, Set<RuntimeTransportFeature> runtimeFeatures,
-      String? coreRelease) {
+      String? coreRelease, {bool reboot = false}) {
     for (final material in {manifest.payload, ...manifest.payload.candidateMaterials.values}) {
+      final target = material.materialCandidate;
+      if (reboot && target == null) continue;
+      final selection = reboot ? inputs.forReboot(target!) : inputs;
       _resolvedProfileCache[material] = (
         state: state, manifest: _ManagedManifestEnvelope(payload: material,
             response: manifest.response, profileRevision: manifest.profileRevision,
             managedManifestPath: manifest.managedManifestPath, verifiedAt: manifest.verifiedAt),
-        binding: inputs.binding(state.accountId, state.installId),
+        binding: selection.binding(state.accountId, state.installId),
         generation: cacheGeneration,
         runtimeFeatures: Set.unmodifiable(runtimeFeatures), coreRelease: coreRelease,
       );
@@ -5988,8 +5997,11 @@ class AppFirstRuntimeBootstrapper
           responseDecoder: (text) => status == 200 ? _readMap(jsonDecode(text)) : {});
       requests.requireActive();
       if (status == 204) return null;
-      if (status == 202) return (switchAfter: 30, profile: null);
+      if (status == 202) return (switchAfter: 30, rebootCountry: '', profile: null);
       final notice = _readMap(response['exit_continuity']);
+      final reboot = notice['reboot_country'] ?? '';
+      if (reboot is! String || reboot.isNotEmpty &&
+          (!RegExp(r'^[A-Z]{2}$').hasMatch(reboot) || country.isNotEmpty && reboot != country)) return null;
       final wait = notice['switch_after_seconds'];
       final remaining = notice['remaining_seconds'];
       final access = _readMap(response['access']);
@@ -6003,11 +6015,11 @@ class AppFirstRuntimeBootstrapper
       }
       final manifest = await _decodeManagedManifestResponse(response, state: state, hostPlatform: platform,
           routeMode: inputs.routeMode, selectedApps: inputs.selectedApps, normalizedPreferredNode: '',
-          preferredVariantId: 'direct', preferredCountryCode: country, path: _defaultManagedManifestPath,
+          preferredVariantId: 'direct', preferredCountryCode: reboot.isEmpty ? country : '', path: _defaultManagedManifestPath,
           verifiedAt: now, client: client, runtimeFeatures: features, coreRelease: coreRelease);
       requests.requireActive();
-      _rememberResolvedProfiles(inputs, state, manifest, generation, features, coreRelease);
-      return (switchAfter: wait, profile: manifest.payload);
+      _rememberResolvedProfiles(inputs, state, manifest, generation, features, coreRelease, reboot: reboot.isNotEmpty);
+      return (switchAfter: wait, rebootCountry: reboot, profile: manifest.payload);
     } finally {
       timer.cancel();
       requests.close(client);

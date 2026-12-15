@@ -279,6 +279,7 @@ class _ContinuityBootstrapper extends _CachedBootstrapper implements ExitContinu
   final confirmed = Completer<void>();
   final reply = Completer<ExitReview?>();
   late ExitReview initial;
+  ManagedProfileCacheInputs? temporary;
   final cached = <String>[];
 
   @override
@@ -300,6 +301,7 @@ class _ContinuityBootstrapper extends _CachedBootstrapper implements ExitContinu
   Future<void> cacheResolvedManagedProfile(ManagedProfileCacheInputs inputs, ManagedProfilePayload payload,
       {Future<void>? cancelled, bool candidateOnly = false}) async {
     if (candidateOnly) cached.add(payload.materialCandidateRef);
+    if (inputs.temporary) temporary = inputs;
   }
 }
 
@@ -1668,6 +1670,7 @@ ConnectionManager _manager(
   _ExperienceStore? experienceStore,
   PokrovWifiProbe? currentWifiProbe,
   PokrovForegroundConnectPolicy? foregroundConnectPolicy,
+  List<String>? notices,
   Future<bool> Function()? authorizeAndroid,
   PokrovClientObservability? observability,
   AccountSessionCoordinator? accountSessionCoordinator,
@@ -1693,7 +1696,7 @@ ConnectionManager _manager(
       authorizeAndroidConnect: authorizeAndroid ?? (() async => true),
       windowsTunnelAuthorizer: authorizeWindows,
       refreshSubscription: () async => true,
-      onNotice: (_, __) {},
+      onNotice: (text, _) => notices?.add(text),
     );
 
 PokrovWifiNetworkStatus _foregroundWifi(_Runtime runtime, {String? name = 'Cafe',
@@ -4788,7 +4791,7 @@ void main() {
       final materials = await cache.loadCachedManagedCandidateProfiles(inputs,
           candidateRefs: {reserve.candidateRef, foreign.candidateRef});
       final row = materials[reserve.candidateRef]!;
-      cache.initial = (switchAfter: preparing ? 180 : 0, profile: row.copyWith(candidateMaterials: materials));
+      cache.initial = (rebootCountry: '', switchAfter: preparing ? 180 : 0, profile: row.copyWith(candidateMaterials: materials));
       manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
           preferredCountryCode: country, firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.fullTunnel), const {});
       await manager.connect();
@@ -4809,7 +4812,7 @@ void main() {
       if (scenario == 'stop') await manager.disconnect();
       cache.reply.complete(switch (scenario) {
         'restored' => null,
-        'changed' => (switchAfter: 0, profile: row.copyWith(candidateMaterials: {
+        'changed' => (rebootCountry: '', switchAfter: 0, profile: row.copyWith(candidateMaterials: {
           reserve.candidateRef: row.copyWith(configPayload: '{}'),
         })),
         _ => cache.initial,
@@ -4902,6 +4905,46 @@ void main() {
       await manager.disconnect();
     }
   });
+
+  for (final cancelled in [false, true]) {
+    test('sole exit reboot keeps the protocol and original country, cancelled=$cancelled', () async {
+      final original = germanRoute('es', 0, country: 'ES');
+      final other = germanRoute('nl', 2, country: 'NL');
+      final incompatible = germanRoute('de', 1, profile: 'other');
+      final cache = _ContinuityBootstrapper()..alreadyProven = true;
+      final runtime = _RecoveryRuntime(hostPlatform: HostPlatform.android)
+        ..supportsCandidates = true..profileDigest = 'a' * 64;
+      final notices = <String>[];
+      final preferences = _ExperienceStore()..saved = const PokrovClientExperienceState.empty().copyWith(
+          preferredCountryCode: 'ES', firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.fullTunnel);
+      final manager = _manager(runtime, cache, notices: notices, experienceStore: preferences);
+      addTearDown(manager.dispose);
+      cache.cachedCatalog = TransportCandidateCatalog(revision: 'cached', selectedCandidateRef: original.candidateRef,
+          candidates: [original, incompatible, other]);
+      final materials = await cache.loadCachedManagedCandidateProfiles(
+          ManagedProfileCacheInputs(hostPlatform: runtime.hostPlatform, routeMode: RouteMode.fullTunnel),
+          candidateRefs: {incompatible.candidateRef, other.candidateRef});
+      final profile = materials[other.candidateRef]!.copyWith(candidateMaterials: materials);
+      cache.initial = (rebootCountry: 'ES', switchAfter: 0, profile: profile);
+      manager.restoreConnectionPreferences(preferences.saved, const {});
+      await manager.connect();
+      await cache.confirmed.future.timeout(const Duration(seconds: 2));
+      expect(cache.requested, [('es', 'ES'), ('es', 'ES')]);
+      expect(runtime.probedPayloads.last.materialCandidateRef, other.candidateRef);
+      expect(cache.temporary, isNull);
+      cache.reply.complete(cancelled ? (rebootCountry: '', switchAfter: 0, profile: profile) : cache.initial);
+      await Future<void>.delayed(Duration.zero);
+      expect(runtime.handoffCalls, cancelled ? 0 : 1);
+      expect(manager.materialCandidate?.nodeCode, cancelled ? 'es' : 'nl');
+      expect(cache.temporary?.preferredCountryCode, cancelled ? isNull : 'NL');
+      expect(notices.any((text) => text.contains('через Нидерланды')), !cancelled);
+      expect(preferences.saved.preferredCountryCode, 'ES');
+      await manager.disconnect();
+      await manager.connect();
+      expect(manager.materialCandidate?.nodeCode, 'es');
+      await manager.disconnect();
+    });
+  }
 
   for (final reboot in [false, true]) {
     test('temporary country change needs a tap unless the sole exit is rebooting ($reboot)', () async {

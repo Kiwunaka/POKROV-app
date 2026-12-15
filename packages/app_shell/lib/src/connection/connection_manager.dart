@@ -4133,6 +4133,7 @@ class ConnectionManager extends ChangeNotifier {
     bool offline = false,
     bool recoveryOnly = false,
     Future<void> Function()? confirmReserve,
+    ManagedProfileCacheInputs? rebootInputs,
     int? ownerGeneration,
     String? localSmartAccessState,
     bool? physicalIpv6Available,
@@ -4203,7 +4204,7 @@ class ConnectionManager extends ChangeNotifier {
         operation: 'managed_profile',
       );
     }
-    final connectionPreference = _managedProfileCacheInputs;
+    final connectionPreference = rebootInputs ?? _managedProfileCacheInputs;
     final requestedPreferred = connectionPreference.preferredNodeCode.trim().toLowerCase();
     final requestedVariant = requestedPreferred.isEmpty
         ? 'direct'
@@ -4226,7 +4227,7 @@ class ConnectionManager extends ChangeNotifier {
           mode: helperWarpPolicy.transport == WarpRuntimeTransport.psiphon
               ? 'proxy_over_warp' : selectedWarpMode ?? displayWarpPolicy.mode,
           userConsented: warpRuntimeAttemptEnabled),
-      quickSettingsEligible: !payload.outageProbeOnly && _temporaryRoute == null &&
+      quickSettingsEligible: !payload.outageProbeOnly && !connectionPreference.temporary &&
           _appContext.hostPlatform == HostPlatform.android &&
            (payload.materialCandidate?.usesWhitelistTransport != true || connectionPreference.whitelist.isNotEmpty) &&
           localSmartAccessState == null &&
@@ -4588,7 +4589,7 @@ class ConnectionManager extends ChangeNotifier {
         if (localSmartAccessState == null) _freeProfileAccess = payload.freeProfileAccess;
         _warpRuntimeConsent = warpConsentStillValid;
         _smartConnectProfile = payload.smartConnect;
-        if (_temporaryRoute == null) _preferredNodeCode = requestedPreferred;
+        if (!connectionPreference.temporary) _preferredNodeCode = requestedPreferred;
         _resolvedProfileNodeCode = payload.transportCatalog != null ? resolvedAutomatic
             : requestedPreferred.isNotEmpty ? requestedPreferred : resolvedAutomatic;
         _resolvedProfileVariantId =
@@ -6279,14 +6280,15 @@ class ConnectionManager extends ChangeNotifier {
 
   Iterable<domain.TransportCandidate> _eligibleResumeCandidates(ManagedProfileCacheInputs inputs,
       domain.TransportCandidate selected, TransportCandidateCatalog catalog,
-      RuntimeCandidateNetwork? network) {
+      RuntimeCandidateNetwork? network, {bool reboot = false}) {
     final excluded = _activeAutomaticNodeExclusions();
-    final manual = inputs.manualRoute(catalog, proven: selected);
+    final manual = reboot ? selected : inputs.manualRoute(catalog, proven: selected);
     return catalog.candidates.where((candidate) =>
-        candidate.candidateRef != selected.candidateRef && inputs.matchesRoute(candidate, manual) && candidate.warpMode == null &&
+        candidate.candidateRef != selected.candidateRef &&
+        inputs.matchesRoute(candidate, manual, allowCountryChange: reboot) && candidate.warpMode == null &&
         !candidate.usesWhitelistTransport && (network?.ipv6Available != false || candidate.family != 'ipv6') &&
-        (inputs.preferredCountryCode.isEmpty ||
-            candidate.nodeCountryCode(catalog.candidates) == inputs.preferredCountryCode) &&
+        (reboot ? candidate.countryCode != selected.countryCode && candidate.countryCode != 'ZZ' :
+            inputs.preferredCountryCode.isEmpty || candidate.nodeCountryCode(catalog.candidates) == inputs.preferredCountryCode) &&
         (candidate.nodeCode == inputs.preferredNodeCode || !excluded.contains(candidate.nodeCode)));
   }
 
@@ -6781,6 +6783,7 @@ class ConnectionManager extends ChangeNotifier {
       {int? ownerGeneration, bool confirmedFailure = false, bool preferCachedProfile = false,
       bool pinnedProfileFailed = false,
       _ResumeReserve? resumeReserve,
+      ManagedProfileCacheInputs? rebootInputs,
       ({ManagedProfilePayload profile, RuntimeCandidateNetwork network, bool fresh})? verifiedReserve,
       ({CatalogDomainPolicy policy, String digest})? smartAccessFallback}) async {
     final engine = _runtimeEngine;
@@ -6938,7 +6941,7 @@ class ConnectionManager extends ChangeNotifier {
       var triedBypass = false;
       final reserve = activation == 0 ? resumeReserve : null;
       if (activation == 0 && verifiedReserve != null) {
-        payload = await _prepareManagedProfile(verifiedReserve.profile, offline: true,
+        payload = await _prepareManagedProfile(verifiedReserve.profile, offline: true, rebootInputs: rebootInputs,
             ownerGeneration: generation, suppressWarpRuntime: true, confirmReserve: () async {
           final latest = await (engine as RuntimeCandidateProbing).readCandidateNetwork()
               .timeout(_candidateWorkTimeout);
@@ -7133,7 +7136,15 @@ class ConnectionManager extends ChangeNotifier {
       if (!usedCachedProfile && !profileInputsChanged) _cachedProfileFallbackGate.markFreshProfileStaged();
       final tryNext = !profileInputsChanged && activation < 2 && current.hasCoreEgressProbeFailure &&
           _transportCatalog != null && _candidateRef != null;
+      final moved = activation == 0 && !profileInputsChanged && current.isCleanlyHealthy &&
+          rebootInputs != null && verifiedReserve != null &&
+          (current.activeDisplayNodeCode == null || current.activeDisplayNodeCode == prepared.materialCandidate?.nodeCode);
       _update(() {
+        if (moved) {
+          final country = rebootInputs.preferredCountryCode;
+          _temporaryRoute = _RouteAlternative(country, rebootInputs.preferredCandidateRef, _throughCountry(country, country), '');
+          cacheInputs = rebootInputs;
+        }
         _runtimeSnapshot = current;
         _stagedCacheInputs = prepared.materialCandidate?.usesWhitelistTransport == true &&
                 cacheInputs.whitelist.isEmpty
@@ -7168,6 +7179,7 @@ class ConnectionManager extends ChangeNotifier {
       if (current.isCleanlyHealthy) {
         _protectedHandoffActive = false;
         _finalizeProvenConnection(current);
+        if (moved) _notify('Сервер перезагружается. До отключения VPN вы подключены через ${_temporaryRoute!.target}.');
       }
       if (!tryNext) {
         if (!current.isCleanlyHealthy) {

@@ -39,17 +39,17 @@ class _ExitContinuity {
     unawaited(_check());
   }
 
-  Iterable<ManagedProfilePayload> _alternatives(ManagedProfilePayload profile, RuntimeCandidateNetwork network) sync* {
+  Iterable<ManagedProfilePayload> _alternatives(ManagedProfilePayload profile, RuntimeCandidateNetwork network, bool reboot) sync* {
     final catalog = profile.transportCatalog;
     if (catalog == null) return;
     final materials = profile.candidateMaterials;
-    final eligible = owner._eligibleResumeCandidates(inputs, selected, catalog, network)
+    final eligible = owner._eligibleResumeCandidates(inputs, selected, catalog, network, reboot: reboot)
         .where((row) => row.nodeCode != selected.nodeCode && materials.containsKey(row.candidateRef)).toList();
     // An isolated exit is still working. Preserve its country, protocol and
     // ingress before considering the diverse reserves used after a failure.
-    final equivalent = eligible.where((row) => inputs.matchesRoute(row, selected)).toList()
+    final equivalent = eligible.where((row) => inputs.matchesRoute(row, selected, allowCountryChange: reboot)).toList()
       ..sort((a, b) => a.priority.compareTo(b.priority));
-    for (final row in {...equivalent, ...inputs.reserves(selected, eligible, catalog, proven: selected)}) {
+    for (final row in {...equivalent, if (!reboot) ...inputs.reserves(selected, eligible, catalog, proven: selected)}) {
       final material = materials[row.candidateRef]!;
       if (material.freeProfileAccess?.accessState == grant.access.accessState &&
           material.materialCandidate?.nodeCode == row.nodeCode) yield material;
@@ -72,11 +72,14 @@ class _ExitContinuity {
         return;
       }
       if (!ready || notice.profile == null) return;
+      final reboot = notice.rebootCountry.isNotEmpty;
+      if (reboot && (notice.rebootCountry != (selected.countryCode == 'XB' ? 'DE' : selected.countryCode) ||
+          selected.usesWhitelistTransport || selected.warpMode != null || inputs.whitelist.isNotEmpty)) return;
       final network = await probing.readCandidateNetwork().timeout(owner._candidateWorkTimeout);
       final context = network.contextRef;
       if (!ready || context == null || context.isEmpty || network.selectionKey == null ||
           network.networkAvailable == false || network.captivePortal == true) return;
-      for (final material in _alternatives(notice.profile!, network)) {
+      for (final material in _alternatives(notice.profile!, network, reboot)) {
         if (!ready) return;
         final check = await owner._probeManagedCandidate(probing, material, context: context,
             cancelled: pending.future, timeout: const Duration(seconds: 4), generation: generation,
@@ -87,14 +90,19 @@ class _ExitContinuity {
         if (notice.switchAfter == 0) {
           final latest = await read();
           if (!ready || latest == null || latest.switchAfter != 0 || latest.profile == null) return;
-          final verified = _alternatives(latest.profile!, network).where((row) =>
+          if (latest.rebootCountry != notice.rebootCountry) return;
+          final verified = _alternatives(latest.profile!, network, reboot).where((row) =>
               row.materialCandidateRef == material.materialCandidateRef && row.resolvedNodeCode == material.resolvedNodeCode &&
               row.configPayload == material.configPayload).firstOrNull;
           if (verified == null) return;
           replacement = verified;
         }
         final cache = owner._bootstrapper as CachedManagedProfileBootstrapper;
-        await cache.cacheResolvedManagedProfile(inputs, replacement, candidateOnly: true, cancelled: pending.future);
+        final temporary = reboot ? inputs.forReboot(replacement.materialCandidate!) : null;
+        if (!reboot || notice.switchAfter == 0) {
+          await cache.cacheResolvedManagedProfile(temporary ?? inputs, replacement,
+              candidateOnly: !reboot, cancelled: pending.future);
+        }
         if (!ready) return;
         if (notice.switchAfter > 0) {
           delay = notice.switchAfter.clamp(15, 300);
@@ -109,7 +117,7 @@ class _ExitContinuity {
           if (!ready) return;
           close();
           await owner._recoverCandidateConnection(observed, selected.candidateRef,
-              verifiedReserve: (profile: replacement, network: latestNetwork, fresh: true));
+              rebootInputs: temporary, verifiedReserve: (profile: replacement, network: latestNetwork, fresh: true));
         }, automatic: true, connectBudget: true);
         return;
       }
