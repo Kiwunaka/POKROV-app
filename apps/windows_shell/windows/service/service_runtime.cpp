@@ -1377,6 +1377,7 @@ RuntimeResult RuntimeHost::Initialize() {
   local_dpi_ready_ = kWindowsCatalogTrustEnabled && transition_guard_ != nullptr &&
       core_->WindowsLocalDpiAdmissionVersion() == 1 && local_dpi_executor_->AssetsReady();
   telegram_ws_ready_ = kWindowsCatalogTrustEnabled && core_->TelegramWSAdmissionVersion() == 1;
+  probe_core_.store(core_.get());
   return Snapshot();
 }
 

@@ -1,6 +1,7 @@
 #ifndef POKROV_SERVICE_SERVICE_RUNTIME_H_
 #define POKROV_SERVICE_SERVICE_RUNTIME_H_
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -195,8 +196,9 @@ class RuntimeHost {
       const CheckInterruption& qa_interrupted = {});
   RuntimeResult ReadSmartAccessRestrictions();
   RuntimeResult ReadSmartAccessLeases(const std::string& profile_digest);
-  // Available after Initialize; probes never read/write the TUN lifecycle state.
-  CoreRuntime* CandidateProbeCore() { return initialized_ ? core_.get() : nullptr; }
+  // Publish only after initialization and recovery. The host owns the same
+  // Core until all dispatcher workers have joined. Probes use isolated instances.
+  CoreRuntime* CandidateProbeCore() const { return probe_core_.load(); }
   CoreRuntime* RunningTrafficCore() {
     return phase_ == Phase::kRunning && !TransitionGuardArmed() ? core_.get() : nullptr;
   }
@@ -246,6 +248,7 @@ class RuntimeHost {
                           std::uint64_t deadline_tick = 0);
 
   std::unique_ptr<CoreRuntime> core_;
+  std::atomic<CoreRuntime*> probe_core_{nullptr};
   std::unique_ptr<WindowsLocalDpiExecutor> local_dpi_executor_;
   std::unique_ptr<WindowsLocalDpiPreparation> local_dpi_preparation_;
   std::string local_dpi_profile_digest_;

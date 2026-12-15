@@ -891,11 +891,7 @@ RuntimeResult RuntimeDispatcher::ProbeCandidate(const Frame& frame, HANDLE stop_
       rows.erase(std::remove(rows.begin(), rows.end(), operation), rows.end());
     }
   } retire{this, operation};
-  CoreRuntime* core = nullptr;
-  {
-    std::lock_guard<std::mutex> execution(execution_lock_);
-    core = runtime_->CandidateProbeCore();
-  }
+  auto* core = runtime_->CandidateProbeCore();
   if (core == nullptr) return failed("unavailable");
   const auto network = candidate_network_();
   if (!network || network->network.reference != request->network_context_ref) return failed("network_changed");

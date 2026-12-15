@@ -386,7 +386,9 @@ int main(int argc, char** argv) {
     auto* observed = core.get();
     auto recovery = std::make_unique<Recovery>();
     auto* network_mutations = recovery.get();
-    RuntimeHost runtime(std::move(core), nullptr, std::move(recovery), root.wstring(), false);
+    auto probe = std::make_unique<HealthProbe>();
+    auto* health = probe.get();
+    RuntimeHost runtime(std::move(core), std::move(probe), std::move(recovery), root.wstring(), false);
     const auto initialized = runtime.Initialize();
     if (initialized.status != Status::kOk) {
       std::cerr << "runtime initialization failed: " << initialized.body << '\n';
@@ -466,6 +468,44 @@ int main(int argc, char** argv) {
     Expect(observed->active == 0 && observed->starts == 0 && observed->stops == 0 && observed->invalid == 0 &&
                network_mutations->mutations == 0 && runtime.Snapshot().body == before,
            "isolated probe changed TUN state or failed to close");
+
+    // Start one probe first, hold the tunnel in egress verification, then
+    // start a second probe. Neither side may wait for the other to finish.
+    const std::string profile = "0\n{}";
+    const auto command = [&](Command kind, const std::string& body = "") {
+      Frame frame{};
+      frame.command = kind;
+      frame.body = body;
+      return dispatcher.Execute(frame, stop, ::GetTickCount64() + 6000, nullptr);
+    };
+    Expect(command(Command::kStageProfile, profile).status == Status::kOk, "could not stage test tunnel");
+    observed->release = false;
+    health->mode = 1;
+    const auto start_probe = [&](int i) {
+      workers[i] = std::thread([&, i] {
+        results[i] = dispatcher.Execute(frames[i], stop, ::GetTickCount64() + 6000, nullptr);
+      });
+      const auto limit = ::GetTickCount64() + 1200;
+      while (observed->active < i + 1 && ::GetTickCount64() < limit) ::Sleep(1);
+      Expect(observed->active == i + 1, "candidate waited for the tunnel to finish connecting");
+    };
+    start_probe(0);
+    RuntimeResult connected{};
+    std::thread connecting([&] { connected = command(Command::kConnect, ProfileDigest(profile)); });
+    const auto limit = ::GetTickCount64() + 1200;
+    while (!health->active && ::GetTickCount64() < limit) ::Sleep(1);
+    Expect(health->active == 1, "tunnel startup blocked by an active probe");
+    start_probe(1);
+    health->mode = 0;
+    connecting.join();
+    Expect(connected.status == Status::kOk && observed->starts == 1 && observed->active == 2,
+           "tunnel failed or waited for reserve traffic");
+    observed->release = true;
+    for (int i = 0; i < 2; ++i) {
+      workers[i].join();
+      Expect(results[i].body.find("\"success\":true") != std::string::npos, "concurrent probe failed");
+    }
+    Expect(command(Command::kDisconnect).status == Status::kOk, "test tunnel did not disconnect");
   }
   if (argc != 2 || std::string(argv[1]) != "--candidate-response") {
     TestPeriodicEgressSchedule();
