@@ -3284,6 +3284,7 @@ class AppFirstRuntimeBootstrapper
   final SmartAccessPolicyStore _smartAccessPolicyStore;
   ({VerifiedFirstProviderQaPermit permit, _StoredBootstrapState state, HostPlatform hostPlatform})? _firstProviderQaClaim;
   final Map<HostPlatform, _RoutingCatalogFlight> _routingCatalogFlights = {};
+  final Map<HostPlatform, RoutingCatalogFailure> _catalogVerificationFailure = {};
   final String _runtimeReportRunId = OperationalIdFactory().uuidV4();
   int _runtimeReportSequence = 0;
   final Map<HostPlatform, _RuntimeStatsBinding> _runtimeStatsBindings = {};
@@ -3598,6 +3599,7 @@ class AppFirstRuntimeBootstrapper
       cacheEntryId: _readText(value['cache_entry_id']),
       disableMemoryLimit: inputs.hostPlatform == HostPlatform.windows,
       provenNetworkSelectionKey: value['proven_network_selection_key'] as String?,
+      resumeProven: value['resume_proven'] == true,
       profileName: _profileName(
         hostPlatform: inputs.hostPlatform, profileRevision: revision),
       configPayload: config,
@@ -5594,6 +5596,8 @@ class AppFirstRuntimeBootstrapper
       }
     }
     if (cacheOnly) {
+      final rejected = _catalogVerificationFailure[platform];
+      if (rejected != null) throw rejected;
       final cached = await _routingCatalogStore.read();
       await requireSameSession();
       requests.requireActive();
@@ -5614,11 +5618,20 @@ class AppFirstRuntimeBootstrapper
           !response.containsKey('envelope')) {
         throw const RoutingCatalogFailure('catalog_response_invalid');
       }
-      final catalog = await _routingCatalogStore.accept(
-        response['envelope'], expectedGeneration: generation,
-      );
+      late final VerifiedRoutingCatalog catalog;
+      try {
+        catalog = await _routingCatalogStore.accept(
+          response['envelope'], expectedGeneration: generation,
+        );
+      } on RoutingCatalogFailure catch (error) {
+        await requireSameSession();
+        requests.requireActive();
+        _catalogVerificationFailure[platform] = error;
+        rethrow;
+      }
       await requireSameSession();
       requests.requireActive();
+      _catalogVerificationFailure.remove(platform);
       return RoutingCatalogFetchResult(catalog: catalog, usingCache: false);
     } on BootstrapFailure catch (error) {
       await requireSameSession();

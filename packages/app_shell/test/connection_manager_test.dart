@@ -181,6 +181,7 @@ class _CachedBootstrapper extends _Bootstrapper implements CachedManagedProfileB
   _CachedBootstrapper({bool warpEnabled = false, bool bundle = false})
       : super(catalog: true, warpEnabled: warpEnabled, bundle: bundle);
   bool cacheAvailable = true;
+  bool alreadyProven = false;
   Future<ManagedProfilePayload?>? cacheLoadGate;
   Future<void>? cacheRefreshGate;
   Object? nextCacheRefreshFailure;
@@ -229,6 +230,8 @@ class _CachedBootstrapper extends _Bootstrapper implements CachedManagedProfileB
         candidate.candidateRef == (selectedCandidateRef.isEmpty ? cachedCatalog?.selectedCandidateRef ?? 'de:profile_0' : selectedCandidateRef));
     return ManagedProfilePayload(profileName: selected.candidateRef, cacheEntryId: selected.candidateRef,
       materialCandidateRef: selected.candidateRef,
+      resumeProven: preferProven && alreadyProven,
+      freeProfileAccess: alreadyProven ? FreeProfileAccess.tryParse(access: {'access_state': 'paid_unlimited'}) : null,
       transportCatalog: cachedCatalog ?? TransportCandidateCatalog(revision: 'cached',
           selectedCandidateRef: selected.candidateRef, candidates: alternatives),
       source: RuntimeProfileSource(revision: 'cached', origin: RuntimeProfileSourceOrigin.managedManifest,
@@ -1927,6 +1930,44 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });
+
+  for (final platform in [HostPlatform.android, HostPlatform.windows]) {
+    test('${platform.name} resumes after permission on the current network and honors background withdrawal', () async {
+      final permission = Completer<bool>();
+      final requested = Completer<void>();
+      final refresh = Completer<void>();
+      final bootstrapper = _CachedBootstrapper()
+        ..alreadyProven = true
+        ..cacheRefreshGate = refresh.future
+        ..nextCacheRefreshFailure = const BootstrapFailure('withdrawn', statusCode: 403, code: 'device_revoked');
+      final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true;
+      final manager = _manager(runtime, bootstrapper,
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed,
+          authorizeAndroid: () {
+            if (!requested.isCompleted) requested.complete();
+            return permission.future;
+          });
+      addTearDown(manager.dispose);
+      final connecting = manager.connect();
+      await requested.future.timeout(const Duration(seconds: 2));
+      expect(runtime.connectCalls, 0);
+      expect(bootstrapper.cacheRefreshEntered.isCompleted, isFalse);
+      runtime..candidateKey = 'network-b'..candidateContext = 'context-b';
+      permission.complete(true);
+      await connecting.timeout(const Duration(seconds: 2));
+      expect(runtime.connectCalls, 1);
+      expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
+      expect(bootstrapper.provenNetworks.last.$1, 'network-b');
+      await bootstrapper.cacheRefreshEntered.future.timeout(const Duration(seconds: 2));
+      refresh.complete();
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (!runtime.calls.contains('disconnect') && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(runtime.calls.where((call) => call == 'disconnect'), hasLength(1));
+      expect(manager.presentation.isVerified, isFalse);
+    });
+  }
 
   test('refresh and resume preserve an in-flight background cache refresh', () async {
     final gate = Completer<void>();
@@ -5159,6 +5200,24 @@ void main() {
       return manager;
     }
 
+    // Exercise failed first selection before any DNS success is saved.
+    if (platform == HostPlatform.android) {
+      final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true
+        ..failedProbeCandidates.addAll([ref(dns), ref(bitrix), ref(bitrixSecond)]);
+      final manager = offlineManager(runtime);
+      manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+          firstRouteScopeConfirmed: true, firstRouteScopeMode: mode,
+          interfaceMode: PokrovInterfaceMode.advanced, preferredCandidateRef: 'auto:${dns.$2}'), const {});
+      await manager.connect();
+      final deadline = DateTime.now().add(const Duration(seconds: 3));
+      while (!manager.presentation.isVerified && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
+      expect(runtime.stagedPayloads.single.materialCandidate?.candidateRef, ref(mts));
+      expect(runtime.probedPayloads.where((p) => p.materialCandidate?.candidateRef == ref(dns)), hasLength(1));
+    }
+
     final coldRuntime = _Runtime(hostPlatform: platform)..supportsCandidates = true
       ..failedProbeCandidates.addAll(catalog.where((candidate) => candidate != dns).map(ref));
     final cold = offlineManager(coldRuntime);
@@ -5232,23 +5291,11 @@ void main() {
         expect(runtime.probedPayloads, isEmpty, reason: 'Do not disconnect a disposable paired call before VPN startup');
         expect(runtime.stagedPayloads.single.coreEgressProbeRequired, isTrue);
       }
-      expect(manager.offlineState, ManagedProfileOfflineState.apiUnavailable);
-    }
-    if (platform == HostPlatform.android) {
-      final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true
-        ..failedProbeCandidates.addAll([ref(dns), ref(bitrix), ref(bitrixSecond)]);
-      final manager = offlineManager(runtime);
-      manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
-          firstRouteScopeConfirmed: true, firstRouteScopeMode: mode,
-          interfaceMode: PokrovInterfaceMode.advanced, preferredCandidateRef: 'auto:${dns.$2}'), const {});
-      await manager.connect();
-      final deadline = DateTime.now().add(const Duration(seconds: 3));
-      while (!manager.presentation.isVerified && DateTime.now().isBefore(deadline)) {
+      final refreshDeadline = DateTime.now().add(const Duration(seconds: 2));
+      while (manager.offlineState == null && DateTime.now().isBefore(refreshDeadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
-      expect(runtime.stagedPayloads.single.materialCandidate?.candidateRef, ref(mts));
-      expect(runtime.probedPayloads.where((p) => p.materialCandidate?.candidateRef == ref(dns)), hasLength(1));
+      expect(manager.offlineState, ManagedProfileOfflineState.apiUnavailable, reason: choice);
     }
   });
   }
@@ -5272,6 +5319,8 @@ void main() {
     var failedRequests = 0;
     var clientsCreated = 0;
     var delayedAlternateCompleted = false;
+    final refreshArrived = Completer<void>();
+    final allowRefresh = Completer<void>();
     late final _Runtime onlineRuntime;
     final managedQueries = <Map<String, String>>[];
     DateTime? cacheNow;
@@ -5293,6 +5342,11 @@ void main() {
           }));
         } else if (request.uri.path == '/api/client/profile/managed') {
           managedQueries.add(request.uri.queryParameters);
+          if (managedQueries.length == 2) {
+            expect(onlineRuntime.connectCalls, 1, reason: 'repeat start must precede the catalog request');
+            refreshArrived.complete();
+            await allowRefresh.future;
+          }
           final hy2 = request.uri.queryParameters['selected_candidate_ref'] == 'ch:hy2_lab';
           if (hy2 && !delayedAlternateCompleted) {
             // Production managed issuance can take longer than the former
@@ -5366,13 +5420,21 @@ void main() {
     final onlineBootstrapper = bootstrapper();
     final previousProfile = await onlineBootstrapper.resolveManagedProfile(hostPlatform: inputs.hostPlatform,
         routeMode: inputs.routeMode, runtimeFeatures: RuntimeTransportFeature.values.toSet(), selectCandidate: false);
+    expect((await onlineBootstrapper.loadCachedManagedProfile(inputs, preferProven: true))?.resumeProven, isFalse);
     await onlineBootstrapper.markManagedProfileProven(inputs, previousProfile.cacheEntryId, networkSelectionKey: 'network-a');
+    onlineRuntime..candidateKey = 'network-b'..candidateContext = 'context-b';
     final onlineManager = _manager(onlineRuntime, onlineBootstrapper,
         authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
     addTearDown(onlineManager.dispose);
     expect(onlineRuntime.value(RuntimePhase.artifactReady).transportCapabilities, isNull);
-    await onlineManager.connect();
-    expect(onlineManager.status.phase, ConnectionPhase.connected);
+    try {
+      await onlineManager.connect().timeout(const Duration(seconds: 2));
+      await refreshArrived.future.timeout(const Duration(seconds: 2));
+      expect(onlineManager.status.phase, ConnectionPhase.connected);
+      expect(onlineRuntime.probedProtocols, isEmpty);
+    } finally {
+      allowRefresh.complete();
+    }
     expect(delayedAlternateCompleted, isFalse, reason: 'first connect does not wait for alternative profiles');
     expect(onlineRuntime.calls, isNot(contains('initialize')));
     expect(managedQueries.first['catalog_version'], '1');
@@ -5383,11 +5445,10 @@ void main() {
         supported.map((feature) => feature.wireName).toList()..sort());
     expect(managedQueries.first.containsKey('core_release'), isFalse);
     expect(onlineManager.transportCatalog?.selectedCandidateRef, 'de:legacy_reality_fallback');
-    expect(onlineRuntime.probeStarted.isCompleted, isTrue);
-    expect(onlineRuntime.probedProtocols, ['vless'], reason: 'last success is tried first; cache preparation does not probe alternatives');
+    expect(onlineRuntime.probeStarted.isCompleted, isFalse);
     var proven = await onlineBootstrapper.loadCachedManagedProfile(inputs, preferProven: true,
         runtimeFeatures: onlineRuntime.value(onlineRuntime.phase).transportCapabilities!.features);
-    expect(proven?.provenNetworkSelectionKey, 'network-a');
+    expect(proven?.provenNetworkSelectionKey, 'network-b');
     final provenEntryId = proven?.cacheEntryId;
     final readyDeadline = DateTime.now().add(const Duration(seconds: 6));
     ManagedProfilePayload? alternate;
@@ -9302,7 +9363,11 @@ void main() {
     final catalogRequestsBeforeCache = catalogRequests;
     managedApiUnavailable = true;
     await manager.connect();
-    expect(failedManagedRequests, greaterThan(0), reason: 'online refresh failed before cached preparation');
+    final refreshDeadline = DateTime.now().add(const Duration(seconds: 2));
+    while (failedManagedRequests == 0 && DateTime.now().isBefore(refreshDeadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(failedManagedRequests, greaterThan(0), reason: 'the background refresh still tried the API');
     expect(catalogRequests, catalogRequestsBeforeCache, reason: 'the quick path reads the absent catalog cache only');
     expect(manager.status.phase, ConnectionPhase.connected);
     expect(manager.presentation.isVerified, isTrue);

@@ -144,6 +144,8 @@ void main() {
     expect(freshCatalogProof['config_payload'], 'private fixture proven-vless');
     expect(freshCatalogProof['cache_verified_at'], provenAt);
     expect(freshCatalogProof['proven_network_selection_key'], 'network-fixture');
+    expect(freshCatalogProof['resume_proven'], isFalse,
+        reason: 'changed material with the same reference must first be verified');
     await store('de:hy2', candidateOnly: true);
     final previousReads = storage.reads;
     final profiles = await cache.readProfiles(platform: 'android', binding: binding,

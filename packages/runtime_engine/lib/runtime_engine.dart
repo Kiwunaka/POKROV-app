@@ -1516,6 +1516,7 @@ class ManagedProfilePayload {
     this.smartConnect,
     this.transportCatalog,
     this.provenNetworkSelectionKey,
+    this.resumeProven = false,
     this.accessNetworkAsn = '',
     this.resolvedNodeCode = '',
     this.warpPolicy = WarpRuntimePolicy.disabled,
@@ -1565,6 +1566,7 @@ class ManagedProfilePayload {
     return catalog.candidates.firstWhere((candidate) => candidate.candidateRef == ref);
   }
   final String? provenNetworkSelectionKey;
+  final bool resumeProven;
   /// Safe AS label observed while fetching this profile before the tunnel.
   final String accessNetworkAsn;
 
@@ -1619,6 +1621,7 @@ class ManagedProfilePayload {
       smartConnect: smartConnect ?? this.smartConnect,
       transportCatalog: transportCatalog,
       provenNetworkSelectionKey: provenNetworkSelectionKey,
+      resumeProven: resumeProven,
       accessNetworkAsn: accessNetworkAsn,
       resolvedNodeCode: resolvedNodeCode ?? this.resolvedNodeCode,
       warpPolicy: warpPolicy ?? this.warpPolicy,

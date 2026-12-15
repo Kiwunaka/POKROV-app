@@ -295,11 +295,11 @@ class ConnectionManager extends ChangeNotifier {
     await prepareLocationsTransportCatalog();
   }
 
-  Future<bool> _refreshManagedProfileCache({bool alternativesOnly = false}) async {
+  Future<bool> _refreshManagedProfileCache({bool alternativesOnly = false, String? startingRef}) async {
     final generation = _connectionCoordinator.operationGeneration;
     if (alternativesOnly && _cacheRefreshInFlight) await _cacheRefreshCompletion?.future;
     if (!_connectionCoordinator.ownsOperation(generation)) return false;
-    if (_disposed || _runtimeBusy || _cacheRefreshInFlight) return false;
+    if (_disposed || (_runtimeBusy && startingRef == null) || _cacheRefreshInFlight) return false;
     final service = _bootstrapper;
     if (service is AppFirstRuntimeBootstrapper && service.invitationNetworkDeferred) return false;
     if (service is! CachedManagedProfileBootstrapper) return false;
@@ -314,7 +314,7 @@ class ConnectionManager extends ChangeNotifier {
     final profileRevision = _managedProfileRevision;
     final coreRelease = _runtimeSnapshot?.coreVersion;
     final selectedCandidateRef = usingWhitelistTransport && inputs.whitelist.isEmpty
-        ? '' : _activeCandidateRef ?? '';
+        ? '' : startingRef ?? _activeCandidateRef ?? '';
     final finished = Completer<void>();
     final cancelled = Future.any<void>([
       _connectionCoordinator.whenOperationChanges(generation), finished.future,
@@ -353,6 +353,15 @@ class ConnectionManager extends ChangeNotifier {
         }
         return current();
       }().timeout(_actionTimeout);
+    } on BootstrapFailure catch (error) {
+      if (current() && const {'active_access_required', 'device_revoked', 'account_unavailable',
+          'device_credential_changed', 'managed_profile_access_denied'}.contains(error.code)) {
+        await denyAccess();
+      } else if (startingRef != null && current() && _isTransientProfileFailure(error)) {
+        await _classifyOfflineFailure(generation);
+        if (current()) _publish();
+      }
+      return false;
     } on Object {
       // A metadata refresh never interrupts a working connection.
       return false;
@@ -817,6 +826,7 @@ class ConnectionManager extends ChangeNotifier {
   Timer? _cacheRefreshTimer;
   Timer? _networkContextTimer;
   bool _cacheRefreshInFlight = false;
+  int? _resumeRefreshGeneration;
   Completer<void>? _cacheRefreshCompletion;
   Future<bool>? _explicitCatalogRefresh;
   String? get headline => _runtimeHeadline;
@@ -3582,6 +3592,52 @@ class ConnectionManager extends ChangeNotifier {
     }
   }
 
+  // A downloaded profile still needs candidate selection. Only a previous
+  // protected connection with a current access window may start immediately.
+  bool _canResumeProven(ManagedProfileCacheInputs inputs, ManagedProfilePayload profile) {
+    final candidate = profile.materialCandidate;
+    final access = profile.freeProfileAccess;
+    final service = _bootstrapper;
+    if (!profile.resumeProven || profile.cacheEntryId.isEmpty || candidate == null ||
+        access == null || !access.hasKnownAccessState || access.needsConservativePresentation ||
+        access.accessState == 'expired_or_blocked' || access.isPending ||
+        _cachedProfileFallbackGate.preferProvenProfile || _accessDenialPending ||
+        _subscriptionInfo?.lane == 'expiredOrBlocked' ||
+        _invitationAuthority != null || service is AppFirstRuntimeBootstrapper && service.invitationNetworkDeferred ||
+        _runtimeEngine is! RuntimeCandidateProbing || _warpRuntimeRetryPending) return false;
+    final pinned = pinnedCandidatePreference(inputs.preferredCandidateRef);
+    return usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef) &&
+        (pinned.isEmpty || candidate.candidateRef == pinned) &&
+        (inputs.preferredNodeCode.isEmpty
+            ? !_activeAutomaticNodeExclusions().contains(candidate.nodeCode)
+            : candidate.nodeCode == inputs.preferredNodeCode) &&
+        (inputs.preferredCountryCode.isEmpty ||
+            candidate.nodeCountryCode(profile.transportCatalog!.candidates) == inputs.preferredCountryCode) &&
+        (candidate.warpMode == null || _explicitWarpRuntimeConsent == true &&
+            (_clientExperience.routingPreferences.connectionHelper != WarpRuntimeTransport.psiphon ||
+              candidate.warpMode == 'proxy_over_warp' && candidate.network == 'tcp'));
+  }
+
+  Future<ManagedProfilePayload?> _prepareProvenStart(ManagedProfilePayload profile, int generation) async {
+    _setPhase(ConnectionPhase.preparing, generation);
+    _observability?.enterProfilePhase();
+    try {
+      final revision = _managedProfileRevision;
+      final prepared = await _prepareManagedProfile(profile, offline: true, ownerGeneration: generation);
+      if (_disposed || !_connectionCoordinator.ownsOperation(generation) || revision != _managedProfileRevision) {
+        throw const ConnectionOperationSuperseded();
+      }
+      _transportCatalog = profile.transportCatalog;
+      _candidateRef = profile.materialCandidate!.candidateRef;
+      _offlineState = null;
+      return prepared;
+    } on BootstrapFailure catch (error) {
+      // A required policy or lease can still be fetched before staging.
+      if (error.operation != 'routing_catalog' && error.code != 'managed_profile_superseded') rethrow;
+      return null;
+    }
+  }
+
   Future<ManagedProfilePayload> _resolveCachedCandidateProfile(ManagedProfileCacheInputs inputs,
       ManagedProfilePayload cached, {required int generation, String recoveryCandidateRef = '',
       Set<String> excludedCandidateRefs = const {}, bool coldConnect = false,
@@ -4940,6 +4996,7 @@ class ConnectionManager extends ChangeNotifier {
 
       RuntimeSnapshot current = snapshot;
       var usedCachedProfile = false;
+      ManagedProfilePayload? resumed;
 
       if (current.canInitialize &&
           current.phase == RuntimePhase.artifactReady) {
@@ -5031,6 +5088,8 @@ class ConnectionManager extends ChangeNotifier {
       final cacheService = _bootstrapper is CachedManagedProfileBootstrapper
           ? _bootstrapper as CachedManagedProfileBootstrapper
           : null;
+      final repeatConnect = actionIntent == ConnectionTransitionIntent.connect &&
+          const {HostPlatform.android, HostPlatform.windows}.contains(_appContext.hostPlatform);
       Future<ManagedProfilePayload?> readCache() async {
         final migration = _connectionPreferenceMigration;
         if (migration != null) await migration;
@@ -5046,7 +5105,7 @@ class ConnectionManager extends ChangeNotifier {
             ? await cacheService
                 .loadCachedManagedProfile(
                   cacheInputs,
-                  preferProven: _cachedProfileFallbackGate.preferProvenProfile,
+                  preferProven: repeatConnect || _cachedProfileFallbackGate.preferProvenProfile,
                   runtimeFeatures: current.availableTransportFeatures,
                   coreRelease: current.coreVersion,
                 )
@@ -5109,7 +5168,12 @@ class ConnectionManager extends ChangeNotifier {
           try {
             failureOperation = 'managed_profile_refresh';
             failureStage = ConnectionStage.profile;
-            managedProfile = await _resolveManagedProfile(
+            if (repeatConnect && cachedProfileFallbackAllowed && cachedPayload != null &&
+                _canResumeProven(cacheInputs, cachedPayload)) {
+              resumed = await _prepareProvenStart(cachedPayload, generation);
+              if (resumed != null) materialOrigin = 'cached_fallback';
+            }
+            managedProfile = resumed ?? await _resolveManagedProfile(
               ownerGeneration: generation,
               onMaterialOrigin: (origin) => materialOrigin = origin,
               initialProfilePreparation: initialProfilePreparation,
@@ -5211,7 +5275,7 @@ class ConnectionManager extends ChangeNotifier {
             _rememberStagedCandidateVariant(resolvedProfile, generation);
             _stagedCacheInputs = selectedCacheInputs;
             _stagedProfileCacheEntryId = resolvedProfile.cacheEntryId;
-            if (!usedCachedProfile) {
+            if (!usedCachedProfile && resumed == null) {
               _cachedProfileFallbackGate.markFreshProfileStaged();
             }
           });
@@ -5230,6 +5294,31 @@ class ConnectionManager extends ChangeNotifier {
         }
         if (diagnostic?.stage == ConnectionDiagnosticStage.permission) {
           diagnostic?.complete('unknown');
+        }
+        if (resumed != null) {
+          // Permission dialogs can outlive a network change or a withdrawal.
+          final network = await runOwnedRuntimeAction('candidateNetwork',
+              (_runtimeEngine as RuntimeCandidateProbing).readCandidateNetwork);
+          final authorized = await readCache();
+          if (_accessDenialPending || _cachedProfileFallbackGate.authorizationDenied ||
+              authorized == null || authorized.cacheEntryId != resumed.cacheEntryId ||
+              !_canResumeProven(cacheInputs, authorized)) {
+            throw const BootstrapFailure('Права доступа изменились. Подключись ещё раз.',
+                code: 'managed_profile_superseded', statusCode: 409);
+          }
+          final key = network.selectionKey;
+          final context = network.contextRef;
+          if (key == null || key.isEmpty || context == null || context.isEmpty) {
+            throw const BootstrapFailure('Не удалось проверить сеть. Попробуй подключиться ещё раз.',
+                code: 'candidate_network_unavailable');
+          }
+          _candidatePhysicalNetwork = network;
+          _candidateNetworkKey = key;
+          _candidateOfflineNetworkKey = _offlineCandidateNetworkKey(key, context, network.networkClass);
+          _candidateNetworkClass = network.networkClass;
+          _candidateCarrierMccMnc = network.mccMnc;
+          _candidateCarrierName = network.carrierName;
+          _candidateAccessNetworkAsn = null;
         }
         if (actionIntent == ConnectionTransitionIntent.connect) {
           unawaited(
@@ -5286,7 +5375,14 @@ class ConnectionManager extends ChangeNotifier {
           failureOperation = 'core_connect';
           failureStage = ConnectionStage.coreStart;
           final launch = Stopwatch()..start();
-          final started = await runOwnedRuntimeAction('connect', connectAction);
+          final started = await runOwnedRuntimeAction('connect', () {
+            final pending = connectAction();
+            if (resumed != null && _resumeRefreshGeneration != generation) {
+              _resumeRefreshGeneration = generation;
+              unawaited(_refreshManagedProfileCache(alternativesOnly: true, startingRef: _candidateRef));
+            }
+            return pending;
+          });
           diagnostic?.recordTunnelStart(launch.elapsedMilliseconds);
           failureOperation = 'tunnel_settle';
           failureStage = ConnectionStage.tunnel;
@@ -5881,8 +5977,8 @@ class ConnectionManager extends ChangeNotifier {
     final directWarp = materialCandidate?.warpMode == 'warp_direct';
     final cacheService = _bootstrapper;
     final cacheInputs = _stagedCacheInputs;
-    if (snapshot.isCleanlyHealthy && _invitationAuthority == null &&
-        cacheService is CachedManagedProfileBootstrapper &&
+    if (_isConnectionProven(snapshot) && !_accessDenialPending && !_cachedProfileFallbackGate.authorizationDenied &&
+        _invitationAuthority == null && cacheService is CachedManagedProfileBootstrapper &&
         cacheInputs != null) {
       unawaited((cacheService as CachedManagedProfileBootstrapper)
           .markManagedProfileProven(cacheInputs, _stagedProfileCacheEntryId,
@@ -5909,7 +6005,9 @@ class ConnectionManager extends ChangeNotifier {
       final completion = _primaryConnectCompletion?.future ?? Future<void>.value();
       unawaited(completion.then((_) async {
         if (!_disposed && _connectionCoordinator.ownsOperation(generation) && _runtimeSnapshot?.isCleanlyHealthy == true) {
-          if (_invitationAuthority == null) await _refreshManagedProfileCache(alternativesOnly: true);
+          if (_invitationAuthority == null && _resumeRefreshGeneration != generation) {
+            await _refreshManagedProfileCache(alternativesOnly: true);
+          }
         }
       }));
     } else if (_isCurrentSmartAccessProfile(snapshot)) {

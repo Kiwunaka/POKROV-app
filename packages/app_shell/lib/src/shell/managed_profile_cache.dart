@@ -302,6 +302,9 @@ class ManagedProfileCache {
         // The latest authorized access window also bounds an older proven profile.
         final access = latestAccess is Map && latestAccess.containsKey('expiry_at')
             ? latestAccess : payload['access'];
+        var resume = slot == 'proven' && latestAccess is Map &&
+            latestAccess.containsKey('expiry_at') && payload['access'] is Map &&
+            latestAccess['access_state'] == payload['access']['access_state'];
         if (access is Map && access.containsKey('expiry_at')) {
           final rawExpiry = access['expiry_at'];
           if (rawExpiry != null) {
@@ -310,6 +313,7 @@ class ManagedProfileCache {
             final expiry = DateTime.tryParse(RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(rawExpiry)
                 ? rawExpiry : '${rawExpiry}Z');
             if (expiry == null) continue;
+            if (!now.isBefore(expiry)) resume = false;
             if (now.isAfter(expiry.add(offlineWindow))) {
               accessEnded = true;
               expired = true;
@@ -322,11 +326,21 @@ class ManagedProfileCache {
           continue;
         }
         if (requireFresh && age >= refreshInterval) continue;
+        // A newly issued credential can keep the same transport reference.
+        // Leave the previous entry available for an explicit offline probe.
+        if (resume && value['candidates'] is Map) {
+          final current = value['candidates'][_candidateRef(payload)];
+          if (current is Map && current['payload'] is Map &&
+              current['payload']['config_payload'] != payload['config_payload']) {
+            resume = false;
+          }
+        }
         await rememberExpiry();
         return ManagedProfileCacheRead(payload: {
           ...payload,
           if (catalog is Map) 'transport_catalog': catalog,
           'cache_verified_at': entry['verified_at'],
+          'resume_proven': resume,
           if (slot == 'proven' && entry['network_selection_key'] is String)
             'proven_network_selection_key': entry['network_selection_key'],
         });
