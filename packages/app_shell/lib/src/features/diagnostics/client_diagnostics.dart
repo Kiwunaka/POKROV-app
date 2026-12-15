@@ -546,29 +546,42 @@ abstract final class PokrovDiagnosticsPresenter {
     ClientReleaseHealthBaseline releaseHealthBaseline =
         const ClientReleaseHealthBaseline.unavailable(),
   }) {
+    final windows = snapshot?.lane == RuntimeLane.windowsService;
+    final failedCheck = windows ? _windowsFailure(snapshot!) : null;
+    final summaryKey = _summaryKey(snapshot, failedCheck);
+    PokrovDiagnosticEvidenceState check(String key, PokrovDiagnosticEvidenceState state) {
+      if (!windows) return state;
+      if (key == failedCheck) return PokrovDiagnosticEvidenceState.attention;
+      if (state == PokrovDiagnosticEvidenceState.confirmed) return state;
+      if (summaryKey == PokrovDiagnosticMessageKey.checking) {
+        return PokrovDiagnosticEvidenceState.pending;
+      }
+      return PokrovDiagnosticEvidenceState.unknown;
+    }
+
     final evidence = <PokrovDiagnosticEvidence>[
       PokrovDiagnosticEvidence(
         key: 'tunnel',
         label: 'Соединение',
-        state: _tunnelState(snapshot),
+        state: check('tunnel', _tunnelState(snapshot)),
       ),
       PokrovDiagnosticEvidence(
         key: 'routes',
         label: 'Маршруты и сеть',
-        state: _runtimeState(
+        state: check('routes', _runtimeState(
           snapshot?.uplinkState,
           active: snapshot?.phase == RuntimePhase.running,
-        ),
+        )),
       ),
       PokrovDiagnosticEvidence(
         key: 'dns',
         label: 'DNS',
-        state: _dnsState(snapshot),
+        state: check('dns', _dnsState(snapshot)),
       ),
       PokrovDiagnosticEvidence(
         key: 'egress',
         label: 'Выход через VPN',
-        state: _egressState(snapshot),
+        state: check('egress', _egressState(snapshot)),
       ),
     ];
     final transportLabel = switch (confirmedConnection?.transport) {
@@ -616,8 +629,7 @@ abstract final class PokrovDiagnosticsPresenter {
         ),
       );
     }
-    final summaryKey = _summaryKey(snapshot);
-    final errorCode = _errorCode(snapshot);
+    final errorCode = _errorCode(snapshot, failedCheck);
     final problemBook = _problemBookFor(errorCode);
     final causalKey = switch (summaryKey) {
       PokrovDiagnosticMessageKey.verified =>
@@ -918,9 +930,37 @@ abstract final class PokrovDiagnosticsPresenter {
         _ => null,
       };
 
-  static PokrovDiagnosticMessageKey _summaryKey(RuntimeSnapshot? snapshot) {
+  // Windows derives both readiness flags from the same protected response.
+  // A missing response alone cannot identify a DNS or tunnel failure.
+  static String? _windowsFailure(RuntimeSnapshot snapshot) {
+    if (snapshot.isCleanlyHealthy || snapshot.connectionPending ||
+        snapshot.transportProofPending == true || snapshot.isGuardedWindowsStage) {
+      return null;
+    }
+    final failure = snapshot.lastFailureKind?.trim() ?? '';
+    if (snapshot.uplinkState == RuntimeDiagnosticState.degraded ||
+        failure == 'network_unavailable' || failure == 'default_network_unavailable') {
+      return 'routes';
+    }
+    if (snapshot.dnsState == RuntimeDiagnosticState.degraded ||
+        failure == 'core_egress_dns_failed') return 'dns';
+    if (failure.startsWith('core_egress_')) return 'egress';
+    if (failure.isNotEmpty && failure != 'notification_permission_denied') return 'tunnel';
+    if (snapshot.phase == RuntimePhase.running && snapshot.coreEgressValidated == false) {
+      return 'egress';
+    }
+    return null;
+  }
+
+  static PokrovDiagnosticMessageKey _summaryKey(RuntimeSnapshot? snapshot, String? failedCheck) {
     if (snapshot?.isCleanlyHealthy == true) {
       return PokrovDiagnosticMessageKey.verified;
+    }
+    if (snapshot?.lane == RuntimeLane.windowsService && failedCheck == null) {
+      return snapshot!.connectionPending || snapshot.transportProofPending == true ||
+              snapshot.phase == RuntimePhase.running || snapshot.isGuardedWindowsStage
+          ? PokrovDiagnosticMessageKey.checking
+          : PokrovDiagnosticMessageKey.disconnected;
     }
     if (snapshot?.hasDegradedHostDiagnostics == true ||
         snapshot?.dnsReady == false ||
@@ -992,8 +1032,14 @@ abstract final class PokrovDiagnosticsPresenter {
         _ => PokrovDiagnosticEvidenceState.unknown,
       };
 
-  static String? _errorCode(RuntimeSnapshot? snapshot) {
+  static String? _errorCode(RuntimeSnapshot? snapshot, String? failedCheck) {
     final failure = snapshot?.lastFailureKind?.trim() ?? '';
+    if (snapshot?.lane == RuntimeLane.windowsService) {
+      if (failedCheck == null) return null;
+      if (failedCheck == 'routes') return 'ROUTE-003';
+      if (failedCheck == 'dns') return 'DNS-002';
+      if (failure.isEmpty || failure == 'notification_permission_denied') return 'EGRESS-001';
+    }
     if (failure.isNotEmpty && failure != 'notification_permission_denied') {
       return OperationalFailureMapper.connection(failure);
     }
@@ -1050,6 +1096,8 @@ PreparedSupportBundle preparePokrovClientSupportBundle({
           ? 'direct'
           : 'stable';
   final connectionState = pokrovDiagnosticConnectionState(snapshot);
+  final windows = snapshot?.lane == RuntimeLane.windowsService;
+  final failedCheck = windows ? PokrovDiagnosticsPresenter._windowsFailure(snapshot!) : null;
   return const SupportBundleBuilder().prepare(
     snapshot: DiagnosticSnapshot(
       system: systemSummary,
@@ -1069,7 +1117,7 @@ PreparedSupportBundle preparePokrovClientSupportBundle({
           RuntimeHostHealth.degraded => 'failed',
           _ => 'unknown',
         },
-        dnsState: switch (snapshot?.dnsState) {
+        dnsState: failedCheck == 'dns' ? 'failed' : switch (snapshot?.dnsState) {
           RuntimeDiagnosticState.healthy => 'healthy',
           RuntimeDiagnosticState.degraded => 'failed',
           _ => 'unknown',
@@ -1078,6 +1126,9 @@ PreparedSupportBundle preparePokrovClientSupportBundle({
           snapshot?.coreEgressValidated,
           snapshot?.uplinkState,
         )) {
+          _ when failedCheck == 'egress' && snapshot?.lastFailureKind == 'core_egress_probe_unavailable' => 'unavailable',
+          _ when failedCheck == 'egress' => 'failed',
+          (false, _) when windows => connectionState == 'connecting' ? 'pending' : 'unknown',
           (false, _) || (_, RuntimeDiagnosticState.degraded) => 'failed',
           (true, RuntimeDiagnosticState.healthy) => 'healthy',
           (null, _) when snapshot?.phase == RuntimePhase.running => 'pending',
@@ -1107,6 +1158,8 @@ PreparedSupportBundle preparePokrovClientSupportBundle({
 String pokrovDiagnosticConnectionState(RuntimeSnapshot? snapshot) =>
     switch (snapshot) {
       RuntimeSnapshot(connectionPending: true) => 'connecting',
+      RuntimeSnapshot(lane: RuntimeLane.windowsService, transportProofPending: true) => 'connecting',
+      RuntimeSnapshot(isGuardedWindowsStage: true) => 'connecting',
       RuntimeSnapshot(isCleanlyHealthy: true) => 'verified',
       RuntimeSnapshot(
         phase: RuntimePhase.running,
@@ -1503,17 +1556,27 @@ class _PokrovDiagnosticsScreenState extends State<PokrovDiagnosticsScreen> {
   Widget build(BuildContext context) {
     if (_technicalDetails) return _buildTechnicalDetails(context);
     final healthy = _report.summaryKey == PokrovDiagnosticMessageKey.verified;
+    final failedCheck = _report.evidence
+        .where((item) => item.state == PokrovDiagnosticEvidenceState.attention)
+        .firstOrNull?.key;
+    final (headline, body) = switch (failedCheck) {
+      'routes' => ('Не удалось проверить сеть', 'Проверь подключение к интернету и повтори проверку.'),
+      'dns' => ('Не удалось определить адрес сайта', 'Сайты могут не открываться. Повтори проверку.'),
+      'egress' => ('Не удалось проверить защиту', 'Повтори проверку. Если ошибка останется, обратись в поддержку.'),
+      'tunnel' => ('VPN не подключился', 'Попробуй подключиться ещё раз. Если ошибка останется, обратись в поддержку.'),
+      _ when healthy => ('Всё работает', 'Соединение подтверждено на этом устройстве.'),
+      _ => ('Проверим подключение', 'Здесь можно обновить проверку и отправить отчёт в поддержку.'),
+    };
     // A support code is copied only on explicit request; the presentation model
     // never receives the full identifier, including in its technical branch.
     final maskedCode = _maskedSupportCode(_report.supportCode);
     return ui.DiagnosticsScreen(
       key: const ValueKey('diagnostics-screen'),
       data: ui.DiagnosticsViewData(
-        headline: healthy ? 'Всё работает' : 'Проверим подключение',
+        headline: headline,
         body: _deliveryError ?? _refreshError ?? (_sending ? 'Отправляем отчёт…'
             : _delivery != null ? 'Отчёт передан в обработку. Подробности — ниже.'
-            : healthy ? 'Соединение подтверждено на этом устройстве.'
-            : 'Здесь можно обновить проверку и отправить отчёт в поддержку.'),
+            : body),
         healthy: healthy,
         rows: [for (final item in _report.evidence.where((item) =>
             const {'tunnel', 'routes', 'dns', 'egress'}.contains(item.key)))

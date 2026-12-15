@@ -7917,6 +7917,50 @@ void main() {
     });
   });
 
+  testWidgets('Windows reports only the failed check when the service clears both readiness flags', (tester) async {
+    PokrovDiagnosticsReport report(String? failure, {bool pending = false}) =>
+        PokrovDiagnosticsPresenter.fromRuntime(
+          hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel,
+          statusLabel: 'fixture', warpState: 'disabled', now: DateTime.utc(2026, 12, 15),
+          appVersion: '1.5.0', buildNumber: '4115', releaseChannel: 'stable',
+          candidateLabel: 'fixture', encryptedDeliveryAvailable: false,
+          snapshot: RuntimeSnapshot(
+            hostPlatform: HostPlatform.windows, lane: RuntimeLane.windowsService,
+            phase: RuntimePhase.configStaged, supportsLiveConnect: true,
+            artifactDirectory: null, coreBinaryPath: null, helperBinaryPath: null, stagedConfigPath: null,
+            canInitialize: false, canConnect: true, message: 'fixture',
+            connectionPending: pending, lastFailureKind: failure,
+            dnsReady: false, coreEgressValidated: false, coreEgressValidationRequired: true,
+          ),
+        );
+    List<String> warnings(PokrovDiagnosticsReport value) => [
+      for (final item in value.evidence)
+        if (item.state == PokrovDiagnosticEvidenceState.attention) item.key,
+    ];
+    final unavailable = report('core_egress_probe_unavailable');
+    expect(warnings(unavailable), ['egress']);
+    expect(unavailable.errorCode, 'CONN-008');
+    expect(warnings(report('core_egress_tls_timeout')), ['egress']);
+    expect(warnings(report('core_egress_dns_failed')), ['dns']);
+    expect(warnings(report('network_unavailable')), ['routes']);
+    expect(warnings(report('core_start_failed')), ['tunnel']);
+    expect(warnings(report(null)), isEmpty);
+    expect(report(null).errorCode, isNull);
+    expect(report(null, pending: true).summaryKey, PokrovDiagnosticMessageKey.checking);
+    expect(warnings(report(null, pending: true)), isEmpty);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await tester.pumpWidget(MaterialApp(home: PokrovDiagnosticsScreen(
+      initialReport: unavailable, onRefresh: () async => unavailable,
+      onOpenProtection: () {}, onOpenSupport: () {},
+    )));
+    expect(find.text('Нужно внимание'), findsOneWidget);
+    expect(find.text('Не удалось проверить защиту'), findsOneWidget);
+    expect(find.textContaining('Повтори проверку'), findsOneWidget);
+  });
+
   testWidgets('Local DPI counts in Russia Direct appear only inside technical diagnostics', (tester) async {
     const aggregate = 'Локальный DPI: готово 1, ожидание 0, сбой 0, отключено 0; '
         'TCP напрямую 21, через VPN 0; отклонено соединений QUIC 3';

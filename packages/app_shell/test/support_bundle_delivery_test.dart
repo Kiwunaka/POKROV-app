@@ -360,7 +360,7 @@ void main() {
         coreBinaryPath: null, helperBinaryPath: null, stagedConfigPath: null,
         supportsLiveConnect: true, canInitialize: false, canConnect: true,
         message: 'Bearer private-fixture https://private.invalid/profile',
-        coreVersion: '1.2.15', dnsReady: false, ipv4RouteCount: 0,
+        coreVersion: '1.2.15', dnsReady: false, coreEgressValidated: false, ipv4RouteCount: 0,
         ipv6RouteCount: 0, lastFailureKind: 'core_egress_dns_failed',
         egressProbeObservation: (stage: 'dns_setup', outcome: 'failed',
           errorDomain: 'winsock', errorCode: 10049, elapsedMs: 3,
@@ -407,6 +407,8 @@ void main() {
       ['build/identity.json', 'network/summary.json', 'redaction/report.json']);
     final network = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(
       files.singleWhere((file) => file['path'] == 'network/summary.json')['content_b64'] as String)))) as Map;
+    expect(network['dns_state'], 'failed');
+    expect(network['egress_state'], 'unknown');
     expect(network['connection_diagnostic'], containsPair('egress_error_code', 10049));
     expect(network['connection_diagnostic'], containsPair('egress_stage', 'dns_setup'));
     expect(network['connection_diagnostic'], containsPair('egress_dns_a_accepted', false));
