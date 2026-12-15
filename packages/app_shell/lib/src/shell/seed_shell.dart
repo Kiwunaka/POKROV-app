@@ -654,7 +654,8 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   late final PokrovSupportModeController _supportModeController;
   late final bool _ownsSupportModeController;
   late final FirstSessionCoordinator _firstSessionCoordinator;
-  late final Future<void> _firstSessionLoadFuture;
+  late Future<void> _firstSessionLoadFuture;
+  String? _firstSessionReadError;
   late final PokrovClientExperienceStore _clientExperienceStore;
   bool _locationsUsingCache = false;
   bool _notificationsUsingCache = false;
@@ -1587,6 +1588,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       return false;
     } finally {
       if (mounted && accountRevision == _accountUiRevision &&
+          !_accountSessionCoordinator.loginRecoveryRequired &&
           (_checkoutRestoredFor != accountRevision || _websiteRenewalCode != null)) {
         _checkoutRestoredFor = accountRevision;
         unawaited(_openNativeCheckout(restore: true));
@@ -3323,8 +3325,29 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       _firstSessionCoordinator.complete(animated: false);
       return;
     }
-    final completed = await _firstSessionCoordinator.loadPersistedCompletion();
-    if (mounted && completed) widget.shellController?.refresh();
+    final bootstrapper = _bootstrapper;
+    try {
+      final completed = await _firstSessionCoordinator.loadPersistedCompletion(
+        hasPreviousAccount: bootstrapper is AppFirstRuntimeBootstrapper
+            ? () => bootstrapper.hasPreviousAccount(widget.appContext.hostPlatform)
+            : null,
+      );
+      if (mounted && completed) widget.shellController?.refresh();
+    } on BootstrapFailure catch (error) {
+      _firstSessionReadError = error.message;
+    } on FileSystemException {
+      _firstSessionReadError = 'Не удалось прочитать данные входа на устройстве.';
+    } on PlatformException {
+      _firstSessionReadError = 'Не удалось открыть хранилище приложения.';
+    }
+  }
+
+  void _retryFirstSessionRead() {
+    setState(() {
+      _firstSessionReadError = null;
+      _firstSessionLoadFuture = _loadFirstLaunchState();
+    });
+    unawaited(_refreshAccountSummaryAfterFirstSessionLoad());
   }
 
   Future<void> _startTrialAndConnect() async {
@@ -4503,16 +4526,33 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   @override
   Widget build(BuildContext context) {
     if (pokrovPrivateClient) return _buildSession(context);
-    // The local first-run marker decides which controls can be shown. A slow
-    // read must never offer a trial or create a login request on a signed-in device.
+    // Wait for local account evidence before offering a trial.
     return FutureBuilder<void>(
       future: _firstSessionLoadFuture,
-      builder: (context, loaded) => loaded.connectionState == ConnectionState.done
-          ? _buildSession(context)
-          : ColoredBox(
-              color: ui.pokrovColor(context, ui.PokrovColors.canvas),
-              child: const Center(child: ui.PokrovMark(size: 96)),
-            ),
+      builder: (context, loaded) {
+        if (loaded.connectionState != ConnectionState.done) {
+          return ColoredBox(
+            color: ui.pokrovColor(context, ui.PokrovColors.canvas),
+            child: const Center(child: ui.PokrovMark(size: 96)),
+          );
+        }
+        if (_firstSessionReadError case final message?) {
+          return Scaffold(
+            body: SafeArea(child: Center(child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const ui.PokrovMark(size: 64),
+                const SizedBox(height: 24),
+                Text(message, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                FilledButton(onPressed: _retryFirstSessionRead, child: const Text('Повторить')),
+                TextButton(onPressed: _openGuestRecovery, child: const Text('Написать в поддержку')),
+              ]),
+            ))),
+          );
+        }
+        return _buildSession(context);
+      },
     );
   }
 
@@ -4662,7 +4702,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             subscriptionReadFailed: _subscriptionReadFailed,
             appContext: widget.appContext,
             freeProfileAccess: _accountSessionCoordinator.freeProfileAccessForDisplay,
-            loginRecoveryRequired: _accountSessionCoordinator.loginRecoveryRequired,
+            loginRecoveryDetail: _accountSessionCoordinator.loginRecoveryDetail,
             selectedRouteMode: _selectedRouteMode,
             hasProvisionedAccess: hasProvisionedAccess,
             onOpenHandoff: _showSeedHandoff,
@@ -4750,7 +4790,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                 ? null : () => unawaited(_openConnectionDiagnosticsSettings()),
             appContext: widget.appContext,
             freeProfileAccess: _accountSessionCoordinator.freeProfileAccessForDisplay,
-            loginRecoveryRequired: _accountSessionCoordinator.loginRecoveryRequired,
+            loginRecoveryDetail: _accountSessionCoordinator.loginRecoveryDetail,
             selectedRouteMode: _selectedRouteMode,
             hasProvisionedAccess: hasProvisionedAccess,
             onOpenHandoff: _showSeedHandoff,

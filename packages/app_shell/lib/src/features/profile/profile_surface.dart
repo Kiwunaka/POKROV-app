@@ -14,7 +14,7 @@ class _ProfileSection extends StatelessWidget {
     this.pendingCheckout = false,
     required this.appContext,
     required this.freeProfileAccess,
-    required this.loginRecoveryRequired,
+    required this.loginRecoveryDetail,
     required this.selectedRouteMode,
     required this.hasProvisionedAccess,
     required this.onOpenHandoff,
@@ -78,7 +78,8 @@ class _ProfileSection extends StatelessWidget {
 
   final SeedAppContext appContext;
   final FreeProfileAccess? freeProfileAccess;
-  final bool loginRecoveryRequired;
+  final String? loginRecoveryDetail;
+  bool get loginRecoveryRequired => loginRecoveryDetail != null;
   final RouteMode selectedRouteMode;
   final bool hasProvisionedAccess;
   final void Function(String label, String value) onOpenHandoff;
@@ -337,7 +338,7 @@ class _ProfileSection extends StatelessWidget {
             : activate || trial && info.awaitingFirstConnection ? '${ruDays(info!.daysLeft)} после подключения'
             : trial && info.daysLeft > 0 ? _trialTimeLeft(info, sentence: true)
             : _accessMainLabel(appContext, summary, freeProfileAccess, subscriptionInfo),
-        accessDetail: loginRecoveryRequired ? 'Войди по коду из Telegram или почты аккаунта.'
+        accessDetail: loginRecoveryRequired ? loginRecoveryDetail!
             : [
               if (subscriptionReadFailed)
                 unknown ? 'Проверь интернет и нажми «Обновить доступ».'

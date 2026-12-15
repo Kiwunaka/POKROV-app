@@ -1209,10 +1209,16 @@ String? portalFailureUserMessage(PortalFailureReason? reason) => switch (reason)
     'Вход по коду временно недоступен. Попробуй восстановить вход по почте или напиши в поддержку.',
   PortalFailureReason.deviceRevoked =>
     'Доступ этого устройства отозван. Открой «Восстановить вход» во вкладке «Доступ». Если код не помогает, используй привязанную почту или напиши в поддержку.',
-  PortalFailureReason.authSessionExpired || PortalFailureReason.freshAuthRequired ||
-  PortalFailureReason.deviceRecoveryRequired || PortalFailureReason.accessExpired ||
+  PortalFailureReason.authSessionExpired || PortalFailureReason.refreshExpired =>
+    'Срок входа истёк. Открой «Восстановить вход» во вкладке «Доступ».',
+  PortalFailureReason.sessionRevoked =>
+    'Этот сеанс завершён. Открой «Восстановить вход» во вкладке «Доступ».',
+  PortalFailureReason.freshAuthRequired =>
+    'Подтверди вход ещё раз. Открой «Восстановить вход» во вкладке «Доступ».',
+  PortalFailureReason.deviceRecoveryRequired =>
+    'На этом устройстве нужно восстановить доступ. Открой «Восстановить вход» во вкладке «Доступ».',
+  PortalFailureReason.accessExpired ||
   PortalFailureReason.refreshTokenInvalid || PortalFailureReason.refreshReuseDetected ||
-  PortalFailureReason.refreshExpired || PortalFailureReason.sessionRevoked ||
   PortalFailureReason.deviceCredentialChanged || PortalFailureReason.sessionEpochChanged ||
   PortalFailureReason.sessionIdentityChanged =>
     'Войди заново. Открой «Восстановить вход» во вкладке «Доступ». Если код не помогает, используй привязанную почту или напиши в поддержку.',
@@ -7207,30 +7213,66 @@ class AppFirstRuntimeBootstrapper
     );
   }());
 
+  static const _localReadFailure = BootstrapFailure(
+    'Не удалось прочитать данные входа на устройстве. Попробуй ещё раз.',
+    code: 'local_state_unavailable', operation: 'local_state', operationalCode: 'APP-BOOT-004',
+  );
+
+  // A missing welcome marker is not evidence that the account is new.
+  // This check neither starts a trial nor grants access to a saved account.
+  Future<bool> hasPreviousAccount(HostPlatform hostPlatform) => _waitForLocalState(() async {
+    final file = await _stateFile(hostPlatform);
+    final state = await _withAppFirstStateFileLock(file, () => _readSavedState(file));
+    return state != null && (state.expectsSecureSessionToken || state.hasSession);
+  }());
+
+  Future<_StoredBootstrapState?> _readSavedState(File file) async {
+    const invalid = BootstrapFailure(
+      'Данные входа на устройстве повреждены. Обратись в поддержку.',
+      code: 'local_state_invalid', operation: 'local_state', operationalCode: 'APP-BOOT-004',
+    );
+    try {
+      String contents;
+      try {
+        contents = await file.readAsString();
+      } on PathNotFoundException {
+        final backupFile = File('${file.path}.bak');
+        if (!await backupFile.exists()) return null;
+        await backupFile.rename(file.path);
+        contents = await file.readAsString();
+      }
+      final decoded = jsonDecode(contents);
+      if (decoded is! Map<String, dynamic>) throw invalid;
+      final state = _StoredBootstrapState.fromJson(decoded);
+      if (state.installId.trim().isEmpty) throw invalid;
+      return state;
+    } on FileSystemException {
+      throw _localReadFailure;
+    } on FormatException {
+      throw invalid;
+    }
+  }
+
+  Future<AppFirstSessionCredentials?> _readSessionPair(
+      HostPlatform hostPlatform, String installId) async {
+    try {
+      return await _sessionSecretStore.readSessionPair(
+        hostPlatform: hostPlatform, installId: installId,
+      );
+    } on PlatformException {
+      throw _localReadFailure;
+    } on FileSystemException {
+      throw _localReadFailure;
+    }
+  }
+
   Future<_StoredBootstrapState?> _loadStateFromFile(
     HostPlatform hostPlatform,
     File file, {
     bool allowMissingSession = false,
   }) async {
-    final backupFile = File('${file.path}.bak');
-    if (!await file.exists() && await backupFile.exists()) {
-      await backupFile.rename(file.path);
-    }
-    if (!await file.exists()) {
-      return null;
-    }
-
-    final decoded = jsonDecode(await file.readAsString());
-    if (decoded is! Map) {
-      throw const BootstrapFailure(
-        'This device needs to be set up again before it can connect.',
-      );
-    }
-    final parsed = _StoredBootstrapState.fromJson(
-      decoded.map(
-        (key, value) => MapEntry(key.toString(), value),
-      ),
-    );
+    final parsed = await _readSavedState(file);
+    if (parsed == null) return null;
     final invitationNow = (_invitationReceiver?.now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
     _invitationDeferUntil = parsed.invitationPendingUntil;
     _invitationNetworkDeferred = parsed.invitationId.isNotEmpty &&
@@ -7239,10 +7281,7 @@ class AppFirstRuntimeBootstrapper
     // A persisted path is untrusted input. Validate it before reading secrets
     // or allowing any authenticated route-policy/profile request.
     _validatedManagedManifestPath(parsed.managedManifestPath);
-    final securePair = await _sessionSecretStore.readSessionPair(
-      hostPlatform: hostPlatform,
-      installId: parsed.installId,
-    );
+    final securePair = await _readSessionPair(hostPlatform, parsed.installId);
     if (allowMissingSession) {
       // Recovery reads the saved install without provisioning or repairing it.
       return parsed.copyWith(
@@ -7719,10 +7758,7 @@ class AppFirstRuntimeBootstrapper
         'device_not_found', 'account_not_found', 'account_unavailable',
         'device_credential_changed', 'session_epoch_changed', 'session_identity_changed',
       }.contains(error.code)) {
-        final latest = await _sessionSecretStore.readSessionPair(
-          hostPlatform: hostPlatform,
-          installId: state.installId,
-        );
+        final latest = await _readSessionPair(hostPlatform, state.installId);
         if (_credentialsHaveAdvanced(latest, state)) {
           return _loadRefreshSuccessor(hostPlatform, state);
         }

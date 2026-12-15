@@ -11,11 +11,12 @@ class AccountSessionCoordinator {
   FreeProfileAccess? _freeProfileAccess;
   ClientSubscriptionInfo? _subscriptionInfo;
   Future<void>? _summaryRefresh;
-  bool _loginRecoveryRequired = false;
+  String? _loginRecoveryDetail;
 
   FreeProfileAccess? get freeProfileAccess => _freeProfileAccess;
   ClientSubscriptionInfo? get subscriptionInfo => _subscriptionInfo;
-  bool get loginRecoveryRequired => _loginRecoveryRequired;
+  bool get loginRecoveryRequired => _loginRecoveryDetail != null;
+  String? get loginRecoveryDetail => _loginRecoveryDetail;
 
   // A session-guarded subscription owns the account label; cached profile
   // access still governs the capabilities of that profile.
@@ -28,15 +29,21 @@ class AccountSessionCoordinator {
 
   void updateSubscriptionInfo(ClientSubscriptionInfo? value) {
     _subscriptionInfo = value;
-    _loginRecoveryRequired = false;
+    _loginRecoveryDetail = null;
   }
 
   bool recordSessionFailure(Object error) {
-    if (_loginRecoveryRequired || error is! BootstrapFailure ||
+    if (loginRecoveryRequired || error is! BootstrapFailure ||
         !(error.sessionRejected || const {
           'auth_session_expired', 'device_recovery_required', 'fresh_auth_required',
         }.contains(error.code))) return false;
-    _loginRecoveryRequired = true;
+    _loginRecoveryDetail = switch (error.code) {
+      'auth_session_expired' || 'refresh_expired' => 'Срок входа истёк. Войди снова по почте или коду.',
+      'session_revoked' => 'Сеанс завершён. Войди снова по почте или коду.',
+      'device_revoked' => 'Доступ этого устройства отозван. Подключи его заново.',
+      'device_recovery_required' => 'Сохранённый вход недоступен. Войди по почте или коду.',
+      _ => 'Войди по коду из Telegram или почты аккаунта.',
+    };
     return true;
   }
 
@@ -66,14 +73,14 @@ class AccountSessionCoordinator {
     required Future<void> Function() refreshInbox,
     required bool Function() isActive,
   }) async {
-    if (_loginRecoveryRequired) return;
+    if (loginRecoveryRequired) return;
     // These reads can refresh the same expired session. Preserve their order
     // to avoid competing account transactions during first launch.
     await refreshSubscription();
-    if (!_loginRecoveryRequired && isActive()) {
+    if (!loginRecoveryRequired && isActive()) {
       await refreshBonus();
     }
-    if (!_loginRecoveryRequired && isActive()) {
+    if (!loginRecoveryRequired && isActive()) {
       await refreshInbox();
     }
   }

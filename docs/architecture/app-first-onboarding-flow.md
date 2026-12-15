@@ -2,6 +2,8 @@
 
 The Platform [API contracts](../../../VPN/docs/architecture/api-contracts.md) own the wire fields and access rules. The client uses its install identity for device-bound sessions and stores credentials in platform secure storage.
 
+If the welcome marker is missing or unreadable, the shell checks saved session metadata before offering a trial. Evidence of a previous sign-in restores the marker. Secure storage and the server still decide whether the session works. A local read failure leaves the session intact for retry. A missing credential for a known session opens recovery. The Access tab distinguishes expiry, sign-out and device revocation while retaining the last known subscription.
+
 - On Android phones, Windows and Ubuntu Desktop, «Подключиться бесплатно» requests trial access and starts the connection with any necessary system prompts. The app verifies the connection and reads the expiry from the server. The first success offers a reminder one day before expiry. «Позже» dismisses the offer without changing notification preferences.
 - «У меня уже есть доступ» opens sign-in options. Windows offers QR sign-in here. A TV opens QR sign-in directly. On the phone, the Android app or the web cabinet shows the requesting device, account and matching digits before approval. Signing in once for another account applies only to the selected action. Declining or letting the request expire leaves the device unlinked.
 - Without a camera, enter a one-time login code on Windows. For Android TV and Google TV, enter the displayed TV code in «Устройства» → «Добавить ТВ» on the phone and confirm separately. If all slots are occupied, unlink an old device and approve the login again.

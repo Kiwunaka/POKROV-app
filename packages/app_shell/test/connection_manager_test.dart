@@ -1914,6 +1914,7 @@ void main() {
     expect(profile().runtimeHeadline, isNot(contains('Продли')));
     expect(mutations, isEmpty, reason: 'a dead API session does not revoke node-accepted paid access');
     expect(find.text('Нужно восстановить вход'), findsOneWidget);
+    expect(find.textContaining('Срок входа истёк'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });

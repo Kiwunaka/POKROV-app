@@ -232,6 +232,46 @@ void main() {
   });
   tearDown(() => messenger.setMockMethodCallHandler(runtimeChannel, null));
 
+  Future<void> waitForLocalRead(WidgetTester tester, Finder target) async {
+    // Both the marker and the saved session may need a real disk read.
+    for (var i = 0; i < 50 && target.evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
+    expect(target, findsOneWidget);
+  }
+
+  testWidgets('a damaged session can be retried without creating a trial when the marker is lost', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('pokrov-marker-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/app-first-session-android.json')..writeAsStringSync('{');
+    final marker = _MemoryFirstLaunchStore();
+    final bootstrapper = AppFirstRuntimeBootstrapper(
+      supportDirectoryResolver: () async => directory,
+      sessionSecretStore: MemoryAppFirstSessionSecretStore(),
+      httpClientFactory: () => fail('A returning device must not start a trial'),
+    );
+    await tester.pumpWidget(PokrovSeedApp(
+      appContext: buildSeedAppContext(hostPlatform: HostPlatform.android),
+      bootstrapper: bootstrapper, firstLaunchStore: marker,
+      clientExperienceStore: _MemoryExperience(),
+    ));
+    await waitForLocalRead(tester, find.text('Повторить'));
+    expect(file.readAsStringSync(), '{');
+    expect(marker.writes, 0);
+    expect(find.byKey(const ValueKey('first-launch-choice-screen')), findsNothing);
+    file.writeAsStringSync('{"schema_version":1,"install_id":"returning","account_id":"42","session_token_storage":"secure"}');
+    await tester.tap(find.text('Повторить'));
+    await waitForLocalRead(tester, find.byKey(const ValueKey('connect-action')));
+    expect(marker.writes, 1);
+    expect(find.byKey(const ValueKey('first-launch-choice-screen')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('nav-access')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await waitForLocalRead(tester, find.textContaining('Сохранённый вход недоступен'));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final platform in [HostPlatform.android, HostPlatform.windows]) {
     testWidgets('${platform.name} welcome offers optional connection diagnostics', (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -259,9 +299,9 @@ void main() {
         firstLaunchStore: _MemoryFirstLaunchStore(),
         clientExperienceStore: _MemoryExperience(),
       ));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
       final consent = find.byKey(const ValueKey('connection-diagnostics-consent'));
+      await waitForLocalRead(tester, consent);
+      await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 350));
       expect(tester.widget<SwitchListTile>(consent).onChanged, isNotNull);
       expect(tester.widget<SwitchListTile>(consent).value, isFalse);

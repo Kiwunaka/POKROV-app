@@ -42,12 +42,16 @@ class FirstSessionCoordinator {
   bool get vpnPermissionDenied =>
       _vpnPermissionState == FirstSessionVpnPermissionState.denied;
 
-  Future<bool> loadPersistedCompletion() async {
+  Future<bool> loadPersistedCompletion({Future<bool> Function()? hasPreviousAccount}) async {
     var completed = false;
     try {
       completed = await _store.isCompleted();
     } catch (_) {
       completed = false;
+    }
+    if (!completed && hasPreviousAccount != null && await hasPreviousAccount()) {
+      completed = true;
+      unawaited(persistCompletion());
     }
     if (completed) {
       _step = _FirstLaunchStep.ready;

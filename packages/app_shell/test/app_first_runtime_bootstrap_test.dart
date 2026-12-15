@@ -3400,7 +3400,7 @@ void main() {
     expect(preserved.containsKey('session_token_storage'), isFalse);
   });
 
-  test('requires recovery when secure session marker has no stored token',
+  test('distinguishes an unavailable secure store from a missing session',
       () async {
     final tempDirectory = await Directory.systemTemp.createTemp(
       'pokrov-bootstrap-missing-secret-test-',
@@ -3423,27 +3423,28 @@ void main() {
         'profile_revision': 'stored-revision',
       }),
     );
-    final bootstrapper = AppFirstRuntimeBootstrapper(
-      apiBaseUrl: 'http://127.0.0.1:1/',
-      supportDirectoryResolver: () async => tempDirectory,
-      sessionSecretStore: MemoryAppFirstSessionSecretStore(),
-      maxRequestAttempts: 1,
-      connectionTimeout: const Duration(milliseconds: 50),
-      requestTimeout: const Duration(milliseconds: 50),
-    );
-
+    AppFirstRuntimeBootstrapper open(AppFirstSessionSecretStore store) =>
+        AppFirstRuntimeBootstrapper(
+          supportDirectoryResolver: () async => tempDirectory,
+          sessionSecretStore: store,
+          httpClientFactory: () => fail('A storage failure cannot start a trial'),
+        );
+    final unavailable = open(FlutterSecureAppFirstSessionSecretStore(
+      storage: const _FailingFlutterSecureStorage(failRead: true),
+    ));
+    expect(await unavailable.hasPreviousAccount(HostPlatform.windows), isTrue);
     await expectLater(
-      bootstrapper.resolveManagedProfile(
-        hostPlatform: HostPlatform.windows,
-        routeMode: RouteMode.fullTunnel,
-      ),
-      throwsA(
-        isA<BootstrapFailure>().having(
-          (error) => error.message,
-          'message',
-          contains('восстановить доступ'),
-        ),
-      ),
+      unavailable.resolveManagedProfile(hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel),
+      throwsA(isA<BootstrapFailure>()
+          .having((error) => error.code, 'code', 'local_state_unavailable')
+          .having((error) => error.sessionRejected, 'rejected', isFalse)),
+    );
+    final bootstrapper = open(MemoryAppFirstSessionSecretStore());
+    await expectLater(
+      bootstrapper.resolveManagedProfile(hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel),
+      throwsA(isA<BootstrapFailure>()
+          .having((error) => error.code, 'code', 'device_recovery_required')
+          .having((error) => error.message, 'message', contains('восстановить доступ'))),
     );
 
     final preserved =
