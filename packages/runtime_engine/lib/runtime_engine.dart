@@ -233,6 +233,8 @@ class RuntimeSnapshot {
     this.includePackageCount,
     this.excludePackageCount,
     this.connectionPending = false,
+    this.vpnPermissionPending = false,
+    this.startAfterPermissionAgeMs,
     this.transportProofPending,
     this.transportLeaseActive,
     this.routingCatalogWindowVersion = 0,
@@ -295,6 +297,9 @@ class RuntimeSnapshot {
   final int? includePackageCount;
   final int? excludePackageCount;
   final bool connectionPending;
+  final bool vpnPermissionPending;
+  /// Native elapsed time since Android dispatched Start after VPN consent.
+  final int? startAfterPermissionAgeMs;
   /// Native bound owner lacks ATS handoff, or this UI lost the accepted lease's
   /// exact request owner; null means unsupported. This is never positive proof.
   final bool? transportProofPending;
@@ -376,6 +381,7 @@ class RuntimeSnapshot {
         includePackageCount,
         excludePackageCount,
         connectionPending,
+        vpnPermissionPending,
         transportProofPending,
         transportLeaseActive,
         routingCatalogWindowVersion,
@@ -4965,6 +4971,8 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
       includePackageCount: includePackageCount,
       excludePackageCount: excludePackageCount,
       connectionPending: connectionPending,
+      vpnPermissionPending: response['vpnPermissionPending'] == true,
+      startAfterPermissionAgeMs: _coerceInt(response['startAfterPermissionAgeMs']),
       transportProofPending: transportProofPending,
       transportLeaseActive: transportLeaseActive,
       transportCapabilities: const {RuntimePhase.initialized, RuntimePhase.configStaged, RuntimePhase.running}.contains(phase)

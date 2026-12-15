@@ -486,6 +486,7 @@ class RuntimeHostBridge(
             }
             runCatching {
                 val profile = AndroidRuntimeProfileStore.load(activity)
+                AndroidRuntimeState.markStartAfterPermission()
                 PokrovRuntimeVpnService.start(
                     activity,
                     pending.configPath,

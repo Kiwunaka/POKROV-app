@@ -117,6 +117,8 @@ internal object AndroidRuntimeState {
     private var excludePackageCount: Int = 0
     private var systemNotificationWarning: Boolean = false
     private var connectionPending: Boolean = false
+    private var permissionPending = false
+    private var startAfterPermissionNanos: Long? = null
     private var tunnelTrafficGeneration: Long = 0L
     private var tunnelTrafficState: AndroidTunnelTrafficSampleState =
         AndroidTunnelTrafficSampleState.UNAVAILABLE
@@ -416,6 +418,8 @@ internal object AndroidRuntimeState {
     @Synchronized
     fun markConnectionRequested() {
         connectionPending = true
+        permissionPending = false
+        startAfterPermissionNanos = null
         vpnValidated = null
         coreEgressValidated = null
         awgSafeDiagnosticCode = null
@@ -446,11 +450,18 @@ internal object AndroidRuntimeState {
     @Synchronized
     fun markPermissionRequested() {
         connectionPending = true
+        permissionPending = true
         lastMessage = if (systemNotificationWarning) {
             AndroidRuntimeSafety.publicFailureMessage("notification_permission_denied")
         } else {
             "Android просит разрешение, чтобы POKROV мог подключить это устройство."
         }
+    }
+
+    @Synchronized
+    fun markStartAfterPermission() {
+        permissionPending = false
+        startAfterPermissionNanos = System.nanoTime()
     }
 
     @Synchronized
@@ -924,6 +935,10 @@ internal object AndroidRuntimeState {
             "exclude_package_count" to excludePackageCount,
             "system_notification_warning" to systemNotificationWarning,
             "connection_pending" to connectionPending,
+            "vpnPermissionPending" to (connectionPending && permissionPending),
+            "startAfterPermissionAgeMs" to startAfterPermissionNanos?.let {
+                (System.nanoTime() - it).coerceAtLeast(0L) / 1_000_000L
+            },
             "hostDiagnostics" to hostDiagnostics,
             "message" to lastMessage,
         )

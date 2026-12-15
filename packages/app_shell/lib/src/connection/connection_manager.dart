@@ -357,6 +357,7 @@ class ConnectionManager extends ChangeNotifier {
       if (current() && const {'active_access_required', 'device_revoked', 'account_unavailable',
           'device_credential_changed', 'managed_profile_access_denied'}.contains(error.code)) {
         await denyAccess();
+        if (startingRef != null && current() && canCancel) await _cancelPrimaryConnect();
       } else if (startingRef != null && current() && _isTransientProfileFailure(error)) {
         await _classifyOfflineFailure(generation);
         if (current()) _publish();
@@ -3618,6 +3619,17 @@ class ConnectionManager extends ChangeNotifier {
               candidate.warpMode == 'proxy_over_warp' && candidate.network == 'tcp'));
   }
 
+  void _bindResumeNetwork(RuntimeCandidateNetwork network) {
+    _candidatePhysicalNetwork = network;
+    _candidateNetworkKey = network.selectionKey;
+    _candidateOfflineNetworkKey = _offlineCandidateNetworkKey(
+        network.selectionKey!, network.contextRef!, network.networkClass);
+    _candidateNetworkClass = network.networkClass;
+    _candidateCarrierMccMnc = network.mccMnc;
+    _candidateCarrierName = network.carrierName;
+    _candidateAccessNetworkAsn = null;
+  }
+
   Future<ManagedProfilePayload?> _prepareProvenStart(ManagedProfilePayload profile, int generation) async {
     _setPhase(ConnectionPhase.preparing, generation);
     _observability?.enterProfilePhase();
@@ -5312,13 +5324,7 @@ class ConnectionManager extends ChangeNotifier {
             throw const BootstrapFailure('Не удалось проверить сеть. Попробуй подключиться ещё раз.',
                 code: 'candidate_network_unavailable');
           }
-          _candidatePhysicalNetwork = network;
-          _candidateNetworkKey = key;
-          _candidateOfflineNetworkKey = _offlineCandidateNetworkKey(key, context, network.networkClass);
-          _candidateNetworkClass = network.networkClass;
-          _candidateCarrierMccMnc = network.mccMnc;
-          _candidateCarrierName = network.carrierName;
-          _candidateAccessNetworkAsn = null;
+          _bindResumeNetwork(network);
         }
         if (actionIntent == ConnectionTransitionIntent.connect) {
           unawaited(
@@ -5371,30 +5377,55 @@ class ConnectionManager extends ChangeNotifier {
               _connectionCoordinator.bindCancellableConnect(requestId, generation: generation);
             });
         }
-        Future<RuntimeSnapshot> activate() async {
+        Future<RuntimeSnapshot?> activate() async {
           failureOperation = 'core_connect';
           failureStage = ConnectionStage.coreStart;
           final launch = Stopwatch()..start();
-          final started = await runOwnedRuntimeAction('connect', () {
-            final pending = connectAction();
-            if (resumed != null && _resumeRefreshGeneration != generation) {
-              _resumeRefreshGeneration = generation;
-              unawaited(_refreshManagedProfileCache(alternativesOnly: true, startingRef: _candidateRef));
+          _ResumeReserve? reserve;
+          try {
+            final launching = runOwnedRuntimeAction('connect', () {
+              final pending = connectAction();
+              final primary = resumed;
+              if (primary != null && _resumeRefreshGeneration != generation) {
+                _resumeRefreshGeneration = generation;
+                final refresh = _refreshManagedProfileCache(alternativesOnly: true, startingRef: _candidateRef);
+                reserve = _ResumeReserve(this, cacheInputs, primary, generation, profileRevision,
+                    _candidatePhysicalNetwork!, refresh);
+              }
+              return pending;
+            });
+            final race = reserve;
+            var started = await (race?.awaitStart(launching) ?? launching);
+            diagnostic?.recordTunnelStart(launch.elapsedMilliseconds);
+            failureOperation = 'tunnel_settle';
+            failureStage = ConnectionStage.tunnel;
+            while (true) {
+              if (race?.stoppedForSwitch != true) {
+                started = await _settleRuntimeTransition(started,
+                  ownerGeneration: generation,
+                  waitForEgressProof: qa != null || race != null,
+                  resumeReserve: race,
+                  boundAndroidQa: qa != null && _appContext.hostPlatform == HostPlatform.android,
+                );
+              }
+              if (race == null) return started;
+              if (await race.switchIfNeeded(started)) return null;
+              if (race.stoppedForSwitch || _isTerminalConnectSnapshot(started) ||
+                  !started.supportsLiveConnect || !(started.connectionPending ||
+                  started.phase == RuntimePhase.running && started.isCoreEgressValidationPending)) return started;
+              if (!race.current || race.due) {
+                return _settleRuntimeTransition(started, ownerGeneration: generation, waitForEgressProof: true);
+              }
             }
-            return pending;
-          });
-          diagnostic?.recordTunnelStart(launch.elapsedMilliseconds);
-          failureOperation = 'tunnel_settle';
-          failureStage = ConnectionStage.tunnel;
-          return _settleRuntimeTransition(started,
-            ownerGeneration: generation,
-            waitForEgressProof: qa != null,
-            boundAndroidQa: qa != null && _appContext.hostPlatform == HostPlatform.android,
-          );
+          } finally {
+            reserve?.close();
+          }
         }
 
         final stagedDigest = current.stagedProfileDigest;
-        current = await activate();
+        final first = await activate();
+        if (first == null) return;
+        current = first;
         if (_appContext.hostPlatform == HostPlatform.windows &&
             actionIntent == ConnectionTransitionIntent.connect && qa == null &&
             !_disposed && _connectionCoordinator.ownsOperation(generation) &&
@@ -5409,7 +5440,9 @@ class ConnectionManager extends ChangeNotifier {
           // Windows confirmed rollback and retained this profile. Retry once
           // under the same deadline and keep any native transition guard.
           diagnostic?.recordRuntime(current);
-          current = await activate();
+          final retry = await activate();
+          if (retry == null) return;
+          current = retry;
         }
         if (_disposed || !_connectionCoordinator.ownsOperation(generation)) {
           return;
@@ -6429,6 +6462,7 @@ class ConnectionManager extends ChangeNotifier {
   Future<void> _recoverCandidateConnection(RuntimeSnapshot? failed, String currentRef,
       {int? ownerGeneration, bool confirmedFailure = false, bool preferCachedProfile = false,
       bool pinnedProfileFailed = false,
+      _ResumeReserve? resumeReserve,
       ({CatalogDomainPolicy policy, String digest})? smartAccessFallback}) async {
     final engine = _runtimeEngine;
     _cancelPostConnectHostHealthPolling();
@@ -6582,7 +6616,14 @@ class ConnectionManager extends ChangeNotifier {
       var usedCachedProfile = false;
       ManagedProfilePayload? payload;
       var triedBypass = false;
-      if (!refreshBitrixEndpoint && !refreshLimitedCatalog && (confirmedFailure || preferCachedProfile)) {
+      final reserve = activation == 0 ? resumeReserve : null;
+      if (reserve != null) {
+        if (!reserve.current) throw const ConnectionOperationSuperseded();
+        payload = await _prepareManagedProfile(reserve.selected, offline: true, ownerGeneration: generation,
+            smartAccessVpnFallback: smartAccessVpnFallback);
+        if (!reserve.current) throw const ConnectionOperationSuperseded();
+        usedCachedProfile = true;
+      } else if (!refreshBitrixEndpoint && !refreshLimitedCatalog && (confirmedFailure || preferCachedProfile)) {
         // A failed manual bypass still leaves the other saved bypass methods available.
         if (rolledBackWhitelist) {
           triedBypass = true;
@@ -6648,6 +6689,32 @@ class ConnectionManager extends ChangeNotifier {
       }
       RuntimeSnapshot current;
       _connectionDiagnostic?.enter(ConnectionDiagnosticStage.core);
+      if (reserve != null) {
+        if (!retryInitialActivation) await _recordTrafficBeforeReplacement(generation);
+        final updated = await reserve.verify(failed: true);
+        final latest = await _withRuntimeActionTimeout('resumeSnapshot', _runtimeEngine.snapshot,
+            ownerGeneration: generation);
+        if (!reserve.current) throw const ConnectionOperationSuperseded();
+        if (latest.coreEgressValidated == true && latest.phase == RuntimePhase.running) {
+          _protectedHandoffActive = false;
+          _update(() {
+            _runtimeSnapshot = latest;
+            _activePhase = null;
+            _runtimeHeadline = null;
+          });
+          if (_isConnectionProven(latest)) _finalizeProvenConnection(latest);
+          _schedulePostConnectHostHealthRefresh(latest);
+          return;
+        }
+        if (updated == null || updated.cacheEntryId != prepared.cacheEntryId ||
+            latest.connectionPending || retryInitialActivation && !_runtimeStopConfirmed(latest)) {
+          throw const BootstrapFailure('Сеть или доступ изменились. Подключись ещё раз.',
+              code: 'managed_profile_superseded', statusCode: 409);
+        }
+        _transportCatalog = updated.transportCatalog;
+        _candidateRef = updated.materialCandidate!.candidateRef;
+        _bindResumeNetwork(reserve.network);
+      }
       if (retryInitialActivation) {
         // A stopped runtime has no live owner to replace. Stage/connect retains
         // any native transition guard, both on initial failure and recovery.
@@ -6655,6 +6722,7 @@ class ConnectionManager extends ChangeNotifier {
             () => _stageManagedProfileWithLeaseBinding(prepared), ownerGeneration: generation);
         if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
         _update(() => _runtimeSnapshot = current);
+        if (reserve != null && !reserve.current) throw const ConnectionOperationSuperseded();
         current = await _withRuntimeActionTimeout('connect', _runtimeEngine.connect,
             ownerGeneration: generation);
       } else {
@@ -6678,7 +6746,7 @@ class ConnectionManager extends ChangeNotifier {
             return;
           }
         }
-        await _recordTrafficBeforeReplacement(generation);
+        if (reserve == null) await _recordTrafficBeforeReplacement(generation);
         try {
           current = await _withRuntimeActionTimeout('replaceManagedProfile',
               () => _stageManagedProfileWithLeaseBinding(prepared, replaceProtected: true), ownerGeneration: generation);
@@ -7034,6 +7102,7 @@ class ConnectionManager extends ChangeNotifier {
     int? ownerGeneration,
     bool waitForEgressProof = false,
     bool boundAndroidQa = false,
+    _ResumeReserve? resumeReserve,
   }) async {
     final engine = _runtimeEngine;
     final RuntimeConnectCancellation? cancellation =
@@ -7047,6 +7116,7 @@ class ConnectionManager extends ChangeNotifier {
           requestId: requestId,
           waitForEgressProof: waitForEgressProof,
           boundAndroidQa: boundAndroidQa,
+          resumeReserve: resumeReserve,
           deadline: requestId == null
               ? null
               : _withinConnectBudget(snapshot.connectionPending || waitForEgressProof
@@ -7065,6 +7135,7 @@ class ConnectionManager extends ChangeNotifier {
     required bool boundAndroidQa,
     int? ownerGeneration,
     Duration? deadline,
+    _ResumeReserve? resumeReserve,
     bool waitForEgressProof = false,
   }) async {
     final generation =
@@ -7093,10 +7164,13 @@ class ConnectionManager extends ChangeNotifier {
     for (var attempt = 0; attempt < maxAttempts; attempt += 1) {
       final remaining = deadline == null ? null : deadline - elapsed.elapsed;
       if (remaining != null && remaining <= Duration.zero) break;
-      await Future<void>.delayed(
-          remaining != null && remaining < const Duration(milliseconds: 450)
-              ? remaining
-              : const Duration(milliseconds: 450));
+      final delay = remaining != null && remaining < const Duration(milliseconds: 450)
+          ? remaining : const Duration(milliseconds: 450);
+      if (resumeReserve == null) {
+        await Future<void>.delayed(delay);
+      } else {
+        await resumeReserve.waitForSnapshot(delay);
+      }
       final snapshotBudget =
           deadline == null ? null : deadline - elapsed.elapsed;
       if (snapshotBudget != null && snapshotBudget <= Duration.zero) break;
@@ -7120,10 +7194,11 @@ class ConnectionManager extends ChangeNotifier {
         _runtimeSnapshot = current;
         _runtimeHeadline = null;
       });
+      if (resumeReserve != null) await resumeReserve.observePermission(current);
       if (current.phase == RuntimePhase.running && !proofPending(current)) {
         return current;
       }
-      if (_isTerminalConnectSnapshot(current) ||
+      if (resumeReserve?.due == true || _isTerminalConnectSnapshot(current) ||
           !current.connectionPending && !proofPending(current)) {
         return current;
       }

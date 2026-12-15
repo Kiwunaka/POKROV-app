@@ -975,7 +975,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
       required ManagedProfilePayload payload, required Duration timeout, required String expectedNetworkContext}) async {
     probeContexts.add(expectedNetworkContext);
     probeTimeouts.add(timeout);
-    expect(value(phase).transportCapabilities, isNotNull);
+    expectSync(value(phase).transportCapabilities, isNotNull);
     final protocol = payload.source?.protocol ?? 'vless';
     probedPayloads.add(payload);
     probedProtocols.add(protocol);
@@ -1046,14 +1046,14 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
     handoffProfiles.add(payload.profileName);
     handoffCalls++;
     _request = 'handoff-$handoffCalls';
-    expect(activeProbes, isEmpty);
+    expectSync(activeProbes, isEmpty);
     if (!handoffStarted.isCompleted) handoffStarted.complete();
     await handoffRelease?.future;
     warpEgressFailure = failHandoff || failedHandoffProfile == payload.profileName ||
         (failedHandoffProtocol != null && failedHandoffProtocol == payload.source?.protocol) ||
         cancelled.contains(_request);
     if (!warpEgressFailure) restoredHandoffGuard = false;
-    if (pendingHandoffEgress) pendingFirstEgress = true;
+    pendingFirstEgress = pendingHandoffEgress;
     phase = hostPlatform == HostPlatform.windows && warpEgressFailure && !failedHandoffKeepsRunning
         ? RuntimePhase.configStaged : RuntimePhase.running;
     return value(phase);
@@ -1072,6 +1072,8 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
   bool releaseConnectOnCancel = false;
   bool overlappingMutation = false;
   bool pendingFirstEgress = false;
+  bool vpnPermissionPending = false;
+  int? startAfterPermissionAgeMs;
   bool pendingHandoffEgress = false;
   bool resolveFirstEgressOnSnapshot = true;
   bool connectionPending = false;
@@ -1102,7 +1104,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
         // when the same staged profile remains available for another Start.
         canConnect: phase.index >= RuntimePhase.configStaged.index && !(guardFailures > 0 && restoredHandoffGuard),
         message: statusMessage,
-        connectionPending: connectionPending,
+        connectionPending: connectionPending || vpnPermissionPending,
         lastStopReason: lastStopReason,
         fetchedProfileSource: profileSource,
          stagedProfileSource: stagedReuseInvalidated ? null : profileSource,
@@ -1116,6 +1118,8 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
             ? 'android_private_stage_request_sha256' : 'windows_service_stage_request_sha256',
         proofObservedAt: phase == RuntimePhase.running && !warpEgressFailure ? proofObservedAt : null,
         activeDisplayNodeCode: activeDisplayNodeCode,
+        vpnPermissionPending: vpnPermissionPending,
+        startAfterPermissionAgeMs: startAfterPermissionAgeMs,
         transportProofPending: transportProofPending,
         transportCapabilities: supportsCandidates && phase != RuntimePhase.artifactReady && !coreInitializationPending
             ? RuntimeTransportCapabilities.fromWire(jsonEncode({'schema': 1,
@@ -1749,6 +1753,145 @@ void main() {
       }
     });
   }
+  testWidgets('resumed Windows Start joins its cancelled writer before using a verified reserve', (tester) async {
+    final runtime = _Runtime(heldOperation: 'connect', hostPlatform: HostPlatform.windows)
+      ..supportsCandidates = true
+      ..releaseConnectOnCancel = true;
+    final cache = _CachedBootstrapper()..alreadyProven = true;
+    final manager = _manager(runtime, cache,
+        authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+    try {
+      final connecting = manager.connect();
+      await tester.pump();
+      expect(runtime.connectCalls, 1);
+      expect(runtime.probedPayloads.single.profileName, 'de:cached_1');
+      expect(manager.presentation.isVerified, isFalse);
+      await tester.pump(const Duration(milliseconds: 4999));
+      expect(runtime.cancelled, isEmpty);
+      expect(runtime.stagedPayloads, hasLength(1));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(runtime.cancelled, ['request-1']);
+      expect(runtime.connectCalls, 2);
+      await connecting;
+      expect(runtime.overlappingMutation, isFalse);
+      expect(runtime.stagedPayloads.last.profileName, 'de:cached_1');
+      expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  testWidgets('resumed Android egress starts the reserve clock after system VPN permission', (tester) async {
+    final runtime = _Runtime()..supportsCandidates = true..pendingFirstEgress = true
+      ..resolveFirstEgressOnSnapshot = false..vpnPermissionPending = true;
+    final manager = _manager(runtime, _CachedBootstrapper()..alreadyProven = true);
+    try {
+      final connecting = manager.connect();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 9));
+      expect(runtime.connectCalls, 1);
+      expect(runtime.probeContexts, isEmpty);
+      expect(runtime.cancelled, isEmpty);
+      runtime..vpnPermissionPending = false..candidateKey = 'network-b'..candidateContext = 'context-b'
+        ..startAfterPermissionAgeMs = 450;
+      await tester.pump(const Duration(milliseconds: 4999));
+      expect(runtime.probeContexts, ['context-b']);
+      expect(runtime.handoffCalls, 0);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(runtime.handoffCalls, 1);
+      await connecting;
+      expect(manager.presentation.isVerified, isTrue);
+    } finally {
+      manager.dispose();
+    }
+  });
+
+  for (final scenario in ['early', 'late', 'tie', 'failure', 'network', 'cancel', 'revoked', 'changed']) {
+    testWidgets('resumed Android egress and verified reserve - $scenario', (tester) async {
+      final runtime = _Runtime()..supportsCandidates = true..pendingFirstEgress = true..resolveFirstEgressOnSnapshot = false;
+      final release = Completer<void>();
+      runtime.alternateProbeGate = release.future;
+      final refresh = Completer<void>();
+      final cache = _CachedBootstrapper()..alreadyProven = true;
+      if (scenario == 'revoked') {
+        cache..cacheRefreshGate = refresh.future
+          ..nextCacheRefreshFailure = const BootstrapFailure('withdrawn', statusCode: 403, code: 'device_revoked');
+      }
+      final manager = _manager(runtime, cache);
+      try {
+        final connecting = manager.connect();
+        await tester.pump();
+        expect(runtime.connectCalls, 1);
+        expect(runtime.probedPayloads.single.profileName, 'de:cached_1');
+        expect(manager.presentation.isVerified, isFalse);
+        if (scenario == 'cancel') {
+          final cancelling = manager.cancel();
+          await tester.pump(const Duration(milliseconds: 500));
+          release.complete();
+          await tester.pump(const Duration(seconds: 6));
+          await cancelling;
+          await connecting;
+          expect(runtime.handoffCalls, 0);
+          expect(runtime.activeProbes, isEmpty);
+          expect(manager.presentation.isVerified, isFalse);
+          return;
+        }
+        final late = scenario == 'late';
+        await tester.pump(Duration(milliseconds: late ? 6500 : 2000));
+        expect(runtime.handoffCalls, 0);
+        expect(runtime.calls, isNot(contains('disconnect')));
+        release.complete();
+        await tester.pump();
+        if (scenario == 'revoked' || scenario == 'changed') {
+          if (scenario == 'revoked') {
+            refresh.complete();
+          } else {
+            cache.materialConfigPayload = '{"outbounds":[]}';
+          }
+          await tester.pump(const Duration(seconds: 6));
+          expect(runtime.handoffCalls, 0);
+          expect(manager.presentation.isVerified, isFalse);
+          if (scenario == 'revoked') {
+            expect(runtime.calls, contains('disconnect'));
+          } else {
+            runtime.pendingFirstEgress = false;
+            await tester.pump(const Duration(milliseconds: 450));
+            expect(manager.presentation.isVerified, isTrue);
+          }
+          await connecting;
+          return;
+        }
+        if (scenario == 'failure') {
+          runtime..pendingFirstEgress = false..warpEgressFailure = true;
+          await tester.pump(const Duration(milliseconds: 500));
+        } else if (!late) {
+          await tester.pump(const Duration(milliseconds: 2999));
+          expect(runtime.handoffCalls, 0);
+          if (scenario == 'tie') runtime.pendingFirstEgress = false;
+          if (scenario == 'network') {
+            runtime..candidateContext = 'context-b'..candidateKey = 'network-b';
+            runtime.alternateProbeGate = runtime.probeRelease.future;
+          }
+          await tester.pump(const Duration(milliseconds: 1));
+          if (scenario == 'network') {
+            expect(runtime.probeContexts, ['context-a', 'context-b']);
+            expect(runtime.handoffCalls, 0);
+            runtime.probeRelease.complete();
+            await tester.pump();
+          }
+        }
+        expect(runtime.handoffCalls, scenario == 'tie' ? 0 : 1, reason: manager.headline);
+        expect(runtime.connectCalls, 1);
+        expect(runtime.calls, isNot(contains('disconnect')));
+        expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
+        await connecting;
+        expect(cache.provenNetworks.last.$1, scenario == 'network' ? 'network-b' : 'network-a');
+      } finally {
+        manager.dispose();
+      }
+    });
+  }
+
   testWidgets('aggregate Connect deadline cancels and joins a hung native phase and allows a fresh attempt', (tester) async {
     final runtime = _Runtime(heldOperation: 'connect', hostPlatform: HostPlatform.windows)
       ..releaseConnectOnCancel = true;

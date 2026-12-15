@@ -546,8 +546,15 @@ class AndroidRuntimeStateTest {
         assertFalse(AndroidRuntimeState.snapshot()["connection_pending"] as Boolean)
 
         AndroidRuntimeState.markConnectionRequested()
+        AndroidRuntimeState.markPermissionRequested()
+        assertTrue(AndroidRuntimeState.snapshot()["vpnPermissionPending"] as Boolean)
+        assertNull(AndroidRuntimeState.snapshot()["startAfterPermissionAgeMs"])
+        AndroidRuntimeState.markStartAfterPermission()
         AndroidRuntimeState.markRunning("POKROV включен на этом устройстве.")
-        assertFalse(AndroidRuntimeState.snapshot()["connection_pending"] as Boolean)
+        val running = AndroidRuntimeState.snapshot()
+        assertFalse(running["connection_pending"] as Boolean)
+        assertFalse(running["vpnPermissionPending"] as Boolean)
+        assertTrue(running["startAfterPermissionAgeMs"] as Long >= 0)
     }
 
     @Test
