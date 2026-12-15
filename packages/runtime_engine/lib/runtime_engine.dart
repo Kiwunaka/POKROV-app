@@ -989,7 +989,7 @@ String _publicRuntimeMessage({
     case 'profile_staging_failed':
       return 'POKROV не смог подготовить настройки подключения.';
     case 'profile_payload_invalid':
-      return 'POKROV отклонил некорректные настройки подключения.';
+      return 'POKROV не смог применить настройки VPN. В разделе «Помощь» нажми «Проверить соединение».';
     case 'config_apply_failed':
       return 'POKROV не смог применить настройки подключения.';
     case 'vpn_permission_denied':

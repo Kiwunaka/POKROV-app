@@ -4769,13 +4769,14 @@ void main() {
     flow: '', minimumClientRelease: '1.5.0', minimumCoreRelease: null,
     platforms: {HostPlatform.android, HostPlatform.windows}, requiredFeatures: const {});
 
-  for (final scenario in ['prepare', 'switch', 'restored', 'network', 'last-check', 'stop', 'changed']) {
+  for (final scenario in ['prepare', 'switch', 'auto', 'restored', 'network', 'last-check', 'stop', 'changed']) {
     test('isolation handoff rechecks the live session and matching exit: $scenario', () async {
       final original = germanRoute('de', 0);
       final reserve = germanRoute('de2', 2);
       final foreign = germanRoute('nl', 1, country: 'NL');
       final cache = _ContinuityBootstrapper()..alreadyProven = true;
       final preparing = scenario == 'prepare';
+      final country = scenario == 'auto' ? '' : 'DE';
       final runtime = _RecoveryRuntime(hostPlatform: preparing ? HostPlatform.windows : HostPlatform.android)
         ..supportsCandidates = true..profileDigest = 'a' * 64;
       final manager = _manager(runtime, cache, authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
@@ -4783,13 +4784,13 @@ void main() {
       cache.cachedCatalog = TransportCandidateCatalog(revision: 'cached', selectedCandidateRef: original.candidateRef,
           candidates: [original, foreign, reserve]);
       final inputs = ManagedProfileCacheInputs(hostPlatform: runtime.hostPlatform,
-          routeMode: RouteMode.fullTunnel, preferredCountryCode: 'DE');
+          routeMode: RouteMode.fullTunnel, preferredCountryCode: country);
       final materials = await cache.loadCachedManagedCandidateProfiles(inputs,
           candidateRefs: {reserve.candidateRef, foreign.candidateRef});
       final row = materials[reserve.candidateRef]!;
       cache.initial = (switchAfter: preparing ? 180 : 0, profile: row.copyWith(candidateMaterials: materials));
       manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
-          preferredCountryCode: 'DE', firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.fullTunnel), const {});
+          preferredCountryCode: country, firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.fullTunnel), const {});
       await manager.connect();
       if (preparing) {
         await Future<void>.delayed(Duration.zero);
@@ -4800,7 +4801,7 @@ void main() {
         return;
       }
       await cache.confirmed.future.timeout(const Duration(seconds: 2));
-      expect(cache.requested, [('de', 'DE'), ('de', 'DE')]);
+      expect(cache.requested, [('de', country), ('de', country)]);
       expect(runtime.handoffCalls, 0);
       expect(runtime.probedPayloads.last.materialCandidateRef, reserve.candidateRef);
       if (scenario == 'network') runtime.candidateContext = 'new-network';
@@ -4814,7 +4815,7 @@ void main() {
         _ => cache.initial,
       });
       await Future<void>.delayed(Duration.zero);
-      if (scenario == 'switch') {
+      if (scenario == 'switch' || scenario == 'auto') {
         expect(runtime.handoffProfiles, [reserve.candidateRef], reason: manager.headline);
         expect(cache.cached, [reserve.candidateRef]);
         expect(manager.materialCandidate?.nodeCode, 'de2');

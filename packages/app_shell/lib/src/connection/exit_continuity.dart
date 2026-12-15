@@ -42,10 +42,15 @@ class _ExitContinuity {
   Iterable<ManagedProfilePayload> _alternatives(ManagedProfilePayload profile, RuntimeCandidateNetwork network) sync* {
     final catalog = profile.transportCatalog;
     if (catalog == null) return;
+    final materials = profile.candidateMaterials;
     final eligible = owner._eligibleResumeCandidates(inputs, selected, catalog, network)
-        .where((row) => row.nodeCode != selected.nodeCode && profile.candidateMaterials.containsKey(row.candidateRef));
-    for (final row in inputs.reserves(selected, eligible, catalog, proven: selected)) {
-      final material = profile.candidateMaterials[row.candidateRef]!;
+        .where((row) => row.nodeCode != selected.nodeCode && materials.containsKey(row.candidateRef)).toList();
+    // An isolated exit is still working. Preserve its country, protocol and
+    // ingress before considering the diverse reserves used after a failure.
+    final equivalent = eligible.where((row) => inputs.matchesRoute(row, selected)).toList()
+      ..sort((a, b) => a.priority.compareTo(b.priority));
+    for (final row in {...equivalent, ...inputs.reserves(selected, eligible, catalog, proven: selected)}) {
+      final material = materials[row.candidateRef]!;
       if (material.freeProfileAccess?.accessState == grant.access.accessState &&
           material.materialCandidate?.nodeCode == row.nodeCode) yield material;
     }

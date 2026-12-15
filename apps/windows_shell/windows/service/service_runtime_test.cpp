@@ -1153,6 +1153,7 @@ void TestCoreErrorsAreSanitized() {
     return;
   }
   auto fake = std::make_unique<FakeCoreRuntime>();
+  auto* observed = fake.get();
   fake->start_error = "raw provider secret must not cross IPC";
   RuntimeHost host(std::move(fake), std::make_unique<FakeEgressProbe>(),
                    std::make_unique<FakeRecovery>(), root, false);
@@ -1165,6 +1166,10 @@ void TestCoreErrorsAreSanitized() {
          "core start failure category was not sanitized");
   Expect(!Contains(result, "provider secret"),
          "raw core error crossed the service boundary");
+  observed->start_error = "profile_payload_invalid";
+  const auto invalid = host.Connect(StagedDigest(host));
+  Expect(invalid.status == Status::kNotReady && Contains(invalid, "failure=profile_payload_invalid"),
+         "rejected settings were reported as a generic Core failure");
   RemoveTestRoot(root);
 }
 
@@ -2373,6 +2378,7 @@ void TestProtectedHandoffRetainsGuardUntilVerifiedOrExplicitOff() {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::string(argv[1]) == "--kill-switch") {
+    TestCoreErrorsAreSanitized();
     TestKillSwitchAfterTunnelStart();
     TestOwnedDnsProtectsStartAndRetriesProof();
     TestProtectedHandoffRetainsGuardUntilVerifiedOrExplicitOff();

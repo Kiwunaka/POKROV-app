@@ -947,9 +947,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
       return "core_event_context_failed";
     }
     ++start_attempts_;
-    return StringResult(start_(encoded.c_str(), disable_memory_limit)).empty()
-               ? ""
-               : "core_start_failed";
+    return StartResult(start_(encoded.c_str(), disable_memory_limit));
   }
 
   bool SupportsInterruptibleStart() const override {
@@ -1007,8 +1005,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
     auto check = interrupted;
     char* result = start_interruptible_(encoded.c_str(), disable_memory_limit,
                                        CheckCoreInterruption, &check);
-    if (result == nullptr) return "core_start_failed";
-    return StringResult(result).empty() ? "" : "core_start_failed";
+    return StartResult(result);
   }
 
   std::string Stop() override {
@@ -1121,6 +1118,13 @@ class InstalledCoreRuntime final : public CoreRuntime {
     if (events_ != nullptr) {
       events_->RecordCoreOperationalEvent(event);
     }
+  }
+
+  std::string StartResult(char* result) const {
+    if (!result) return "core_start_failed";
+    const auto code = StringResult(result);
+    if (code.empty()) return "";
+    return code == "CORE-005" ? "profile_payload_invalid" : "core_start_failed";
   }
 
   std::string StringResult(char* value) const {
@@ -1736,7 +1740,8 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
     }
     if (!kill_switch_ && transition_guard_ && !transition_guard_->ExplicitOff().empty())
       return Fail(Status::kNotReady, "transition_guard_failed");
-    return Fail(Status::kNotReady, "core_start_failed");
+    return Fail(Status::kNotReady, start_error == "profile_payload_invalid"
+        ? "profile_payload_invalid" : "core_start_failed");
   }
   if (const auto result = interruption(true)) return *result;
   recovery_error = recovery_->Record(RecoveryStage::kNetworkApplied);

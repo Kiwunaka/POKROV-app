@@ -963,7 +963,7 @@ void main() {
       expect(windows.guardFailureCode, kind == 'transition_guard_failed' ? 'S12-0' : null);
       _expectNoSensitiveRuntimeDetail(windows.message);
       if (kind == 'profile_payload_invalid') {
-        expect(windows.message, 'POKROV отклонил некорректные настройки подключения.');
+        expect(windows.message, 'POKROV не смог применить настройки VPN. В разделе «Помощь» нажми «Проверить соединение».');
       }
     }
     nativeFailure = 'transition_guard_failed';
