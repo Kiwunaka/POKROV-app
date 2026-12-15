@@ -58,6 +58,7 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
   Duration exactProfileDelay = Duration.zero;
   Object? exactProfileFailure;
   String? rebootingCountry;
+  String? rebootingNode;
   String accessNetworkAsn = '';
   String? materialConfigPayload;
   FreeProfileAccess? profileAccess;
@@ -117,7 +118,8 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
     lastProfileTimeout = timeout;
     profileTimeouts.add(timeout);
     requestedCountries.add(preferredCountryCode);
-    if (rebootingCountry == preferredCountryCode) {
+    if (rebootingCountry == preferredCountryCode ||
+        rebootingNode == (selectedCandidateRef.isEmpty ? preferredNodeCode : selectedCandidateRef.split(':').first)) {
       throw const BootstrapFailure('Scheduled reboot', code: 'country_exit_reboot',
           statusCode: 409, operation: 'GET /api/client/profile/managed');
     }
@@ -4944,6 +4946,56 @@ void main() {
       await manager.disconnect();
       await manager.connect();
       expect(manager.materialCandidate?.nodeCode, 'es');
+      await manager.disconnect();
+    });
+  }
+
+  for (final scenario in ['bridge', 'node', 'incompatible', 'unknown']) {
+    test('cold reboot with a manual selection preserves the ingress and protocol: $scenario', () async {
+      final direct = scenario == 'node';
+      final original = germanRoute('es', 0, country: 'ES', bridge: direct ? null : 'lampa');
+      final matching = germanRoute('nl', 3, country: 'NL', bridge: direct ? null : 'mini');
+      final alternatives = [
+        germanRoute('de', 1, bridge: direct ? 'lampa' : null),
+        germanRoute('de2', 2, bridge: direct ? null : 'lampa', profile: 'other'),
+        if (scenario != 'incompatible') matching,
+      ];
+      final cache = _CachedBootstrapper(bundle: true)
+        ..cacheAvailable = scenario != 'unknown'
+        ..cachedCatalog = TransportCandidateCatalog(revision: 'previous', selectedCandidateRef: original.candidateRef,
+            candidates: [original])
+        ..candidates = alternatives
+        ..rebootingNode = 'es';
+      final runtime = _Runtime(hostPlatform: direct ? HostPlatform.windows : HostPlatform.android)
+        ..supportsCandidates = true;
+      final preferences = _ExperienceStore()..saved = const PokrovClientExperienceState.empty().copyWith(
+          interfaceMode: PokrovInterfaceMode.advanced, preferredNodeCode: direct ? 'es' : '',
+          preferredCandidateRef: direct ? '' : original.candidateRef);
+      final notices = <String>[];
+      final manager = _manager(runtime, cache, experienceStore: preferences, notices: notices,
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+      addTearDown(manager.dispose);
+      manager.restoreConnectionPreferences(preferences.saved, const {});
+      await manager.connect();
+      if (scenario == 'incompatible' || scenario == 'unknown') {
+        expect(runtime.probedPayloads, isEmpty);
+        expect(runtime.connectCalls, 0);
+        expect(notices.any((text) => text.contains('вы подключены')), isFalse);
+        expect(manager.headline, contains('Сервер перезагружается'));
+        return;
+      }
+      expect(manager.status.phase, ConnectionPhase.connected, reason: manager.headline);
+      expect(runtime.probedPayloads.map((row) => row.profileName), [matching.candidateRef]);
+      expect(cache.resolutions.last.selected, matching.candidateRef);
+      expect(runtime.stagedProfile, matching.candidateRef);
+      expect(notices.where((text) => text.contains('через Нидерланды')), hasLength(1));
+      expect(preferences.saved.preferredCandidateRef, direct ? '' : original.candidateRef);
+      expect(preferences.saved.preferredNodeCode, direct ? 'es' : '');
+      await manager.disconnect();
+      cache.rebootingNode = null;
+      cache.candidates = [original, ...alternatives];
+      await manager.connect();
+      expect(runtime.stagedProfile, original.candidateRef);
       await manager.disconnect();
     });
   }

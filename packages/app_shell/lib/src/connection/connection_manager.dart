@@ -124,6 +124,7 @@ class ConnectionManager extends ChangeNotifier {
   _UdpUpgradeSearch? _udpSearch;
   _ExitContinuity? _exitContinuity;
   _RouteAlternative? _temporaryRoute;
+  bool _pendingRebootNotice = false;
   String? _announcedServiceCountry;
   _RouteAlternative? _routeOffer;
 
@@ -3316,7 +3317,12 @@ class ConnectionManager extends ChangeNotifier {
     final discoverCandidates = !signedTransport && engine is RuntimeCandidateProbing && features.isNotEmpty;
     final useCandidateProbes = discoverCandidates && _connectionCoordinator.actionInFlight;
     domain.TransportCandidate? replacementFor;
+    domain.TransportCandidate? rebootSource;
+    const unavailableDuringReboot = BootstrapFailure(
+        'Сервер перезагружается. Попробуй позже или выбери другой способ подключения.',
+        code: 'candidate_reboot_unavailable', operationalCode: 'CONN-008');
     Future<ManagedProfilePayload> resolve({String candidateRef = '', bool select = true,
+        domain.TransportCandidate? rebootTarget,
         bool cache = true, Future<void>? stop, Duration? preparationTimeout}) => _bootstrapper.resolveManagedProfile(
       timeout: _connectDeadline?.command == _commandNumber
           ? _withinConnectBudget(preparationTimeout ?? deadline ?? _actionTimeout)
@@ -3328,10 +3334,11 @@ class ConnectionManager extends ChangeNotifier {
       runtimeFeatures: features,
       coreRelease: _runtimeSnapshot?.coreVersion,
       selectedApps: inputs.selectedApps,
-      preferredNodeCode: replacementFor == null ? inputs.preferredNodeCode : '',
+      preferredNodeCode: replacementFor == null && rebootSource == null ? inputs.preferredNodeCode : '',
       preferredVariantId: inputs.preferredNodeCode.trim().isEmpty ? 'direct' : inputs.preferredVariantId,
-      preferredCountryCode: replacementFor?.countryCode ?? inputs.preferredCountryCode,
-      preferredCandidateRef: inputs.preferredCandidateRef,
+      preferredCountryCode: rebootSource != null ? rebootTarget?.countryCode ?? ''
+          : replacementFor?.countryCode ?? inputs.preferredCountryCode,
+      preferredCandidateRef: rebootSource != null ? rebootTarget?.candidateRef ?? '' : inputs.preferredCandidateRef,
       excludedNodeCodes: inputs.preferredNodeCode.trim().isEmpty ? _activeAutomaticNodeExclusions() : const <String>{},
       onAccessWaiting: awaitActivation && preparationTimeout == null
           ? _connectDeadline?.waitForAccess : null,
@@ -3365,20 +3372,28 @@ class ConnectionManager extends ChangeNotifier {
       if (!useCandidateProbes || !error.isUnavailableManagedCandidate || error.sessionRejected ||
           invitation != null || _tcpFallbackFromRevision.isNotEmpty) rethrow;
       requireCurrent();
-      if (error.code == 'country_exit_reboot' && _temporaryRoute == null && _canOfferRoute &&
-          inputs.preferredCountryCode.isNotEmpty && pinnedCandidate.isEmpty && inputs.preferredNodeCode.isEmpty) {
-        final next = await _countryAlternative(inputs.preferredCountryCode);
-        requireCurrent();
-        if (next == null) rethrow;
-        _temporaryRoute = next;
-        inputs = _managedProfileCacheInputs;
-        _notify('Сервер перезагружается. До отключения VPN подключаемся через ${next.target}.');
-      } else {
-        final previous = previousProfile?.transportCatalog ?? _transportCatalog;
-        if (previous != null) {
-          replacementFor = inputs.manualRoute(previous,
-              proven: previousProfile?.resumeProven == true ? previousProfile?.materialCandidate : null);
+      final previous = previousProfile?.transportCatalog ?? _transportCatalog;
+      final original = previous == null ? null : inputs.manualRoute(previous,
+          proven: previousProfile?.resumeProven == true ? previousProfile?.materialCandidate : null);
+      if (error.code == 'country_exit_reboot') {
+        if (_temporaryRoute != null || !_canOfferRoute || manualWhitelistProfile.isNotEmpty) rethrow;
+        if (pinnedCandidate.isNotEmpty || inputs.preferredNodeCode.isNotEmpty) {
+          // A pin alone cannot describe the protocol or whether an ingress bridge is required.
+          if (original == null || original.countryCode == 'ZZ' ||
+              inputs.preferredCountryCode.isNotEmpty && inputs.preferredCountryCode != original.countryCode) {
+            throw unavailableDuringReboot;
+          }
+          rebootSource = original;
+        } else {
+          final next = await _countryAlternative(inputs.preferredCountryCode);
+          requireCurrent();
+          if (next == null) throw unavailableDuringReboot;
+          _temporaryRoute = next;
+          inputs = _managedProfileCacheInputs;
+          _pendingRebootNotice = true;
         }
+      } else {
+        replacementFor = original;
         // A catalog upgrade or rollback can change relay identifiers. Never
         // probe the refused material again, even if a stale list includes it.
         if (relayProfiles.contains(manualWhitelistProfile) && pinnedCandidate.isNotEmpty) {
@@ -3395,6 +3410,7 @@ class ConnectionManager extends ChangeNotifier {
     }
     requireCurrent();
     final catalog = payload.transportCatalog;
+    if (rebootSource != null && catalog == null) throw unavailableDuringReboot;
     if ((replacementFor != null || inputs.temporary || manualWhitelistProfile.isNotEmpty) && catalog == null) {
       throw const BootstrapFailure('Нет подходящего сервера в выбранной стране.',
           code: 'candidate_selection_exhausted', operationalCode: 'CONN-008');
@@ -3406,7 +3422,7 @@ class ConnectionManager extends ChangeNotifier {
     }
     // An unproven first attempt can expose fresh public choices after failure.
     // Keep the current catalog while a proven or restored tunnel is retained.
-    if (_activeCandidateRef == null &&
+    if (rebootSource == null && _activeCandidateRef == null &&
         _runtimeSnapshot?.phase != RuntimePhase.running && !retainsProtection) {
       _update(() => _transportCatalog = catalog);
     }
@@ -3455,26 +3471,32 @@ class ConnectionManager extends ChangeNotifier {
         if (remembered != null) _candidateSelector.restoreSuccess(key, remembered);
       }
       var country = replacementFor?.countryCode ?? inputs.preferredCountryCode;
-      if (replacementFor == null && inputs.preferredNodeCode.isNotEmpty) {
+      if (rebootSource == null && replacementFor == null && inputs.preferredNodeCode.isNotEmpty) {
         for (final candidate in catalog.candidates) {
           if (candidate.nodeCode == inputs.preferredNodeCode) { country = candidate.nodeCountryCode(catalog.candidates); break; }
         }
       }
-      if (inputs.preferredNodeCode.isNotEmpty && country.isEmpty) {
+      if (rebootSource == null && inputs.preferredNodeCode.isNotEmpty && country.isEmpty) {
         throw const BootstrapFailure('В выбранной стране сейчас нет доступного подключения.', code: 'candidate_country_unavailable');
       }
       _setPhase(recoveryCandidateRef.isEmpty ? ConnectionPhase.probing : ConnectionPhase.recovering, generation);
       final initial = payload;
       final bundled = initial.candidateMaterials;
+      // Material from the unrestricted discovery read has the wrong cache binding
+      // for a manual reboot. Request each compatible target with its own selection.
       final materialized = <String, ManagedProfilePayload>{
-        if (bundled.isEmpty) catalog.selectedCandidateRef: initial,
-        ...bundled,
+        if (rebootSource == null) ...{
+          if (bundled.isEmpty) catalog.selectedCandidateRef: initial,
+          ...bundled,
+        },
       };
-      final manualRoute = replacementFor ?? inputs.manualRoute(catalog);
-      final eligibleCandidates = catalog.candidates.where((candidate) =>
-          candidate.candidateRef != refusedRelay &&
-          (candidate.warpMode == 'warp_direct' || country.isEmpty || candidate.nodeCountryCode(catalog.candidates) == country) &&
-          inputs.matchesRoute(candidate, manualRoute)).toList();
+      final manualRoute = rebootSource ?? replacementFor ?? inputs.manualRoute(catalog);
+      final eligibleCandidates = rebootSource != null
+          ? _eligibleResumeCandidates(inputs, rebootSource, catalog, network, reboot: true).toList()
+          : catalog.candidates.where((candidate) =>
+              candidate.candidateRef != refusedRelay &&
+              (candidate.warpMode == 'warp_direct' || country.isEmpty || candidate.nodeCountryCode(catalog.candidates) == country) &&
+              inputs.matchesRoute(candidate, manualRoute)).toList();
       final warpCandidates = eligibleCandidates.where((candidate) =>
           candidate.warpMode != null && candidate.warpMode != 'warp_direct' &&
           (candidateWarpPolicy.transport != WarpRuntimeTransport.psiphon ||
@@ -3562,8 +3584,15 @@ class ConnectionManager extends ChangeNotifier {
               unawaited(stop.then((_) => stopped = true));
               final exact = materialized[candidate.candidateRef] ??
                   await resolve(candidateRef: candidate.candidateRef, select: false, cache: false, stop: stop,
-                      preparationTimeout: _candidateWorkTimeout);
+                      rebootTarget: rebootSource == null ? null : candidate, preparationTimeout: _candidateWorkTimeout);
               requireCurrent();
+              final actual = exact.materialCandidate;
+              if (rebootSource != null && (actual == null || actual.candidateRef != candidate.candidateRef ||
+                  actual.countryCode != candidate.countryCode || actual.nodeCode != candidate.nodeCode ||
+                  !inputs.matchesRoute(actual, rebootSource, allowCountryChange: true))) {
+                throw const BootstrapFailure('Настройки сервера изменились. Подключись ещё раз.',
+                    code: 'candidate_selection_exhausted');
+              }
               if (!stopped) materialized[candidate.candidateRef] = exact;
             },
             probe: (candidate, stop, timeout) async {
@@ -3598,6 +3627,7 @@ class ConnectionManager extends ChangeNotifier {
         }
       }
       if (!selectedCandidate) {
+        if (rebootSource != null && apiFailure == null) throw unavailableDuringReboot;
         if (retryCatalogConflict && apiFailure?.isUnavailableManagedCandidate == true &&
             (inputs.hostPlatform == HostPlatform.android || inputs.hostPlatform == HostPlatform.windows) &&
             inputs.preferredCandidateRef.isEmpty &&
@@ -3624,6 +3654,14 @@ class ConnectionManager extends ChangeNotifier {
       requireCurrent();
       if (currentNetwork.contextRef != context || currentNetwork.selectionKey != nativeKey) {
         throw const BootstrapFailure('Сеть изменилась. Подключись ещё раз.', code: 'candidate_network_changed');
+      }
+      if (rebootSource != null) {
+        final target = payload.materialCandidate!;
+        inputs = inputs.forReboot(target);
+        _temporaryRoute = _RouteAlternative(target.countryCode, target.candidateRef,
+            _throughCountry(target.countryCode, target.countryCode), '');
+        _pendingRebootNotice = true;
+        materialized.removeWhere((ref, _) => ref != target.candidateRef);
       }
       if (cache is CachedManagedProfileBootstrapper && invitation == null) {
         try {
@@ -6344,6 +6382,13 @@ class ConnectionManager extends ChangeNotifier {
       if (!directWarp) _candidateSelector.recordSuccess(_candidateNetworkKey!, _candidateRef!);
       _activeCandidateRef = _candidateRef;
       final candidate = _reportedCandidate(_activeCandidateRef);
+      final temporary = _temporaryRoute;
+      if (_pendingRebootNotice && temporary != null && snapshot.isCleanlyHealthy &&
+          candidate != null && candidate.countryCode == temporary.country && candidate.warpMode == null &&
+          (snapshot.activeDisplayNodeCode == null || snapshot.activeDisplayNodeCode == candidate.nodeCode)) {
+        _pendingRebootNotice = false;
+        _notify('Сервер перезагружается. До отключения VPN вы подключены через ${temporary.target}.');
+      }
       final digest = snapshot.effectiveProfileDigest;
       final sameConfirmedWindowsProfile = _appContext.hostPlatform == HostPlatform.windows &&
           snapshot.stagedProfileDigest == null && snapshot.stagedConfigPath == null &&

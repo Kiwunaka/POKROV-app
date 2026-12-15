@@ -130,6 +130,7 @@ extension _RouteAlternatives on ConnectionManager {
 
   void _clearRouteAlternative() {
     _routeOffer = null;
+    _pendingRebootNotice = false;
     if (_temporaryRoute != null) {
       _temporaryRoute = null;
       _managedProfileDirty = true;
