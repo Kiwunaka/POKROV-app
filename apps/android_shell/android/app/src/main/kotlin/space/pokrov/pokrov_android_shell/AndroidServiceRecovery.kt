@@ -14,10 +14,13 @@ internal class AndroidServiceRecovery(
     class Attempt(val owner: String, val network: Long, val primary: AndroidRecoveryRoute,
                   val routes: List<AndroidRecoveryRoute>, val access: AndroidRecoveryAccess?) {
         var refreshed: List<AndroidRecoveryRoute>? = null
+        var confirmedSwitch: AndroidRecoveryRoute? = null
     }
 
     private var access: AndroidRecoveryAccess? = null
     private var nextFetch = 0L
+    private var nextReview = 0L
+    private var prepared: AndroidRecoveryRoute? = null
 
     private var template: AndroidRecoveryRoute? = null
     private var routes = emptyList<AndroidRecoveryRoute>()
@@ -31,6 +34,8 @@ internal class AndroidServiceRecovery(
         routes = emptyList()
         access = null
         nextFetch = 0L
+        nextReview = 0L
+        prepared = null
         attempt = null
         retryDelay = 0L
     }
@@ -68,8 +73,10 @@ internal class AndroidServiceRecovery(
             (includeOwner || it !== primary) && (primary === template || valid(primary.untilMillis)) && valid(it.untilMillis)
         }
         val grant = access?.takeIf { valid(it.until) }
-        if (cached.isEmpty() && grant == null) return null
-        return Attempt(owner, network, primary, cached, grant)
+        val standby = prepared?.takeIf { it.profile.configDigest != owner && valid(it.untilMillis) }
+        val choices = if (standby == null) cached else (listOf(standby) + cached).distinctBy { it.profile.configDigest }
+        if (choices.isEmpty() && grant == null) return null
+        return Attempt(owner, network, primary, choices, grant)
     }
 
     @Synchronized fun canRestart(owner: String) = available(owner, 0, includeOwner = true) != null
@@ -85,6 +92,55 @@ internal class AndroidServiceRecovery(
 
     @Synchronized fun begin(owner: String, network: Long, includeOwner: Boolean = false): Attempt? =
         available(owner, network, includeOwner)?.also { attempt = it }
+
+    @Synchronized fun beginReview(owner: String, network: Long): Attempt? {
+        if (elapsed() < nextReview || elapsed() < nextFetch) return null
+        val check = available(owner, network, includeOwner = false) ?: return null
+        if (check.access == null || check.primary.profile.displayNodeCode.isBlank()) return null
+        nextReview = elapsed() + 60_000L
+        attempt = check
+        return check
+    }
+
+    @Synchronized fun review(check: Attempt, result: AndroidRecoveryAccess.Result): List<AndroidRecoveryRoute> {
+        if (!mayFetch(check)) return emptyList()
+        check.confirmedSwitch = null
+        check.refreshed = null
+        if (result === AndroidRecoveryAccess.Result.Stable) prepared = null
+        val fresh = result as? AndroidRecoveryAccess.Result.Fresh
+        val wait = when (result) {
+            AndroidRecoveryAccess.Result.Stable -> 300L
+            is AndroidRecoveryAccess.Result.Wait -> result.seconds.coerceAtLeast(30L)
+            else -> fresh?.switchAfter?.coerceIn(30L, 300L) ?: 60L
+        }
+        nextReview = elapsed() + wait * 1000
+        if (fresh?.switchAfter == null) return emptyList()
+        return fresh.routes.filter { valid(it.untilMillis) &&
+            it.profile.displayNodeCode != check.primary.profile.displayNodeCode }.also { check.refreshed = it }
+    }
+
+    @Synchronized fun rememberProbe(check: Attempt, winner: AndroidRecoveryRoute) {
+        if (attempt === check && check.refreshed?.contains(winner) == true && valid(winner.untilMillis)) prepared = winner
+    }
+
+    @Synchronized fun confirmReview(check: Attempt, probed: AndroidRecoveryRoute,
+                                    result: AndroidRecoveryAccess.Result): AndroidRecoveryRoute? {
+        if (check.refreshed?.contains(probed) != true || !valid(probed.untilMillis)) return null
+        val current = review(check, result)
+        if ((result as? AndroidRecoveryAccess.Result.Fresh)?.switchAfter != 0L) return null
+        val winner = current.firstOrNull { it.profile.configDigest == probed.profile.configDigest &&
+            it.profile.displayNodeCode == probed.profile.displayNodeCode } ?: return null
+        check.confirmedSwitch = winner
+        return winner
+    }
+
+    @Synchronized fun activate(check: Attempt, winner: AndroidRecoveryRoute): Boolean {
+        if (!mayFetch(check) || check.confirmedSwitch !== winner || !valid(winner.untilMillis)) return false
+        template = check.primary
+        routes = check.refreshed.orEmpty()
+        prepared = null
+        return true
+    }
 
     @Synchronized fun current(check: Attempt, owner: String?, network: Long?): Boolean =
         check === attempt && owner == check.owner && network == check.network
@@ -102,6 +158,7 @@ internal class AndroidServiceRecovery(
         check.refreshed = fresh
         // Keep the failed owner as a template, never as an unconfirmed reserve.
         template = check.primary
+        prepared = null
         routes = fresh
         return fresh
     }
@@ -109,7 +166,7 @@ internal class AndroidServiceRecovery(
     @Synchronized fun owns(check: Attempt, route: AndroidRecoveryRoute, owner: String?,
                            network: Long?): Boolean =
         current(check, owner, network) && route in (check.refreshed ?: check.routes) &&
-            valid(route.untilMillis) && (check.primary === template || valid(check.primary.untilMillis))
+            valid(route.untilMillis) && (check.refreshed != null || route === prepared || check.primary === template || valid(check.primary.untilMillis))
 
     @Synchronized fun finish(check: Attempt) {
         if (check === attempt) attempt = null

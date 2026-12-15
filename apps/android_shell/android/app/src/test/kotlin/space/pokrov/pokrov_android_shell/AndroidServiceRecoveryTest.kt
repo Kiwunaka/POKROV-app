@@ -73,6 +73,51 @@ class AndroidServiceRecoveryTest {
     }
 
     @Test
+    fun reviewPreparesWithoutTakingOwnershipAndCanBeCancelled() {
+        fun exit(id: Char): AndroidRecoveryRoute {
+            val row = route(id, until = 1_000_000L)
+            return AndroidRecoveryRoute(row.profile.copy(displayNodeCode = "de-$id"), row.config, row.untilMillis)
+        }
+        val original = exit('a')
+        val next = exit('b')
+        val owner = original.profile.configDigest
+        pool.install(original, emptyList())
+        assertNull(pool.beginReview(owner, 1))
+        assertTrue(pool.attach(owner, recoveryGrant(2_000_000L)))
+        val prepare = checkNotNull(pool.beginReview(owner, 1))
+        val fresh = AndroidRecoveryAccess.Result.Fresh(listOf(original, next), 90L)
+        assertEquals(listOf(next), pool.review(prepare, fresh))
+        pool.rememberProbe(prepare, next)
+        pool.finish(prepare)
+        assertNull(pool.beginReview(owner, 1))
+        val fail = checkNotNull(pool.begin(owner, 1))
+        assertEquals(listOf(next), fail.routes)
+        pool.finish(fail)
+        elapsed = 90_000
+        val recheck = checkNotNull(pool.beginReview(owner, 1))
+        pool.review(recheck, AndroidRecoveryAccess.Result.Stable)
+        pool.finish(recheck)
+        val cleared = checkNotNull(pool.begin(owner, 1))
+        assertTrue(cleared.routes.isEmpty())
+        pool.finish(cleared)
+        elapsed += 300_000
+        val ready = checkNotNull(pool.beginReview(owner, 1))
+        pool.review(ready, AndroidRecoveryAccess.Result.Fresh(listOf(next), 0L))
+        assertFalse(pool.owns(ready, next, owner, 2))
+        assertFalse(pool.activate(ready, next))
+        assertNull(pool.confirmReview(ready, next, AndroidRecoveryAccess.Result.Stable))
+        assertFalse(pool.activate(ready, next))
+        val due = AndroidRecoveryAccess.Result.Fresh(listOf(next), 0L)
+        pool.review(ready, due)
+        assertSame(next, pool.confirmReview(ready, next, due))
+        assertTrue(pool.activate(ready, next))
+        pool.finish(ready)
+        assertNotNull(pool.begin(next.profile.configDigest, 1))
+        pool.clear()
+        assertFalse(pool.activate(ready, next))
+    }
+
+    @Test
     fun staleProofCannotActivateAfterRefreshOrElapsedDeadline() {
         val original = route('a')
         val current = original.profile.configDigest

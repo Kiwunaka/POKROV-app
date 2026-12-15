@@ -49,22 +49,39 @@ internal class AndroidRecoveryAccess private constructor(
     }
 
     sealed interface Result {
-        class Fresh(val routes: List<AndroidRecoveryRoute>) : Result
+        class Fresh(val routes: List<AndroidRecoveryRoute>, val switchAfter: Long? = null) : Result
+        object Stable : Result
         class Wait(val seconds: Long) : Result
         object Denied : Result
         object Unavailable : Result
     }
 
-    fun fetch(network: Network, base: AndroidRecoveryRoute, current: () -> Boolean): Result =
-        fetch(base, current) { url -> network.openConnection(url, Proxy.NO_PROXY) as HttpsURLConnection }
+    fun fetch(network: Network, base: AndroidRecoveryRoute, review: Boolean = false, current: () -> Boolean): Result =
+        fetch(base, current, review) { url -> network.openConnection(url, Proxy.NO_PROXY) as HttpsURLConnection }
 
-    internal fun fetch(base: AndroidRecoveryRoute, current: () -> Boolean,
+    private fun countryForReview(): String {
+        if (country.isNotEmpty()) return if (country == "XB") "DE" else country
+        if (node.isEmpty()) return ""
+        val prefix = node.substringBefore('-').substringBefore('_')
+        return if (prefix == "xb" || prefix == "brain") "DE" else prefix.take(2).uppercase()
+    }
+
+    internal fun fetch(base: AndroidRecoveryRoute, current: () -> Boolean, review: Boolean = false,
                        open: (URL) -> HttpsURLConnection): Result {
+        val source = base.profile.displayNodeCode
+        if (review && !code.matches(source)) return Result.Unavailable
+        val params = if (review) {
+            val pinned = countryForReview()
+            val rest = query.split('&').filterNot {
+                it.startsWith("selected_node_code=") || it.startsWith("selected_country_code=")
+            }
+            (if (pinned.isEmpty()) rest else rest + "selected_country_code=$pinned").joinToString("&")
+        } else query
         fun live() = current() && System.currentTimeMillis() < until
         for (host in hosts) {
             if (!live()) break
             val url = URL("https://$host/api/client/profile/managed?catalog_version=1&client_platform=android" +
-                "&whitelist_profile=none&candidate_material_limit=6&$query")
+                "&whitelist_profile=none&candidate_material_limit=6&$params")
             val result = runCatching {
                 val connection = open(url)
                 val timer = Timer("pokrov-profile-deadline", true)
@@ -76,6 +93,7 @@ internal class AndroidRecoveryAccess private constructor(
                     connection.setRequestProperty("Authorization", "Bearer $capability")
                     connection.setRequestProperty("X-POKROV-Access-Preparing", "1")
                     connection.setRequestProperty("Accept", "application/json")
+                    if (review) connection.setRequestProperty("X-POKROV-Continuity-Exit", source)
                     timer.schedule(object : TimerTask() {
                         override fun run() = connection.disconnect()
                     }, 6500L)
@@ -85,6 +103,7 @@ internal class AndroidRecoveryAccess private constructor(
                             "device_credential_changed", "account_unavailable" -> Result.Denied
                             else -> Result.Wait(30)
                         }
+                        204 -> if (review) Result.Stable else Result.Unavailable
                         202, 429 -> Result.Wait((connection.getHeaderField("Retry-After")?.toLongOrNull() ?: 5)
                             .coerceIn(1, 3600))
                         200 -> connection.inputStream.use { input ->
@@ -97,7 +116,7 @@ internal class AndroidRecoveryAccess private constructor(
                                 bytes.write(buffer, 0, n)
                             }
                             if (!live()) Result.Unavailable
-                            else decode(JSONObject(bytes.toString("UTF-8")), base, System.currentTimeMillis())
+                            else decode(JSONObject(bytes.toString("UTF-8")), base, System.currentTimeMillis(), review)
                         }
                         else -> Result.Unavailable
                     }
@@ -112,7 +131,7 @@ internal class AndroidRecoveryAccess private constructor(
         return Result.Unavailable
     }
 
-    internal fun decode(reply: JSONObject, base: AndroidRecoveryRoute, now: Long): Result {
+    internal fun decode(reply: JSONObject, base: AndroidRecoveryRoute, now: Long, review: Boolean = false): Result {
         val access = reply.getJSONObject("access")
         val accessState = access.getString("access_state")
         if (accessState == "expired_or_blocked") return Result.Denied
@@ -124,6 +143,15 @@ internal class AndroidRecoveryAccess private constructor(
         }
         if (expiry <= now) return Result.Denied
         val deadline = minOf(expiry, until, now + 86_400_000L)
+        val switchAfter = if (review) {
+            val notice = reply.optJSONObject("exit_continuity") ?: return Result.Unavailable
+            if (notice.optString("source") != base.profile.displayNodeCode) return Result.Unavailable
+            val remaining = notice.optLong("remaining_seconds", -1)
+            val delay = notice.optLong("switch_after_seconds", -1)
+            if (remaining !in 0L..1800L || delay !in 0L..remaining) return Result.Unavailable
+            delay
+        } else null
+        val pinned = if (review) countryForReview() else country
         val catalog = reply.getJSONObject("transport_catalog").getJSONArray("candidates")
         val candidates = (0 until catalog.length()).map { catalog.getJSONObject(it) }
             .associateBy { it.getString("candidate_ref") }
@@ -133,22 +161,23 @@ internal class AndroidRecoveryAccess private constructor(
             val row = materials.getJSONObject(index)
             val candidate = candidates[row.getString("candidate_ref")] ?: return@mapNotNull null
             val nextNode = candidate.getString("node_code")
-            if (!code.matches(nextNode) || node.isNotEmpty() && node != nextNode ||
-                country.isNotEmpty() && country != candidate.optString("country_code") ||
+            if (!code.matches(nextNode) || review && nextNode == base.profile.displayNodeCode ||
+                !review && node.isNotEmpty() && node != nextNode ||
+                pinned.isNotEmpty() && pinned != candidate.optString("country_code") ||
                 !candidate.isNull("warp_mode") || candidate.optString("transport") !in setOf("tcp", "grpc", "xhttp", "udp") ||
                 row.optString("config_format") != "singbox-json") return@mapNotNull null
             val config = replaceExit(base.config, row.getJSONObject("config_payload"),
-                candidate.optString("protocol"), candidate.optString("protection")) ?: return@mapNotNull null
+                candidate.optString("protocol"), candidate.optString("protection"), review) ?: return@mapNotNull null
             val profile = base.profile.copy(displayNodeCode = nextNode, displayCountry = "",
                 configDigest = runtimeProfileDigest(config, base.profile.routeMode, true), recoveryUntil = deadline)
             AndroidRecoveryRoute(profile, config, deadline)
         }.distinctBy { it.profile.configDigest }
-        return if (routes.isEmpty()) Result.Unavailable else Result.Fresh(routes)
+        return if (routes.isEmpty()) Result.Unavailable else Result.Fresh(routes, switchAfter)
     }
 
     // Only the selected protected leaf and its VPN detour may change. The
     // service cannot import DNS, application scope, routes, or listeners from a response.
-    private fun replaceExit(active: String, fresh: JSONObject, protocol: String, protection: String): String? = runCatching {
+    private fun replaceExit(active: String, fresh: JSONObject, protocol: String, protection: String, review: Boolean): String? = runCatching {
         val config = JSONObject(active)
         fun graph(source: JSONObject): Map<String, JSONObject> {
             val rows = source.getJSONArray("outbounds")
@@ -186,6 +215,13 @@ internal class AndroidRecoveryAccess private constructor(
         require(protection == if (reality) "reality" else "tls")
         val oldDetour = previous.optString("detour")
         val newDetour = target.optString("detour")
+        if (review) {
+            // A service-only handoff must not silently change a pinned transport.
+            fun transport(row: JSONObject) = row.optJSONObject("transport")?.optString("type").orEmpty().ifEmpty { "tcp" }
+            require(previous.getString("type") == protocol && transport(previous) == transport(target))
+            require((previous.getJSONObject("tls").optJSONObject("reality")?.opt("enabled") == true) == reality)
+            require(oldDetour.isEmpty() == newDetour.isEmpty())
+        }
         val tag = previous.getString("tag")
         val rows = JSONArray()
         for ((key, entry) in original) {

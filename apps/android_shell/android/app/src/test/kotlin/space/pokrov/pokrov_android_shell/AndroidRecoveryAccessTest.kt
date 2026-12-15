@@ -72,6 +72,25 @@ class AndroidRecoveryAccessTest {
         assertSame(AndroidRecoveryAccess.Result.Denied, decode(raw.replace("null", "\"2021-01-01T00:00:00\"")))
     }
 
+    @Test fun continuityRequiresMatchingSourceIndependentExitAndFreshInstruction() {
+        val active = AndroidRecoveryRoute(base.profile.copy(displayNodeCode = "de"), config, grant.until)
+        val payload = reply().put("exit_continuity", JSONObject()
+            .put("source", "de").put("remaining_seconds", 1000).put("switch_after_seconds", 750))
+        val response = grant.fetch(active, { true }, true) {
+            Response(it, 200, payload.toString())
+        } as AndroidRecoveryAccess.Result.Fresh
+        assertEquals(750L, response.switchAfter)
+        assertEquals("de-1", response.routes.single().profile.displayNodeCode)
+        assertSame(AndroidRecoveryAccess.Result.Stable, grant.fetch(active, { true }, true) { Response(it, 204) })
+        fun decode(raw: JSONObject) = grant.decode(raw, active, System.currentTimeMillis(), true)
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, decode(reply()))
+        payload.getJSONObject("exit_continuity").put("source", "other")
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, decode(payload))
+        payload.getJSONObject("exit_continuity").put("source", "de").put("switch_after_seconds", 0)
+        payload.getJSONObject("transport_catalog").getJSONArray("candidates").getJSONObject(0).put("node_code", "de")
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, decode(payload))
+    }
+
     @Test fun refusalBackoffAndStaleOwnerNeverTryAnotherHost() {
         for (status in listOf(401, 429, 202, 200)) {
             var calls = 0

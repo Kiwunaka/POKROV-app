@@ -562,6 +562,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     private fun cancelRuntimeSession() {
         releasedForRecovery = false
         mainHandler.removeCallbacksAndMessages(recovery)
+        mainHandler.removeCallbacks(reviewExit)
         recovery.clear()
         val (scope, localDpi) = synchronized(serviceCommandLock) {
             val localDpi = activeLocalDpi.also { activeLocalDpi = null }
@@ -976,24 +977,60 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
 
     // The UI performs foreground selection. Once its engine detaches, the
     // service can recover without a second owner or an account session.
-    private fun recoverWithoutUi() {
+    private val reviewExit = object : Runnable {
+        override fun run() {
+            if (runtimeOwner !== this@PokrovRuntimeVpnService || uiOwners.get() != 0L) return
+            val session = activeRuntimeSession ?: return
+            if (!ownsRuntimeSession(session)) return
+            AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
+                recoverWithoutUi(review = true)
+            }
+            mainHandler.postDelayed(this, 30_000L)
+        }
+    }
+
+    private fun scheduleExitReview() {
+        mainHandler.removeCallbacks(reviewExit)
+        if (uiOwners.get() == 0L) mainHandler.post(reviewExit)
+    }
+
+    private fun recoverWithoutUi(review: Boolean = false) {
         val session = activeRuntimeSession ?: return
         val digest = activeStartupProfileDigest ?: return
+        fun eligibleOwner() = if (review) activeCoreStartCompleted && ordinaryTunnel() &&
+            AndroidRuntimeState.hasProvenActiveProfile(digest) && AndroidRuntimeState.isStagedProfileCurrent(digest)
+            else recoveryPending(digest)
         if (uiOwners.get() != 0L || !ownsRuntimeSession(session) ||
             (!activeCoreStartCompleted && !protectedHandoff.retainsTun && !releasedForRecovery) ||
-            !recoveryPending(digest)) return
+            !eligibleOwner()) return
         val network = AndroidDefaultNetworkMonitor.contextGeneration() ?: return retryRetainedTunnel()
         val uplink = AndroidDefaultNetworkMonitor.currentUplink() ?: return retryRetainedTunnel()
         val window = uiGeneration.get()
-        val attempt = recovery.begin(digest, network, includeOwner = !activeCoreStartCompleted) ?: return
+        val attempt = (if (review) recovery.beginReview(digest, network)
+            else recovery.begin(digest, network, includeOwner = !activeCoreStartCompleted)) ?: return
         fun current(): Boolean = uiOwners.get() == 0L && uiGeneration.get() == window &&
-            ownsRuntimeSession(session) && recoveryPending(digest) &&
+            ownsRuntimeSession(session) && eligibleOwner() &&
             recovery.current(attempt, activeStartupProfileDigest, AndroidDefaultNetworkMonitor.contextGeneration())
         fun eligible(route: AndroidRecoveryRoute): Boolean =
             current() && recovery.owns(attempt, route, digest, network)
         fun finish() {
             recovery.finish(attempt)
-            retryRetainedTunnel()
+            if (review && recoveryPending(digest)) {
+                AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
+                    recoverWithoutUi()
+                }
+            } else retryRetainedTunnel()
+        }
+        fun denyReuse() {
+            // Invalidate reuse, preserving the existing TUN and its leak protection.
+            val accepted = AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
+                if (current()) {
+                    recovery.clear()
+                    AndroidRuntimeProfileStore.invalidateMatchingProfile(this, digest)
+                }
+                finish()
+            }
+            if (!accepted) finish()
         }
         if (!session.execute {
             val winner = runCatching {
@@ -1010,24 +1047,29 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                         JSONObject(result).opt("success") == true && eligible(route)
                     }.getOrDefault(false)
                 }
-                attempt.routes.firstOrNull(::probe)?.let { return@runCatching it }
+                if (!review) attempt.routes.firstOrNull(::probe)?.let { return@runCatching it }
                 val access = attempt.access ?: return@runCatching null
                 if (!current() || !recovery.mayFetch(attempt)) return@runCatching null
-                val result = access.fetch(uplink, attempt.primary) { current() && recovery.mayFetch(attempt) }
+                val result = access.fetch(uplink, attempt.primary, review) { current() && recovery.mayFetch(attempt) }
                 if (!current()) return@runCatching null
                 if (result === AndroidRecoveryAccess.Result.Denied) {
-                    // Invalidate reuse, preserving the existing TUN and its leak protection.
-                    val accepted = AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
-                        if (current()) {
-                            recovery.clear()
-                            AndroidRuntimeProfileStore.invalidateMatchingProfile(this, digest)
-                        }
-                        finish()
-                    }
-                    if (!accepted) finish()
+                    denyReuse()
                     return@execute
                 }
-                recovery.refreshed(attempt, result).firstOrNull(::probe)
+                if (!review) return@runCatching recovery.refreshed(attempt, result).firstOrNull(::probe)
+                val route = recovery.review(attempt, result).firstOrNull(::probe) ?: return@runCatching null
+                if ((result as? AndroidRecoveryAccess.Result.Fresh)?.switchAfter != 0L) {
+                    if (eligible(route)) recovery.rememberProbe(attempt, route)
+                    return@runCatching null
+                }
+                // During the live probe the original node may have rejoined or the device may have been revoked.
+                val verified = access.fetch(uplink, attempt.primary, true) { current() && recovery.mayFetch(attempt) }
+                if (!current()) return@runCatching null
+                if (verified === AndroidRecoveryAccess.Result.Denied) {
+                    denyReuse()
+                    return@execute
+                }
+                recovery.confirmReview(attempt, route, verified)
             }.getOrNull()
             if (winner == null || !eligible(winner)) {
                 finish()
@@ -1037,7 +1079,8 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             val accepted = AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
                 if (!eligible(winner) || !replaceProtectedProfile(request,
                         prepare = {
-                            AndroidRuntimeProfileStore.stageRecovery(this, digest, winner) { eligible(winner) }
+                            if (review && !recovery.activate(attempt, winner)) null
+                            else AndroidRuntimeProfileStore.stageRecovery(this, digest, winner) { eligible(winner) }
                         },
                         completion = ::finish,
                         recoveryAllowed = { eligible(winner) })) finish()
@@ -2631,7 +2674,10 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             if (uiOwners.decrementAndGet() != 0L) return
             val owner = runtimeOwner ?: return
             AndroidRuntimeDispatchPolicy.dispatch(owner.runtimeExecutor,
-                { runtimeOwner === owner && owner.lifecycleActive.get() }, owner::recoverWithoutUi)
+                { runtimeOwner === owner && owner.lifecycleActive.get() }) {
+                owner.recoverWithoutUi()
+                owner.scheduleExitReview()
+            }
         }
 
         internal fun clearRecoveryProfiles() { runtimeOwner?.recovery?.clear() }
@@ -2643,7 +2689,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             val access = AndroidRecoveryAccess.parse(fields) ?: return false
             return owner.ownsRuntimeSession(session) && owner.activeStartupProfileDigest == digest &&
                 AndroidRuntimeState.isStagedProfileCurrent(digest) && AndroidRuntimeState.hasProvenActiveProfile(digest) &&
-                owner.recovery.attach(digest, access)
+                owner.recovery.attach(digest, access).also { if (it) owner.scheduleExitReview() }
         }
 
         internal fun configureRecoveryProfiles(digest: String, until: Long?, rows: List<*>): Boolean {
