@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:tray_manager/tray_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pokrov_app_shell/app_shell.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
@@ -10,6 +11,15 @@ class _TrayController extends PokrovShellController {
   bool connected = true;
   int connects = 0;
   int disconnects = 0;
+  int retries = 0;
+  bool recovering = false;
+
+  @override
+  bool get isConnected => connected;
+  @override
+  bool get needsRecovery => recovering;
+  @override
+  Future<void> retryConnection() async => retries++;
 
   @override
   Future<void> toggleConnection() async {
@@ -124,6 +134,21 @@ void main() {
     await windows.pokrovWindowsTrayConnectionAction(item, controller);
     expect(controller.disconnects, 1);
     expect(controller.connects, 0);
+  });
+
+  test('tray actions keep their intent if the service recovers while the menu is open', () async {
+    final controller = _TrayController();
+    addTearDown(controller.dispose);
+    final connect = windows.pokrovWindowsTrayConnectionItem(
+      attached: true, connected: false, busy: false, canToggle: true,
+    );
+    final retry = MenuItem(key: 'retry_connection', label: 'Повторить сейчас');
+    await windows.pokrovWindowsTrayConnectionAction(connect, controller);
+    await windows.pokrovWindowsTrayConnectionAction(retry, controller);
+    expect([controller.connects, controller.disconnects, controller.retries], [0, 0, 0]);
+    controller..connected = false..recovering = true;
+    await windows.pokrovWindowsTrayConnectionAction(retry, controller);
+    expect(controller.retries, 1);
   });
 
   test('windows tunnel authorization accepts the authenticated service',

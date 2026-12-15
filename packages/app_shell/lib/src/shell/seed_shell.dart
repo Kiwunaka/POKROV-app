@@ -770,6 +770,12 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     final runtimeEngine = createRuntimeEngine(hostPlatform: widget.appContext.hostPlatform);
     widget.shellController?._attach(
       toggle: _toggleRuntime,
+      retry: () => _connectionManager.retryWindowsRecovery(),
+      tunnelRunning: () => _runtimeSnapshot?.phase == RuntimePhase.running,
+      recoveryStatus: () => !_connectionManager.needsWindowsRecovery ? null
+          : _runtimeSnapshot?.lastFailureKind == 'transition_guard_failed'
+              ? 'Не удалось подтвердить блокировку интернета'
+              : 'Интернет временно приостановлен для всех приложений',
       disconnect: () => _connectionManager.disconnect(),
       disconnectForExit: () => _connectionManager.disconnectForExit(),
       chooseExit: _chooseWindowsExit,

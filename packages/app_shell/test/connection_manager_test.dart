@@ -9046,6 +9046,52 @@ void main() {
         reason: 'the owned Stop response remains valid runtime evidence');
   });
 
+  test('Windows tray verifies a retained guard before retrying and never restarts after Stop', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows)
+      ..phase = RuntimePhase.artifactReady
+      ..restoredHandoffGuard = true
+      ..restoredGuardFailureKind = 'transition_guard_active';
+    final manager = _manager(runtime, _Bootstrapper(),
+      authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed,
+      experienceStore: _CatalogPickerExperience(routeMode: RouteMode.allExceptRu));
+    addTearDown(manager.dispose);
+    await manager.refresh();
+    expect(manager.needsWindowsRecovery, isTrue);
+    runtime..restoredHandoffGuard = false..lastStopReason = 'user_requested';
+    await manager.retryWindowsRecovery();
+    expect(manager.needsWindowsRecovery, isFalse);
+    expect(runtime.connectCalls, 0);
+    expect(runtime.calls, isNot(contains('disconnect')));
+    runtime..restoredHandoffGuard = true..lastStopReason = null;
+    await manager.refresh();
+    await manager.retryWindowsRecovery();
+    expect(runtime.connectCalls, 1);
+    expect(runtime.calls, isNot(contains('disconnect')));
+  });
+
+  test('explicit Stop cancels a tray retry before late startup can take ownership', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows, heldOperation: 'connect')
+      ..phase = RuntimePhase.artifactReady
+      ..restoredHandoffGuard = true
+      ..restoredGuardFailureKind = 'transition_guard_active'
+      ..releaseConnectOnCancel = true;
+    final manager = _manager(runtime, _Bootstrapper(),
+      authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed,
+      experienceStore: _CatalogPickerExperience(routeMode: RouteMode.allExceptRu));
+    addTearDown(manager.dispose);
+    await manager.refresh();
+    final retry = manager.retryWindowsRecovery();
+    await runtime.operationEntered.future.timeout(const Duration(seconds: 2));
+    final stop = manager.disconnectForExit();
+    runtime.restoredHandoffGuard = false;
+    await retry;
+    expect(await stop, isTrue);
+    expect(runtime.connectCalls, 1);
+    expect(runtime.cancelled, contains('request-1'));
+    expect(manager.needsWindowsRecovery, isFalse);
+    expect(manager.snapshot?.phase, isNot(RuntimePhase.running));
+  });
+
   test('first Windows click after service restart resumes the retained guard', () async {
     final runtime = _Runtime(hostPlatform: HostPlatform.windows, heldOperation: 'connect')
       ..phase = RuntimePhase.artifactReady

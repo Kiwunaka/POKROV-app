@@ -89,6 +89,13 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     @Volatile private var selectedPackageRemoved = false
     private val runtimeSessionGeneration = AtomicLong(0L)
     private val serviceCommandGeneration = AtomicLong(0L)
+    private val notificationInstance = java.util.UUID.randomUUID().toString()
+
+    // A system-delayed action must never act on a later service process or
+    // connect command. No profile identity is carried in the pending intent.
+    private fun notificationOwner() =
+        android.net.Uri.parse("pokrov-action://$notificationInstance/${serviceCommandGeneration.get()}")
+
     private val serviceCommandLock = Any()
     @Volatile private var activeServiceCommandGeneration = 0L
     @Volatile private var activeStartupProfileDigest: String? = null
@@ -218,6 +225,29 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_RETRY || (intent?.action == ACTION_STOP && intent.data != null)) {
+            if (intent.data != notificationOwner()) {
+                if (serviceCommandGeneration.get() == 0L) stopSelfResult(startId)
+                return restartMode
+            }
+            if (intent.action == ACTION_RETRY) {
+                val session = activeRuntimeSession ?: return restartMode
+                val health = intent.getLongExtra(EXTRA_RETRY_GENERATION, -1L)
+                AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
+                    val digest = activeStartupProfileDigest ?: return@dispatch
+                    if (healthGeneration.get() != health || !recoveryPending(digest)) return@dispatch
+                    if (activeCoreStartCompleted) {
+                        coreEgressMonitor?.retryNow()
+                    } else if (uiOwners.get() == 0L) {
+                        mainHandler.removeCallbacksAndMessages(recovery)
+                        recovery.resetRetry()
+                        runCatching { AndroidDefaultNetworkMonitor.ensureStarted(this) }
+                        recoverWithoutUi()
+                    }
+                }
+                return restartMode
+            }
+        }
         // A sticky restart reuses only the last proven profile. System always-on
         // uses its existing Quick Settings eligibility and checks the file too.
         val recoveryAlarm = intent?.action == AndroidVpnRecoveryAlarm.ACTION_RECOVER
@@ -1433,7 +1463,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         )
     }
 
-    private fun buildNotification(content: AndroidRuntimeNotificationContent): Notification {
+    private fun buildNotification(content: AndroidRuntimeNotificationContent, retry: Boolean = false): Notification {
         val notificationManager =
             getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1460,8 +1490,9 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             1,
             Intent(this, PokrovRuntimeVpnService::class.java).apply {
                 action = ACTION_STOP
+                data = notificationOwner()
             },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val publicVersion = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
@@ -1488,6 +1519,20 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             .setOngoing(true)
             .apply {
                 setStyle(NotificationCompat.BigTextStyle().bigText(content.text))
+                if (retry) {
+                    val retryIntent = PendingIntent.getService(
+                        this@PokrovRuntimeVpnService, 2,
+                        Intent(this@PokrovRuntimeVpnService, PokrovRuntimeVpnService::class.java).apply {
+                            action = ACTION_RETRY
+                            data = notificationOwner()
+                            putExtra(EXTRA_RETRY_GENERATION, healthGeneration.get())
+                        },
+                        PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    addAction(NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_popup_sync, "Повторить сейчас", retryIntent,
+                    ).build())
+                }
                 if (pendingIntent != null) {
                     setContentIntent(pendingIntent)
                     addAction(
@@ -1502,7 +1547,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             .addAction(
                 NotificationCompat.Action.Builder(
                     android.R.drawable.ic_menu_close_clear_cancel,
-                    "Отключить",
+                    "Отключить VPN",
                     stopIntent,
                 ).build(),
             )
@@ -1533,6 +1578,11 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             NOTIFICATION_ID,
             buildNotification(
                 visibleContent,
+                retry = activeStartupProfileDigest?.let { digest ->
+                    ordinaryTunnel() && recoveryPending(digest) &&
+                        (if (activeCoreStartCompleted) coreEgressMonitor != null
+                         else uiOwners.get() == 0L && recovery.canRestart(digest))
+                } == true,
             ),
         )
         PokrovQuickSettingsTileService.requestRefresh(this)
@@ -2979,6 +3029,8 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         private const val ROUTE_MODE_EXCLUDED_APPS = "excluded_apps"
         const val ACTION_START = "space.pokrov.runtime.START"
         const val ACTION_STOP = "space.pokrov.runtime.STOP"
+        private const val ACTION_RETRY = "space.pokrov.runtime.RETRY"
+        private const val EXTRA_RETRY_GENERATION = "extra_retry_generation"
         const val ACTION_REFRESH_NOTIFICATION = "space.pokrov.runtime.REFRESH_NOTIFICATION"
         const val EXTRA_CONFIG_PATH = "extra_config_path"
         const val EXTRA_ROUTE_MODE = "extra_route_mode"

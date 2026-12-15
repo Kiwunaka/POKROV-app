@@ -365,6 +365,7 @@ enum PokrovWindowsExitChoice { keepVpn, disconnect }
 
 class PokrovShellController extends ChangeNotifier {
   Future<void> Function()? _toggle;
+  Future<void> Function()? _retry;
   Future<void> Function()? _disconnect;
   Future<bool> Function()? _disconnectForExit;
   Future<PokrovWindowsExitChoice?> Function(bool)? _chooseExit;
@@ -376,19 +377,28 @@ class PokrovShellController extends ChangeNotifier {
     return identical(choose, _chooseExit) ? choice : null;
   }
   bool Function()? _isConnected;
+  bool Function()? _tunnelRunning;
+  String? Function()? _recoveryStatus;
   bool Function()? _retainsProtection;
   bool Function()? _isBusy;
   bool Function()? _canToggle;
   bool _externalActionBusy = false;
+  bool _stopping = false;
 
   bool get attached => _toggle != null;
   bool get isConnected => _isConnected?.call() ?? false;
+  bool get tunnelRunning => _tunnelRunning?.call() ?? false;
+  String? get recoveryStatus => _recoveryStatus?.call();
+  bool get needsRecovery => recoveryStatus != null;
+  bool get hasSession => isConnected || tunnelRunning || retainsProtection;
   bool get retainsProtection => _retainsProtection?.call() ?? false;
-  bool get isBusy => _externalActionBusy || (_isBusy?.call() ?? false);
+  bool get isBusy => _externalActionBusy || _stopping || (_isBusy?.call() ?? false);
   bool get canToggle => attached && !isBusy && (_canToggle?.call() ?? false);
 
-  Future<void> toggleConnection() async {
-    final action = _toggle;
+  Future<void> toggleConnection() => _runConnectionAction(_toggle);
+  Future<void> retryConnection() => needsRecovery ? _runConnectionAction(_retry) : Future<void>.value();
+
+  Future<void> _runConnectionAction(Future<void> Function()? action) async {
     if (action == null || !canToggle) {
       return;
     }
@@ -404,26 +414,28 @@ class PokrovShellController extends ChangeNotifier {
 
   Future<bool> disconnectForExit() async {
     final stop = _disconnectForExit;
-    if (stop == null || _externalActionBusy) return false;
-    _externalActionBusy = true;
+    if (stop == null || _stopping) return false;
+    // Explicit Stop may supersede a pending tray retry. Its completion must
+    // not make the menu actionable while the older command is still settling.
+    _stopping = true;
     notifyListeners();
     try {
       return await stop() && identical(stop, _disconnectForExit);
     } finally {
-      _externalActionBusy = false;
+      _stopping = false;
       notifyListeners();
     }
   }
 
   Future<void> disconnectConnection() async {
     final action = _disconnect;
-    if (action == null) return;
-    _externalActionBusy = true;
+    if (action == null || _stopping) return;
+    _stopping = true;
     notifyListeners();
     try {
       await action();
     } finally {
-      _externalActionBusy = false;
+      _stopping = false;
       notifyListeners();
     }
   }
@@ -434,15 +446,21 @@ class PokrovShellController extends ChangeNotifier {
 
   void _attach({
     required Future<void> Function() toggle,
+    required Future<void> Function() retry,
     required Future<void> Function() disconnect,
     required Future<bool> Function() disconnectForExit,
     required Future<PokrovWindowsExitChoice?> Function(bool) chooseExit,
     required bool Function() isConnected,
+    required bool Function() tunnelRunning,
+    required String? Function() recoveryStatus,
     required bool Function() retainsProtection,
     required bool Function() isBusy,
     required bool Function() canToggle,
   }) {
     _toggle = toggle;
+    _retry = retry;
+    _tunnelRunning = tunnelRunning;
+    _recoveryStatus = recoveryStatus;
     _disconnect = disconnect;
     _disconnectForExit = disconnectForExit;
     _chooseExit = chooseExit;
@@ -455,6 +473,9 @@ class PokrovShellController extends ChangeNotifier {
 
   void _detach() {
     _toggle = null;
+    _retry = null;
+    _tunnelRunning = null;
+    _recoveryStatus = null;
     _disconnect = null;
     _disconnectForExit = null;
     _chooseExit = null;

@@ -107,6 +107,14 @@ internal class AndroidCoreEgressMonitor(
         } else if (clockMillis() - lastProbeAt >= INTERVAL_MILLIS) start()
     }
 
+    @Synchronized fun retryNow() {
+        if (cancelled || !periodic || !canRepeat() || !isCurrent() || inFlight != null ||
+            lastResult == AndroidCoreEgressProbeResult.HEALTHY ||
+            lastResult == AndroidCoreEgressProbeResult.SMART_ACCESS_LEASE_EXPIRED) return
+        retryDelay = 0L
+        start()
+    }
+
     @Synchronized fun onSuspectedFailure() {
         if (cancelled || !periodic || !isCurrent()) return
         suspectedFailure = true

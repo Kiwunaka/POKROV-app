@@ -902,6 +902,35 @@ class ConnectionManager extends ChangeNotifier {
           : _toggleRuntime(reconnectAfterDisconnect: _runtimeSnapshot?.phase == RuntimePhase.running);
     }, connectBudget: true);
   }
+
+  bool get needsWindowsRecovery {
+    final current = _runtimeSnapshot;
+    return _appContext.hostPlatform == HostPlatform.windows && current != null &&
+        current.protectionRetained && !current.connectionPending;
+  }
+
+  // A tray item can outlive a service recovery, an explicit stop or another
+  // profile. A stale retry must not disconnect or start a new session.
+  Future<void> retryWindowsRecovery() async {
+    if (_disposed || _runtimeBusy || !needsWindowsRecovery) return;
+    final command = _commandNumber;
+    final owner = _runtimeSnapshot!;
+    RuntimeSnapshot observed;
+    try {
+      observed = await _withRuntimeActionTimeout('trayRetrySnapshot', _runtimeEngine.snapshot,
+          ownerGeneration: _connectionCoordinator.operationGeneration);
+    } on Object {
+      return;
+    }
+    if (_disposed || command != _commandNumber || _runtimeBusy || !identical(owner, _runtimeSnapshot)) return;
+    _update(() => _runtimeSnapshot = observed);
+    if (!needsWindowsRecovery || observed.phase != owner.phase ||
+        observed.effectiveProfileDigest != owner.effectiveProfileDigest ||
+        observed.stagedProfileDigest != owner.stagedProfileDigest || observed.lastStopReason == 'user_requested') return;
+    if (observed.phase == RuntimePhase.running && _runtimeEngine is! RuntimeProtectedHandoff) return;
+    await connect();
+  }
+
   Future<void> disconnect() => _disconnect();
 
   Future<bool> disconnectForExit() async {

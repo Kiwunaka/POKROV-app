@@ -184,7 +184,9 @@ Future<void> pokrovWindowsTrayConnectionAction(
     MenuItem item, PokrovShellController? controller) async {
   if (item.key == 'disconnect_connection') {
     await controller?.disconnectConnection();
-  } else if (item.key == 'toggle_connection') {
+  } else if (item.key == 'retry_connection') {
+    if (controller != null && controller.needsRecovery) await controller.retryConnection();
+  } else if (item.key == 'toggle_connection' && controller?.hasSession != true) {
     await controller?.toggleConnection();
   }
 }
@@ -225,24 +227,29 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
     final controller = _shellController;
     final attached = controller?.attached ?? false;
     final connected = controller?.isConnected ?? false;
-    final retainsProtection = controller?.retainsProtection ?? false;
+    final session = controller?.hasSession ?? false;
+    final status = controller?.recoveryStatus;
+    final recovery = status != null;
     final busy = controller?.isBusy ?? false;
     await trayManager.setToolTip(
-      retainsProtection ? 'POKROV: соединение требует внимания' :
-          connected ? 'POKROV подключен' : 'POKROV отключен',
+      recovery ? 'POKROV · $status' :
+          connected ? 'POKROV подключён' :
+          session || busy ? 'POKROV · Проверяем подключение' : 'POKROV отключён',
     );
     await trayManager.setContextMenu(
       Menu(
         items: [
           MenuItem(key: 'show_window', label: 'Открыть POKROV'),
+          if (recovery)
+            MenuItem(key: 'retry_connection', label: 'Повторить сейчас', disabled: controller?.canToggle != true),
           pokrovWindowsTrayConnectionItem(
             attached: attached,
-            connected: connected || retainsProtection,
-            busy: busy,
-            canToggle: controller?.canToggle == true,
+            connected: session,
+            busy: busy && !recovery,
+            canToggle: recovery ? attached : controller?.canToggle == true,
           ),
           MenuItem.separator(),
-          MenuItem(key: 'exit_app', label: connected || retainsProtection || busy
+          MenuItem(key: 'exit_app', label: session || busy
               ? 'Закрыть приложение, оставив VPN' : 'Закрыть приложение'),
           MenuItem(key: 'disconnect_and_exit', label: 'Отключить VPN и выйти',
               disabled: !attached),
@@ -327,6 +334,7 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
         unawaited(_showWindow());
         break;
       case 'toggle_connection':
+      case 'retry_connection':
       case 'disconnect_connection':
         unawaited(_toggleConnection(menuItem));
         break;

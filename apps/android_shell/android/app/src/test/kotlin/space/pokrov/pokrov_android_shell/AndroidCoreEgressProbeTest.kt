@@ -290,6 +290,39 @@ class AndroidCoreEgressProbeTest {
     }
 
     @Test
+    fun manualRetrySupersedesBackoffButCannotRaceAProbeOrReviveAStoppedTunnel() {
+        val started = mutableListOf<Long>()
+        val timers = mutableListOf<() -> Unit>()
+        var network: Long? = 1L
+        val monitor = AndroidCoreEgressMonitor(
+            isCurrent = { true }, canRepeat = { true }, clockMillis = { 0L },
+            networkGeneration = { network },
+            scheduleCheck = { _, check -> timers += check },
+            startProbe = { token, _ -> started += token },
+            publish = { _, _ -> },
+        )
+        monitor.start()
+        monitor.complete(started.last(), AndroidCoreEgressProbeResult.CONNECT_FAILED)
+        monitor.retryNow()
+        monitor.retryNow()
+        assertEquals(2, started.size)
+        monitor.complete(started.last(), AndroidCoreEgressProbeResult.HEALTHY)
+        timers.single()()
+        monitor.retryNow()
+        assertEquals(2, started.size)
+        network = 2L
+        monitor.onNetworkChanged()
+        monitor.complete(started.last(), AndroidCoreEgressProbeResult.DNS_FAILED)
+        network = null
+        monitor.retryNow()
+        assertEquals(3, started.size)
+        monitor.cancel()
+        network = 3L
+        monitor.retryNow()
+        assertEquals(3, started.size)
+    }
+
+    @Test
     fun networkSuspicionSchedulesOneRecheckEvenWhenTrafficStops() {
         var now = 0L
         val started = mutableListOf<Long>()
