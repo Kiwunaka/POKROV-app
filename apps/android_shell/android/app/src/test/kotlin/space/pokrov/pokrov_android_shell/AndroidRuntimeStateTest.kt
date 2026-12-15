@@ -756,6 +756,9 @@ class AndroidRuntimeStateTest {
         AndroidRuntimeState.updateCoreEgressValidation(true)
         val first = AndroidRuntimeState.snapshot()["coreEgressValidatedAt"] as String
         assertEquals(first, AndroidRuntimeState.snapshot()["coreEgressValidatedAt"])
+        AndroidRuntimeState.invalidateUplinkProof()
+        assertNull(AndroidRuntimeState.snapshot()["coreEgressValidatedAt"])
+        assertNull(AndroidRuntimeState.snapshot()["core_egress_validated"])
 
         AndroidRuntimeState.updateCoreEgressValidation(false)
         AndroidRuntimeState.markDegraded("core_egress_connect_failed", "egress failed")

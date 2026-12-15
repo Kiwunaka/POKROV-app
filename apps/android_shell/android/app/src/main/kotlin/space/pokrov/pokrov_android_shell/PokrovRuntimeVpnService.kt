@@ -1838,6 +1838,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             isCurrent = { ownsRuntimeSession(session) && healthGeneration.get() == generation &&
                 commandServer === probeServer && activeTun != null },
             canRepeat = { activeConnectDeadline == null && activePromotedUntilElapsed == null && !activeCatalogAppRequired },
+            networkGeneration = AndroidDefaultNetworkMonitor::contextGeneration,
             scheduleCheck = { delay, check ->
                 mainHandler.postAtTime({ check() }, monitor, android.os.SystemClock.uptimeMillis() + delay)
             },
@@ -1875,7 +1876,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         } else target.periodicTimeoutMillis
         val probeCancelled = AtomicBoolean(false)
         val periodicCancellation = if (periodic) object : RuntimeProbeCancellation {
-            override fun isCancelled(): Boolean = probeCancelled.get() || !monitor.owns(token)
+            override fun isCancelled(): Boolean = probeCancelled.get() || monitor.cancelProbeIo(token)
         } else null
         val watchdog = Runnable {
             probeCancelled.set(true)
@@ -2192,7 +2193,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             runtimeExecutor.execute {
                 if (ownsRuntimeSession(session) && activeTun != null) {
                     runCatching { commandServer?.resetNetwork() }
-                    coreEgressMonitor?.onSuspectedFailure()
+                    coreEgressMonitor?.onNetworkChanged()
                 }
             }
         }

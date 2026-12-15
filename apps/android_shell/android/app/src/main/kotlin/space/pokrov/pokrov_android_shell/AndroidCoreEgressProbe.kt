@@ -46,6 +46,7 @@ internal enum class AndroidCoreEgressProbeResult {
 internal class AndroidCoreEgressMonitor(
     private val isCurrent: () -> Boolean,
     private val canRepeat: () -> Boolean,
+    private val networkGeneration: () -> Long? = { 0L },
     private val confirmPeriodicTimeout: Boolean = false,
     private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000L },
     private val scheduleCheck: (Long, () -> Unit) -> Unit,
@@ -63,9 +64,22 @@ internal class AndroidCoreEgressMonitor(
     private var suspectedFailure = false
     private var checkScheduled = false
     private var confirmingTimeout = false
+    private var probeNetwork: Long? = null
+    private var retryDelay = 0L
+
+    @Synchronized fun onNetworkChanged() {
+        if (cancelled || !isCurrent() || !canRepeat() || networkGeneration() == probeNetwork) return
+        retryDelay = 0L
+        confirmingTimeout = false
+        // An old probe must finish before the new network can use the same Core.
+        if (inFlight == null) start()
+    }
 
     @Synchronized fun start() {
         if (cancelled || inFlight != null || !isCurrent() || (periodic && !canRepeat())) return
+        probeNetwork = networkGeneration()
+        if (probeNetwork == null && canRepeat()) return
+        checkScheduled = false
         val token = ++sequence
         inFlight = token
         lastProbeAt = clockMillis()
@@ -74,6 +88,10 @@ internal class AndroidCoreEgressMonitor(
     }
 
     @Synchronized fun onTraffic(uplinkTotal: Long?, downlinkTotal: Long?) {
+        if (networkGeneration() != probeNetwork) {
+            onNetworkChanged()
+            return
+        }
         if (uplinkTotal == null || downlinkTotal == null) return
         val total = uplinkTotal + downlinkTotal
         val previous = lastTrafficTotal
@@ -84,10 +102,9 @@ internal class AndroidCoreEgressMonitor(
         // Outgoing packets with no replies warrant a proof, even without a link change.
         if (downlinkTotal == previousDownlink) {
             onSuspectedFailure()
-        } else if (
-            clockMillis() - lastProbeAt >= if (!suspectedFailure && lastResult == AndroidCoreEgressProbeResult.HEALTHY)
-                INTERVAL_MILLIS else SUSPECT_INTERVAL_MILLIS
-        ) start()
+        } else if (suspectedFailure) {
+            checkSuspectedFailure()
+        } else if (clockMillis() - lastProbeAt >= INTERVAL_MILLIS) start()
     }
 
     @Synchronized fun onSuspectedFailure() {
@@ -98,16 +115,19 @@ internal class AndroidCoreEgressMonitor(
 
     private fun checkSuspectedFailure() {
         if (!suspectedFailure || inFlight != null || !canRepeat()) return
-        val delay = SUSPECT_INTERVAL_MILLIS - (clockMillis() - lastProbeAt)
+        if (networkGeneration() == null) return
+        val delay = maxOf(SUSPECT_INTERVAL_MILLIS, retryDelay) - (clockMillis() - lastProbeAt)
         if (delay <= 0) {
             start()
         } else if (!checkScheduled) {
             checkScheduled = true
-            scheduleCheck(delay, ::onCheckDue)
+            val scheduledFor = sequence
+            scheduleCheck(delay) { onCheckDue(scheduledFor) }
         }
     }
 
-    @Synchronized private fun onCheckDue() {
+    @Synchronized private fun onCheckDue(scheduledFor: Long) {
+        if (sequence != scheduledFor) return
         checkScheduled = false
         if (!cancelled && isCurrent()) checkSuspectedFailure()
     }
@@ -115,12 +135,21 @@ internal class AndroidCoreEgressMonitor(
     @Synchronized fun owns(token: Long): Boolean =
         !cancelled && inFlight == token && isCurrent()
 
+    // A changed uplink cancels the I/O, but the callback must still join
+    // this token before complete() can start its replacement.
+    @Synchronized fun cancelProbeIo(token: Long): Boolean =
+        !owns(token) || (canRepeat() && networkGeneration() != probeNetwork)
+
     @Synchronized fun isConfirmingTimeout(token: Long): Boolean =
         confirmingTimeout && owns(token)
 
     @Synchronized fun complete(token: Long, result: AndroidCoreEgressProbeResult) {
         if (!owns(token)) return
         inFlight = null
+        if (canRepeat() && networkGeneration() != probeNetwork) {
+            onNetworkChanged()
+            return
+        }
         if (periodic && confirmPeriodicTimeout && !confirmingTimeout && canRepeat() &&
             lastResult == AndroidCoreEgressProbeResult.HEALTHY &&
             result == AndroidCoreEgressProbeResult.TIMED_OUT
@@ -134,7 +163,17 @@ internal class AndroidCoreEgressMonitor(
         lastResult = result
         publish(result, periodic)
         periodic = true
-        if (!cancelled && isCurrent()) checkSuspectedFailure()
+        if (cancelled || !isCurrent() || !canRepeat()) return
+        if (result == AndroidCoreEgressProbeResult.HEALTHY) {
+            retryDelay = 0L
+        } else if (result != AndroidCoreEgressProbeResult.SMART_ACCESS_LEASE_EXPIRED) {
+            // A stalled tunnel may receive no more traffic samples. Retry from
+            // completion so a slow timeout cannot start a tight retry loop.
+            lastProbeAt = clockMillis()
+            retryDelay = (retryDelay * 2).coerceIn(SUSPECT_INTERVAL_MILLIS, INTERVAL_MILLIS)
+            suspectedFailure = true
+        }
+        checkSuspectedFailure()
     }
 
     @Synchronized fun cancel() {

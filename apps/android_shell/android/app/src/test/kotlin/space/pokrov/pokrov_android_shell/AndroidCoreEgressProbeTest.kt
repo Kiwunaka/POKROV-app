@@ -26,7 +26,7 @@ class AndroidCoreEgressProbeTest {
         val monitor = AndroidCoreEgressMonitor(
             isCurrent = { true }, canRepeat = { true },
             clockMillis = { now },
-            scheduleCheck = { _, _ -> error("Unexpected recheck") },
+            scheduleCheck = { delay, _ -> assertEquals(5_000L, delay) },
             startProbe = { token, periodic -> started.add(token to periodic) },
             publish = { result, retainTun -> published.add(result to retainTun) },
         )
@@ -153,7 +153,7 @@ class AndroidCoreEgressProbeTest {
             canRepeat = { true },
             confirmPeriodicTimeout = true,
             clockMillis = { now },
-            scheduleCheck = { _, _ -> error("Unexpected scheduled check") },
+            scheduleCheck = { delay, _ -> assertEquals(5_000L, delay) },
             startProbe = { id, _ -> token = id },
             publish = { result, _ -> results += result },
         )
@@ -237,6 +237,56 @@ class AndroidCoreEgressProbeTest {
         monitor.complete(token, AndroidCoreEgressProbeResult.HEALTHY)
         assertEquals(2, probes)
         assertEquals(1, publications)
+    }
+
+    @Test
+    fun failedProbeRetriesWithoutTrafficAndWaitsForPhysicalNetwork() {
+        var now = 0L
+        var network: Long? = 1L
+        val started = mutableListOf<Long>()
+        val timers = mutableListOf<Pair<Long, () -> Unit>>()
+        val published = mutableListOf<AndroidCoreEgressProbeResult>()
+        val monitor = AndroidCoreEgressMonitor(
+            isCurrent = { true }, canRepeat = { true }, clockMillis = { now },
+            networkGeneration = { network },
+            scheduleCheck = { delay, check -> timers.add(now + delay to check) },
+            startProbe = { token, _ -> started += token },
+            publish = { result, _ -> published += result },
+        )
+        monitor.start()
+        monitor.complete(started.last(), AndroidCoreEgressProbeResult.HEALTHY)
+        now = 5_000L
+        monitor.onSuspectedFailure()
+        monitor.complete(started.last(), AndroidCoreEgressProbeResult.CONNECT_FAILED)
+        assertEquals(10_000L, timers.single().first)
+        now = 10_000L
+        timers.removeAt(0).second()
+        assertEquals(3, started.size)
+        monitor.complete(started.last(), AndroidCoreEgressProbeResult.DNS_FAILED)
+        assertEquals(20_000L, timers.single().first)
+        network = null
+        now = 20_000L
+        timers.removeAt(0).second()
+        assertEquals(3, started.size)
+        assertTrue(timers.isEmpty())
+        network = 2L
+        monitor.onNetworkChanged()
+        val stale = started.last()
+        assertEquals(4, started.size)
+        network = 3L
+        monitor.onNetworkChanged()
+        assertTrue(monitor.cancelProbeIo(stale))
+        assertTrue(monitor.owns(stale))
+        assertEquals(4, started.size)
+        monitor.complete(stale, AndroidCoreEgressProbeResult.HEALTHY)
+        assertEquals(AndroidCoreEgressProbeResult.DNS_FAILED, published.last())
+        assertEquals(5, started.size)
+        monitor.complete(started.last(), AndroidCoreEgressProbeResult.CONNECT_FAILED)
+        assertEquals(25_000L, timers.single().first)
+        monitor.cancel()
+        now = 25_000L
+        timers.removeAt(0).second()
+        assertEquals(5, started.size)
     }
 
     @Test

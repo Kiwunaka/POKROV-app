@@ -97,6 +97,7 @@ internal object AndroidDefaultNetworkMonitor {
     }
 
     private fun notifyContextInvalidated() {
+        AndroidRuntimeState.invalidateUplinkProof()
         synchronized(networkLock) { contextInvalidated }?.invoke()
     }
 

@@ -699,6 +699,13 @@ internal object AndroidRuntimeState {
     }
 
     @Synchronized
+    fun invalidateUplinkProof() {
+        if (phase == AndroidRuntimePhase.RUNNING && coreEgressValidated == true) {
+            updateCoreEgressValidation(null)
+        }
+    }
+
+    @Synchronized
     fun updateCoreEgressValidation(validated: Boolean?) {
         coreEgressValidated = if (validated == true) {
             // Withdrawing profile reuse leaves the service's owned profile running.

@@ -10,7 +10,7 @@ The service snapshots settings before applying its network transaction. On failu
 
 ## Android
 
-The OS grants VPN consent and the foreground VPN service owns the tunnel. It protects transport sockets and uses the captured physical network for bound routing and DNS. A change to that uplink invalidates an in-flight result that belongs to the old network. Staging, start, stop, proof and state reattachment use the matching profile and service identity. Closing the Flutter UI does not transfer service ownership or cancel an otherwise valid active tunnel.
+The OS grants VPN consent and the foreground VPN service owns the tunnel. It protects transport sockets and uses the captured physical network for bound routing and DNS. A change to that uplink invalidates the old traffic proof and any pending result from that network. After a failed periodic egress check, the service retries through the retained tunnel with increasing delays even when no new traffic arrives. It waits while offline and rechecks on a new uplink. Staging, start, stop, proof and state reattachment use the matching profile and service identity. Closing the Flutter UI does not transfer service ownership or cancel an otherwise valid active tunnel.
 
 ## Other hosts
 
