@@ -223,6 +223,9 @@ class RuntimeHostBridge(
                     result.error("unavailable", "Runtime owner is closed.", null)
                 }
             }
+            "runtimeEngine.configureRecoveryAccess" -> result.success(
+                PokrovRuntimeVpnService.configureRecoveryAccess(call.arguments as? Map<*, *> ?: emptyMap<String, Any>()),
+            )
             "runtimeEngine.configureRecoveryProfiles" -> result.success(
                 PokrovRuntimeVpnService.configureRecoveryProfiles(
                     call.argument<String>("digest").orEmpty(), call.argument<Long>("until"),

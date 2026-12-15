@@ -1,0 +1,208 @@
+package space.pokrov.pokrov_android_shell
+
+import android.net.Network
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.Proxy
+import java.net.URL
+import java.net.URLEncoder
+import java.time.Instant
+import java.util.Timer
+import java.util.TimerTask
+import javax.net.ssl.HttpsURLConnection
+
+/** Each credential remains in the current service session and can only read its own profile. */
+internal class AndroidRecoveryAccess private constructor(
+    private val capability: String,
+    val until: Long,
+    private val state: String,
+    private val country: String,
+    private val node: String,
+    private val query: String,
+) {
+    companion object {
+        private val hosts = listOf("api.pokrov.space", "app.pokrov.space")
+        private val token = Regex("pkr_vpn1\\.[a-f0-9-]{36}\\.[a-f0-9]{64}")
+        private val code = Regex("[a-z0-9][a-z0-9_-]{0,63}")
+        private const val maxBytes = 8 * 1024 * 1024
+
+        fun parse(fields: Map<*, *>): AndroidRecoveryAccess? {
+            val value = fields["capability"] as? String ?: return null
+            val until = fields["until"] as? Long ?: return null
+            val state = fields["accessState"] as? String ?: return null
+            val country = fields["country"] as? String ?: return null
+            val node = fields["node"] as? String ?: return null
+            val features = fields["features"] as? String ?: return null
+            val client = fields["clientRelease"] as? String ?: return null
+            val core = fields["coreRelease"] as? String ?: return null
+            if (!token.matches(value) || state.isBlank() || state == "expired_or_blocked" ||
+                (country.isNotEmpty() && !Regex("[A-Z]{2}").matches(country)) ||
+                (node.isNotEmpty() && !code.matches(node)) ||
+                features.isBlank() || features.length > 1024 || client.length !in 1..64 || core.length > 64) return null
+            val params = mapOf("client_release" to client, "core_release" to core,
+                "selected_country_code" to country, "selected_node_code" to node, "runtime_features" to features)
+            val query = params.filterValues { it.isNotEmpty() }.entries.joinToString("&") {
+                it.key + "=" + URLEncoder.encode(it.value, "UTF-8")
+            }
+            return AndroidRecoveryAccess(value, until, state, country, node, query)
+        }
+    }
+
+    sealed interface Result {
+        class Fresh(val routes: List<AndroidRecoveryRoute>) : Result
+        class Wait(val seconds: Long) : Result
+        object Denied : Result
+        object Unavailable : Result
+    }
+
+    fun fetch(network: Network, base: AndroidRecoveryRoute, current: () -> Boolean): Result =
+        fetch(base, current) { url -> network.openConnection(url, Proxy.NO_PROXY) as HttpsURLConnection }
+
+    internal fun fetch(base: AndroidRecoveryRoute, current: () -> Boolean,
+                       open: (URL) -> HttpsURLConnection): Result {
+        fun live() = current() && System.currentTimeMillis() < until
+        for (host in hosts) {
+            if (!live()) break
+            val url = URL("https://$host/api/client/profile/managed?catalog_version=1&client_platform=android" +
+                "&whitelist_profile=none&candidate_material_limit=6&$query")
+            val result = runCatching {
+                val connection = open(url)
+                val timer = Timer("pokrov-profile-deadline", true)
+                try {
+                    connection.connectTimeout = 2500
+                    connection.readTimeout = 3500
+                    connection.useCaches = false
+                    connection.instanceFollowRedirects = false
+                    connection.setRequestProperty("Authorization", "Bearer $capability")
+                    connection.setRequestProperty("X-POKROV-Access-Preparing", "1")
+                    connection.setRequestProperty("Accept", "application/json")
+                    timer.schedule(object : TimerTask() {
+                        override fun run() = connection.disconnect()
+                    }, 6500L)
+                    when (connection.responseCode) {
+                        401, 403 -> when (connection.getHeaderField("X-POKROV-Error")) {
+                            "runtime_profile_unavailable", "active_access_required", "device_revoked",
+                            "device_credential_changed", "account_unavailable" -> Result.Denied
+                            else -> Result.Wait(30)
+                        }
+                        202, 429 -> Result.Wait((connection.getHeaderField("Retry-After")?.toLongOrNull() ?: 5)
+                            .coerceIn(1, 3600))
+                        200 -> connection.inputStream.use { input ->
+                            val bytes = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(16384)
+                            while (live()) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                require(bytes.size() + n <= maxBytes)
+                                bytes.write(buffer, 0, n)
+                            }
+                            if (!live()) Result.Unavailable
+                            else decode(JSONObject(bytes.toString("UTF-8")), base, System.currentTimeMillis())
+                        }
+                        else -> Result.Unavailable
+                    }
+                } finally {
+                    timer.cancel()
+                    connection.disconnect()
+                }
+            }.getOrDefault(Result.Unavailable)
+            if (!live()) break
+            if (result !== Result.Unavailable) return result
+        }
+        return Result.Unavailable
+    }
+
+    internal fun decode(reply: JSONObject, base: AndroidRecoveryRoute, now: Long): Result {
+        val access = reply.getJSONObject("access")
+        val accessState = access.getString("access_state")
+        if (accessState == "expired_or_blocked") return Result.Denied
+        if (accessState != state || !access.has("expiry_at") || now >= until) return Result.Wait(30)
+        val expiry = if (access.isNull("expiry_at")) until else {
+            val timestamp = access.getString("expiry_at")
+            Instant.parse(if (timestamp.endsWith("Z") || timestamp.contains('+')) timestamp else timestamp + "Z")
+                .toEpochMilli()
+        }
+        if (expiry <= now) return Result.Denied
+        val deadline = minOf(expiry, until, now + 86_400_000L)
+        val catalog = reply.getJSONObject("transport_catalog").getJSONArray("candidates")
+        val candidates = (0 until catalog.length()).map { catalog.getJSONObject(it) }
+            .associateBy { it.getString("candidate_ref") }
+        require(candidates.size == catalog.length())
+        val materials = reply.getJSONArray("candidate_materials")
+        val routes = (0 until materials.length()).mapNotNull { index ->
+            val row = materials.getJSONObject(index)
+            val candidate = candidates[row.getString("candidate_ref")] ?: return@mapNotNull null
+            val nextNode = candidate.getString("node_code")
+            if (!code.matches(nextNode) || node.isNotEmpty() && node != nextNode ||
+                country.isNotEmpty() && country != candidate.optString("country_code") ||
+                !candidate.isNull("warp_mode") || candidate.optString("transport") !in setOf("tcp", "grpc", "xhttp", "udp") ||
+                row.optString("config_format") != "singbox-json") return@mapNotNull null
+            val config = replaceExit(base.config, row.getJSONObject("config_payload"),
+                candidate.optString("protocol"), candidate.optString("protection")) ?: return@mapNotNull null
+            val profile = base.profile.copy(displayNodeCode = nextNode, displayCountry = "",
+                configDigest = runtimeProfileDigest(config, base.profile.routeMode, true), recoveryUntil = deadline)
+            AndroidRecoveryRoute(profile, config, deadline)
+        }.distinctBy { it.profile.configDigest }
+        return if (routes.isEmpty()) Result.Unavailable else Result.Fresh(routes)
+    }
+
+    // Only the selected protected leaf and its VPN detour may change. The
+    // service cannot import DNS, application scope, routes, or listeners from a response.
+    private fun replaceExit(active: String, fresh: JSONObject, protocol: String, protection: String): String? = runCatching {
+        val config = JSONObject(active)
+        fun graph(source: JSONObject): Map<String, JSONObject> {
+            val rows = source.getJSONArray("outbounds")
+            val entries = (0 until rows.length()).map { rows.getJSONObject(it) }
+            return entries.associateBy { it.getString("tag") }.also { require(it.size == entries.size) }
+        }
+        fun leaf(source: JSONObject, entries: Map<String, JSONObject>): JSONObject {
+            var current = entries.getValue(source.getJSONObject("route").getString("final"))
+            val seen = mutableSetOf<String>()
+            while (current.getString("type") in setOf("selector", "urltest")) {
+                require(seen.add(current.getString("tag")))
+                val members = current.getJSONArray("outbounds")
+                val next = if (current.getString("type") == "selector") current.getString("default")
+                    else members.getString(0)
+                require(members.length() == 1 && members.getString(0) == next)
+                current = entries.getValue(next)
+            }
+            return current
+        }
+        fun requireVpn(row: JSONObject) {
+            require(row.getString("type") in setOf("vless", "hysteria2") &&
+                !row.has("pokrov_room") && row.getString("server").isNotBlank() &&
+                row.getInt("server_port") in 1..65535)
+            val tls = row.getJSONObject("tls")
+            require(tls.opt("enabled") == true && (!tls.has("insecure") || tls.opt("insecure") == false))
+        }
+        val original = graph(config)
+        val replacement = graph(JSONObject(fresh.toString()))
+        val previous = leaf(config, original)
+        val target = leaf(fresh, replacement)
+        requireVpn(previous)
+        requireVpn(target)
+        require(target.getString("type") == protocol)
+        val reality = target.getJSONObject("tls").optJSONObject("reality")?.opt("enabled") == true
+        require(protection == if (reality) "reality" else "tls")
+        val oldDetour = previous.optString("detour")
+        val newDetour = target.optString("detour")
+        val tag = previous.getString("tag")
+        val rows = JSONArray()
+        for ((key, entry) in original) {
+            if (key == tag || key == oldDetour) continue
+            require(entry.getString("type") in setOf("selector", "urltest", "direct", "block", "dns"))
+            rows.put(entry)
+        }
+        if (newDetour.isNotEmpty()) {
+            val bridge = replacement.getValue(newDetour)
+            requireVpn(bridge)
+            require(!bridge.has("detour"))
+            val detour = oldDetour.ifEmpty { "pokrov-service-bridge" }
+            require(detour != tag && (detour == oldDetour || detour !in original))
+            rows.put(bridge.put("tag", detour))
+            target.put("detour", detour)
+        }
+        rows.put(target.put("tag", tag))
+        config.put("outbounds", rows).toString()
+    }.getOrNull()
+}

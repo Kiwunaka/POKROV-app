@@ -5875,6 +5875,49 @@ class AppFirstRuntimeBootstrapper
   }) => _TransportPayloadPreparation(this).prepare(hostPlatform: hostPlatform, selection: selection,
       request: request, operationIsCurrent: operationIsCurrent, cancelled: cancelled);
 
+  // This method never refreshes a session. The foreground session owner is
+  // the only writer of rotating credentials.
+  Future<RuntimeProfileGrant?> requestRecoveryGrant(ManagedProfileCacheInputs inputs,
+      {required Set<RuntimeTransportFeature> features, required String? coreRelease,
+      required String accessState, required bool Function() current}) async {
+    final platform = inputs.hostPlatform;
+    if (platform != HostPlatform.android || transportManifestEnabled ||
+        invitationNetworkDeferred || _apiBaseUrls.any((base) =>
+            !_ownedApiHosts.contains(Uri.parse(base).host) || !base.startsWith('https://'))) return null;
+    final state = await _loadState(platform);
+    if (!current() || state == null || !state.hasSession || state.invitationId.isNotEmpty) return null;
+    final client = _createHttpClient(platform);
+    final timer = Timer(const Duration(seconds: 8), () => client.close(force: true));
+    try {
+      final reply = await _requestJson(method: 'POST',
+          path: '/api/client/profile/runtime-capability?client_platform=${platform.name}',
+          hostPlatform: platform, client: client, bearerToken: state.sessionToken,
+          maximumResponseBytes: 4096, requireHttps: true, allowRetries: false);
+      final active = await _loadState(platform);
+      if (!current() || active == null || active.accountId != state.accountId ||
+          active.installId != state.installId || active.sessionToken != state.sessionToken ||
+          reply['schema'] != 'vpn-profile-capability-v1' || reply['platform'] != platform.name) return null;
+      final until = DateTime.tryParse(_readText(reply['expires_at']));
+      final capability = _readText(reply['capability']);
+      if (until == null || !until.isUtc || !until.isAfter(DateTime.now().toUtc()) ||
+          !RegExp(r'^pkr_vpn1\.[a-f0-9-]{36}\.[a-f0-9]{64}$').hasMatch(capability)) return null;
+      return RuntimeProfileGrant(
+        capability: capability, until: until, accessState: accessState,
+        country: inputs.preferredCountryCode.trim().toUpperCase(), node: inputs.preferredNodeCode,
+        clientRelease: _managedCatalogClientRelease, coreRelease: coreRelease ?? '',
+        features: (features.where((feature) => const {
+          RuntimeTransportFeature.vless, RuntimeTransportFeature.reality,
+          RuntimeTransportFeature.tls, RuntimeTransportFeature.utls,
+          RuntimeTransportFeature.grpc, RuntimeTransportFeature.xhttp,
+          RuntimeTransportFeature.hysteria2,
+        }.contains(feature)).map((feature) => feature.wireName).toList()..sort()).join(','),
+      );
+    } finally {
+      timer.cancel();
+      client.close(force: true);
+    }
+  }
+
   @override
   Future<String> requestSmartAccessRuntimeControl({required HostPlatform hostPlatform, required String profileDigest,
     required String? catalogSha256,

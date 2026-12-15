@@ -1,0 +1,92 @@
+package space.pokrov.pokrov_android_shell
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.net.URL
+import java.security.cert.Certificate
+import javax.net.ssl.HttpsURLConnection
+
+internal fun recoveryGrant(until: Long, country: String = "") = checkNotNull(AndroidRecoveryAccess.parse(mapOf(
+    "capability" to ("pkr_vpn1." + "a".repeat(36) + "." + "b".repeat(64)),
+    "until" to until, "accessState" to "active", "country" to country, "node" to "",
+    "clientRelease" to "qa", "coreRelease" to "", "features" to "singbox_vless_v1",
+)))
+
+class AndroidRecoveryAccessTest {
+    private val grant = recoveryGrant(System.currentTimeMillis() + 60_000, "DE")
+    private val config = """{"route":{"final":"chosen","rules":[{"action":"reject"}]},
+        "inbounds":[{"type":"tun","include_package":["fixture.local"]}],"dns":{"final":"local"},
+        "outbounds":[{"tag":"chosen","type":"selector","default":"exit","outbounds":["exit"]},
+        {"type":"vless","tag":"exit","server":"old.invalid","server_port":443,"tls":{"enabled":true}}]}"""
+    private val base = AndroidRecoveryRoute(PersistedRuntimeProfile(configPath = "/test/runtime",
+        configDigest = "d".repeat(64), routeMode = "device", lanScopeVersion = 1), config, 100)
+    private fun reply() = JSONObject("""{"access":{"access_state":"active","expiry_at":null},
+        "transport_catalog":{"candidates":[{"candidate_ref":"a","node_code":"de-1","country_code":"DE",
+        "protocol":"vless","transport":"tcp","protection":"tls"}]},"candidate_materials":[{"candidate_ref":"a",
+        "config_format":"singbox-json","config_payload":{"dns":{"final":"remote"},"route":{"final":"server"},
+        "outbounds":[{"type":"vless","tag":"server","server":"new.invalid","server_port":443,
+        "tls":{"enabled":true}}]}}]}""")
+
+    private class Response(url: URL, val status: Int, val body: String = "") : HttpsURLConnection(url) {
+        override fun connect() {}
+        override fun disconnect() {}
+        override fun usingProxy() = false
+        override fun getResponseCode() = status
+        override fun getInputStream() = body.byteInputStream()
+        override fun getHeaderField(name: String?) = when (name) {
+            "Retry-After" -> "19"
+            "X-POKROV-Error" -> "runtime_profile_unavailable"
+            else -> null
+        }
+        override fun getCipherSuite() = "fixture"
+        override fun getLocalCertificates() = null
+        override fun getServerCertificates() = emptyArray<Certificate>()
+    }
+
+    @Test fun backupReplacesOnlyTheExitAfterTimeout() {
+        val hosts = mutableListOf<String>()
+        val result = grant.fetch(base, { true }) {
+            hosts.add(it.host)
+            if (hosts.size == 1) throw java.net.SocketTimeoutException()
+            Response(it, 200, reply().toString())
+        }
+        assertEquals(listOf("api.pokrov.space", "app.pokrov.space"), hosts)
+        val route = (result as AndroidRecoveryAccess.Result.Fresh).routes.single()
+        val updated = JSONObject(route.config)
+        for (key in listOf("route", "inbounds", "dns")) {
+            assertTrue(updated.get(key).toString() == JSONObject(config).get(key).toString())
+        }
+        val outbound = updated.getJSONArray("outbounds").getJSONObject(1)
+        assertTrue(outbound.getString("tag") == "exit" && outbound.getString("server") == "new.invalid")
+        assertEquals("de-1", route.profile.displayNodeCode)
+        assertEquals(grant.until, route.untilMillis)
+    }
+
+    @Test fun refuseWrongCountryInsecureTlsAndExpiredAccess() {
+        fun decode(json: String) = grant.decode(JSONObject(json), base, System.currentTimeMillis())
+        val raw = reply().toString()
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, decode(raw.replace("DE", "ES")))
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, decode(raw.replace("\"enabled\":true",
+            "\"enabled\":true,\"insecure\":\"true\"")))
+        assertSame(AndroidRecoveryAccess.Result.Denied, decode(raw.replace("null", "\"2021-01-01T00:00:00\"")))
+    }
+
+    @Test fun refusalBackoffAndStaleOwnerNeverTryAnotherHost() {
+        for (status in listOf(401, 429, 202, 200)) {
+            var calls = 0
+            var current = true
+            val result = grant.fetch(base, { current }) {
+                calls++
+                if (status == 200) current = false
+                Response(it, status, reply().toString())
+            }
+            assertEquals(1, calls)
+            when (status) {
+                401 -> assertSame(AndroidRecoveryAccess.Result.Denied, result)
+                200 -> assertSame(AndroidRecoveryAccess.Result.Unavailable, result)
+                else -> assertEquals(19L, (result as AndroidRecoveryAccess.Result.Wait).seconds)
+            }
+        }
+    }
+}

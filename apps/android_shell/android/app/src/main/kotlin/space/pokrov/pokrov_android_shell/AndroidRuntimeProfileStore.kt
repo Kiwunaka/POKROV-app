@@ -217,7 +217,9 @@ internal object AndroidRuntimeProfileStore {
     @Synchronized
     fun stageRecovery(context: Context, digest: String, route: AndroidRecoveryRoute,
                       eligible: () -> Boolean): PersistedRuntimeProfile? {
-        val previous = load(context) ?: return null
+        // An expired template may identify the current owner. Only the freshly
+        // authorized and probed replacement is eligible for activation.
+        val previous = readStored(context) ?: return null
         val next = route.profile
         if (!previous.canResumeService(digest) || previous.routeMode != next.routeMode ||
             previous.configPath != next.configPath || !eligible()) return null
@@ -247,7 +249,12 @@ internal object AndroidRuntimeProfileStore {
     }
 
     @Synchronized
-    fun load(context: Context, allowRestartOnly: Boolean = false): PersistedRuntimeProfile? {
+    fun load(context: Context, allowRestartOnly: Boolean = false): PersistedRuntimeProfile? =
+        readStored(context, allowRestartOnly)?.takeIf {
+            it.recoveryUntil == 0L || System.currentTimeMillis() < it.recoveryUntil
+        }
+
+    private fun readStored(context: Context, allowRestartOnly: Boolean = false): PersistedRuntimeProfile? {
         val preferences = context.getSharedPreferences(
             PREFERENCES_NAME,
             Context.MODE_PRIVATE,
@@ -267,8 +274,7 @@ internal object AndroidRuntimeProfileStore {
         if (schemaRoute == RuntimeProfileSchemaRoute.LEGACY_V0) {
             if (runCatching { save(context, profile) }.isFailure) return null
         }
-        return profile.takeIf { (allowRestartOnly || !it.restartOnly) &&
-            (it.recoveryUntil == 0L || System.currentTimeMillis() < it.recoveryUntil) }
+        return profile.takeIf { allowRestartOnly || !it.restartOnly }
     }
 
     @Synchronized

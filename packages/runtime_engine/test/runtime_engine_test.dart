@@ -581,7 +581,8 @@ void main() {
         return {'phase': 'configStaged', 'stagedProfileDigest': digest, 'supportsLiveConnect': true,
           'stagedConfigPath': '/host/runtime/managed.json', 'canConnect': true};
       }
-      if (call.method == 'runtimeEngine.configureRecoveryProfiles') {
+      if (call.method == 'runtimeEngine.configureRecoveryProfiles' ||
+          call.method == 'runtimeEngine.configureRecoveryAccess') {
         offers.add(call.arguments as Map);
         return true;
       }
@@ -607,6 +608,15 @@ void main() {
     expect(reserve['node'], 'de2');
     expect(reserve['until'], until.millisecondsSinceEpoch);
     expect((jsonDecode(reserve['config'] as String) as Map)['route']['final'], 'node');
+    final grant = RuntimeProfileGrant(capability: 'synthetic', until: until, accessState: 'active',
+        country: 'DE', node: '', clientRelease: 'qa', coreRelease: '', features: 'singbox_vless_v1');
+    await engine.configureRecoveryAccess('b' * 64, grant);
+    expect(offers, hasLength(1));
+    await engine.configureRecoveryAccess(digest, grant);
+    expect(offers.last.keys, unorderedEquals(['digest', 'capability', 'until', 'accessState',
+        'country', 'node', 'clientRelease', 'coreRelease', 'features']));
+    expect(offers.last['digest'], digest);
+    expect(offers.last['country'], 'DE');
   });
 
   test('mobile lane forwards materialized runtime configs without re-parsing',

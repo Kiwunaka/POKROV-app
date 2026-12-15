@@ -38,6 +38,37 @@ class AndroidServiceRecoveryTest {
     }
 
     @Test
+    fun onlyFreshAuthorizationCanReplaceAnExpiredSingleRoute() {
+        val primary = route('a', until = 110)
+        val owner = primary.profile.configDigest
+        pool.install(primary, emptyList())
+        val access = recoveryGrant(90_000)
+        assertFalse(pool.attach("other", access))
+        assertTrue(pool.attach(owner, access))
+        now = 111
+        val first = checkNotNull(pool.begin(owner, 1))
+        assertTrue(first.routes.isEmpty())
+        assertTrue(pool.mayFetch(first))
+        pool.refreshed(first, AndroidRecoveryAccess.Result.Wait(19))
+        pool.finish(first)
+        assertEquals(19_000L, pool.nextRetry(owner))
+        val retry = checkNotNull(pool.begin(owner, 2))
+        assertFalse(pool.mayFetch(retry))
+        elapsed = 19_000
+        val updated = route('b', until = 20_000)
+        val fresh = AndroidRecoveryAccess.Result.Fresh(listOf(updated))
+        assertTrue(pool.refreshed(first, fresh).isEmpty())
+        assertEquals(listOf(updated), pool.refreshed(retry, fresh))
+        assertTrue(pool.owns(retry, updated, owner, 2))
+        assertFalse(pool.owns(retry, primary, owner, 2))
+        pool.finish(retry)
+        val next = checkNotNull(pool.begin(updated.profile.configDigest, 2))
+        assertTrue(next.routes.isEmpty())
+        pool.clear()
+        assertNull(pool.begin(updated.profile.configDigest, 2))
+    }
+
+    @Test
     fun staleProofCannotActivateAfterRefreshOrElapsedDeadline() {
         val original = route('a')
         val current = original.profile.configDigest

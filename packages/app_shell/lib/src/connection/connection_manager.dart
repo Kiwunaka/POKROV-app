@@ -6061,33 +6061,41 @@ class ConnectionManager extends ChangeNotifier {
           coreRelease: snapshot.coreVersion);
       if (!current()) return;
       final now = DateTime.now().toUtc();
-      if (primary != null && primary.resumeProven && primary.cacheEntryId == _stagedProfileCacheEntryId &&
-          primary.recoveryUntil?.isAfter(now) == true && _canResumeProven(inputs, primary) &&
-          primary.freeProfileAccess?.accessState == _freeProfileAccess?.accessState) {
-        final materials = await service.loadCachedManagedCandidateProfiles(inputs,
-            candidateRefs: allowed.map((candidate) => candidate.candidateRef).toSet(),
-            runtimeFeatures: snapshot.availableTransportFeatures, coreRelease: snapshot.coreVersion);
+      if (primary == null || primary.freeProfileAccess == null || !primary.resumeProven ||
+          primary.cacheEntryId != _stagedProfileCacheEntryId ||
+          primary.recoveryUntil?.isAfter(now) != true || !_canResumeProven(inputs, primary) ||
+          primary.freeProfileAccess?.accessState != _freeProfileAccess?.accessState) {
+        await (engine as RuntimeRecoveryProfiles).configureRecoveryProfiles(digest, const [], null);
+        return;
+      }
+      final materials = await service.loadCachedManagedCandidateProfiles(inputs,
+          candidateRefs: allowed.map((candidate) => candidate.candidateRef).toSet(),
+          runtimeFeatures: snapshot.availableTransportFeatures, coreRelease: snapshot.coreVersion);
+      if (!current()) return;
+      final alternatives = SmartConnectCandidateSelector.cacheAlternatives(selected,
+          allowed.where((candidate) => materials.containsKey(candidate.candidateRef)),
+          countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog);
+      for (final candidate in alternatives) {
+        final row = materials[candidate.candidateRef]!;
+        if (row.recoveryUntil?.isAfter(now) != true ||
+            row.freeProfileAccess?.accessState != primary.freeProfileAccess?.accessState ||
+            row.transportCatalog?.revision != primary.transportCatalog?.revision) continue;
+        final prepared = await _prepareManagedProfile(row, offline: true, suppressWarpRuntime: true,
+            ownerGeneration: generation, recoveryOnly: true);
         if (!current()) return;
-        final alternatives = SmartConnectCandidateSelector.cacheAlternatives(selected,
-            allowed.where((candidate) => materials.containsKey(candidate.candidateRef)),
-            countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog);
-        for (final candidate in alternatives) {
-          final row = materials[candidate.candidateRef]!;
-          if (row.recoveryUntil?.isAfter(now) != true ||
-              row.freeProfileAccess?.accessState != primary.freeProfileAccess?.accessState ||
-              row.transportCatalog?.revision != primary.transportCatalog?.revision) continue;
-          final prepared = await _prepareManagedProfile(row, offline: true, suppressWarpRuntime: true,
-              ownerGeneration: generation, recoveryOnly: true);
-          if (!current()) return;
-          if (_preparedCatalogPolicies[prepared] == null && _preparedSmartAccessGrants[prepared] == null &&
-              prepared.catalogAppSigners.isEmpty && prepared.coreEgressProbeRequired) {
-            profiles.add(prepared);
-          }
+        if (_preparedCatalogPolicies[prepared] == null && _preparedSmartAccessGrants[prepared] == null &&
+            prepared.catalogAppSigners.isEmpty && prepared.coreEgressProbeRequired) {
+          profiles.add(prepared);
         }
       }
       if (current()) {
         await (engine as RuntimeRecoveryProfiles).configureRecoveryProfiles(
-            digest, profiles, primary?.recoveryUntil);
+            digest, profiles, primary.recoveryUntil);
+      }
+      if (current() && cache is AppFirstRuntimeBootstrapper && engine is MobileArtifactRuntimeEngine) {
+        final grant = await cache.requestRecoveryGrant(inputs, features: snapshot.availableTransportFeatures,
+            coreRelease: snapshot.coreVersion, accessState: primary.freeProfileAccess!.accessState, current: current);
+        if (current() && grant != null) await engine.configureRecoveryAccess(digest, grant);
       }
     } on Object {
       // A failure preparing optional alternatives must not replace the live tunnel.

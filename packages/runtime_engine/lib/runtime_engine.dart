@@ -1648,6 +1648,15 @@ class ManagedProfilePayload {
   }
 }
 
+/// In-memory permission for native recovery. It is never a login or a refresh session.
+final class RuntimeProfileGrant {
+  const RuntimeProfileGrant({required this.capability, required this.until, required this.accessState,
+    required this.country, required this.node, required this.clientRelease, required this.coreRelease,
+    required this.features});
+  final String capability, accessState, country, node, clientRelease, coreRelease, features;
+  final DateTime until;
+}
+
 /// In-memory alternatives bound to the exact profile running on this device.
 abstract interface class RuntimeRecoveryProfiles {
   Future<void> configureRecoveryProfiles(String digest, List<ManagedProfilePayload> profiles, DateTime? primaryUntil);
@@ -4206,6 +4215,16 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     }
     await _runtimeChannel.invokeMethod<bool>('runtimeEngine.configureRecoveryProfiles', {
       'digest': digest, 'until': primaryUntil?.millisecondsSinceEpoch, 'profiles': rows,
+    });
+  }
+
+  Future<void> configureRecoveryAccess(String digest, RuntimeProfileGrant grant) async {
+    if (hostPlatform != HostPlatform.android || _stagedRequiresBoundConnect ||
+        digest != _acknowledgedProfileDigest || !grant.until.isAfter(DateTime.now().toUtc())) return;
+    await _runtimeChannel.invokeMethod<bool>('runtimeEngine.configureRecoveryAccess', {
+      'digest': digest, 'capability': grant.capability, 'until': grant.until.millisecondsSinceEpoch,
+      'accessState': grant.accessState, 'country': grant.country, 'node': grant.node,
+      'clientRelease': grant.clientRelease, 'coreRelease': grant.coreRelease, 'features': grant.features,
     });
   }
 

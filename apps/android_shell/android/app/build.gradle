@@ -228,4 +228,6 @@ dependencies {
     implementation "com.huawei.hms:push:6.13.0.302"
     runtimeOnly "org.bouncycastle:bcprov-jdk15to18:1.87"
     testImplementation "junit:junit:4.13.2"
+    // The local JVM Android stubs throw on every JSONObject call.
+    testImplementation "org.json:json:20240303"
 }
