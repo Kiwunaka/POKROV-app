@@ -18,7 +18,7 @@ void main() {
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'runtimeEngine.probeCandidate');
       sent.add((call.arguments as Map)['timeoutMs'] as int);
-      return {'success': true, 'failure_kind': '', 'duration_ms': 1};
+      return {'success': true, 'failure_kind': '', 'duration_ms': 1, 'udp_status': 'limited'};
     });
     Future<RuntimeCandidateProbeResult> probe(HostPlatform platform) =>
         MobileArtifactRuntimeEngine(hostPlatform: platform).probeCandidate(
@@ -28,7 +28,9 @@ void main() {
           expectedNetworkContext: 'network-context',
         );
 
-    expect((await probe(HostPlatform.android)).success, isTrue);
+    final result = await probe(HostPlatform.android);
+    expect(result.success, isTrue);
+    expect(result.udpAvailable, isFalse);
     await expectLater(probe(HostPlatform.windows), throwsArgumentError);
     expect(sent, [60000]);
   });

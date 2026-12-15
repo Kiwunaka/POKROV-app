@@ -5,11 +5,12 @@ typedef SmartConnectCandidateProbe = Future<SmartConnectCandidateProbeResult> Fu
 
 class SmartConnectCandidateProbeResult {
   const SmartConnectCandidateProbeResult.success(this.profile,
-      {this.duration = Duration.zero, this.probeStage}) : failureKind = '', http64kFailure = null, http64kObservation = null, probeError = null, preparation = null;
+      {this.duration = Duration.zero, this.probeStage, this.udpAvailable}) : failureKind = '', http64kFailure = null, http64kObservation = null, probeError = null, preparation = null;
   const SmartConnectCandidateProbeResult.failure(this.failureKind,
-      {this.duration = Duration.zero, this.probeStage, this.http64kFailure, this.http64kObservation, this.probeError, this.preparation}) : profile = null;
+      {this.duration = Duration.zero, this.probeStage, this.http64kFailure, this.http64kObservation, this.probeError, this.preparation}) : profile = null, udpAvailable = null;
 
   final ManagedProfilePayload? profile;
+  final bool? udpAvailable;
   final String failureKind;
   final Duration duration;
   final String? probeStage;
@@ -163,6 +164,7 @@ class SmartConnectCandidateSelector {
     required SmartConnectCandidateProbe probe,
     required Future<void> cancelled,
     void Function(TransportCandidate candidate, SmartConnectCandidateProbeResult result)? onProbeResult,
+    void Function(String ref, bool? udpAvailable)? onSelected,
     Future<void> Function(TransportCandidate candidate, Future<void> cancelled)? prepare,
     String preferredCountryCode = '',
     String recoveryCandidateRef = '',
@@ -349,7 +351,10 @@ class SmartConnectCandidateSelector {
         fixedPrefix.addAll(rows.take(naive + 1));
       }
     }
-    ManagedProfilePayload? winner;
+    SmartConnectCandidateProbeResult? winner;
+    String? winnerRef;
+    int? limitedGroup;
+    Timer? udpGrace;
     BootstrapFailure? apiFailure;
     var cancelledByOwner = false;
     var startedCount = 0;
@@ -362,6 +367,7 @@ class SmartConnectCandidateSelector {
     }
     final groupsSettled = {for (final group in groupRemaining.keys) group: Completer<void>()};
     void stop() {
+      udpGrace?.cancel();
       if (!ended.isCompleted) ended.complete();
       for (final cancellation in probes) {
         if (!cancellation.isCompleted) cancellation.complete();
@@ -435,8 +441,19 @@ class SmartConnectCandidateSelector {
               nativeStarted: nativeStarted, capture: capture);
           capturedSuccess = true;
           onProbeResult?.call(candidate, outcome);
-          winner = outcome.profile;
-          stop();
+          if (winner == null || outcome.udpAvailable == true) {
+            winner = outcome;
+            winnerRef = candidate.candidateRef;
+          }
+          // Do not skip a working bridge group just to get UDP on a direct path.
+          // Give its peers a bounded chance to prove both TCP and UDP.
+          if (winner!.udpAvailable == false && manualCandidateRef.isEmpty &&
+              recoveryCandidateRef.isEmpty && !serialProbes) {
+            limitedGroup = priorityGroups[candidate.candidateRef];
+            udpGrace ??= Timer(const Duration(milliseconds: 650), stop);
+          } else {
+            stop();
+          }
           return;
         }
       } on ConnectionOperationSuperseded {
@@ -495,7 +512,10 @@ class SmartConnectCandidateSelector {
         if (familyFinish != null && !familyFinish.isCompleted) familyFinish.complete();
         final group = priorityGroups[candidate.candidateRef]!;
         groupRemaining[group] = groupRemaining[group]! - 1;
-        if (groupRemaining[group] == 0) groupsSettled[group]!.complete();
+        if (groupRemaining[group] == 0) {
+          if (limitedGroup == group) stop();
+          groupsSettled[group]!.complete();
+        }
       }
       if (ended.isCompleted) return;
       failures++;
@@ -591,7 +611,8 @@ class SmartConnectCandidateSelector {
       await Future.wait(settled);
       if (cancelledByOwner) throw const _ManagedProfileCancelled();
       if (winner == null) throw apiFailure ?? const SmartConnectSelectionExhausted();
-      return winner!;
+      onSelected?.call(winnerRef!, winner!.udpAvailable);
+      return winner!.profile!;
     } finally {
       stop();
       await Future.wait(settled);

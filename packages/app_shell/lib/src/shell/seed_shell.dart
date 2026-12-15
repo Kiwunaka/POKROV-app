@@ -4680,7 +4680,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     sectionBuilders = <WidgetBuilder>[
       (context) => _QuickConnectSection(
             desktop: _desktop,
-            pendingChanges: _settingsPanel(),
+            pendingChanges: _settingsPanel() ?? _connectionManager.udpNotice,
             settingsFailed: _connectionManager._settingsFailed,
             dnsOnly: _dnsOnly,
             statistics: pokrovPrivateClient || _dnsOnly ? null : _TrafficPanel(

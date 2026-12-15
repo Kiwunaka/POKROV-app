@@ -63,6 +63,7 @@ class RuntimeCandidateProbeResult {
     required this.failureKind,
     required this.duration,
     this.probeStage,
+    this.udpAvailable,
     this.http64kFailure,
     this.http64kObservation,
     this.probeError,
@@ -71,6 +72,8 @@ class RuntimeCandidateProbeResult {
   final String failureKind;
   final Duration duration;
   final String? probeStage;
+  // Null means the probe had no conclusive UDP evidence.
+  final bool? udpAvailable;
   final String? http64kFailure;
   final Map<String, Object>? http64kObservation;
   final Map<String, Object>? probeError;
@@ -295,6 +298,9 @@ mixin _CandidateProbeChannel
         success: value['success'] as bool,
         failureKind: value['failure_kind'] as String,
         duration: Duration(milliseconds: value['duration_ms'] as int),
+        udpAvailable: value['success'] == true ? switch (value['udp_status']) {
+          'verified' => true, 'limited' => false, _ => null,
+        } : null,
         probeError: value['success'] == false ? RuntimeCandidateProbeResult.probeErrorFromWire(value['probe_error']) : null,
         probeStage: RuntimeCandidateProbeResult.probeStages.contains(value['stage'])
             ? value['stage'] as String : null,

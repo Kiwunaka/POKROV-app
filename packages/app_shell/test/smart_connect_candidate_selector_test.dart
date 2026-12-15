@@ -228,6 +228,27 @@ void main() {
     expect(probed, [shared.first, direct, lampa]);
   });
 
+  test('UDP proof wins within a bridge group without skipping a working TCP-only bridge', () async {
+    final first = _candidate(0, bridge: 'mini');
+    final second = _candidate(1, node: 'ch', country: 'CH', bridge: 'ru-spb');
+    final direct = _candidate(2);
+    for (final hasUdp in [false, true]) {
+      final started = <String>[];
+      final selected = await SmartConnectCandidateSelector().select(
+        catalog: _catalog([first, second, direct]),
+        network: 'test', platform: HostPlatform.android, cancelled: Completer<void>().future,
+        probe: (row, _, __) async {
+          started.add(row.candidateRef);
+          if (row == second) await Future<void>.delayed(const Duration(milliseconds: 15));
+          return SmartConnectCandidateProbeResult.success(_profile(row),
+              udpAvailable: row == direct || row == second && hasUdp);
+        },
+      );
+      expect(started, [first.candidateRef, second.candidateRef]);
+      expect(selected.profileName, _profile(hasUdp ? second : first).profileName);
+    }
+  });
+
   test('Auto settles bridges in server priority order before trying a remembered direct route', () async {
     final selector = SmartConnectCandidateSelector();
     final direct = _candidate(3, udp: true, node: 'us', country: 'US');

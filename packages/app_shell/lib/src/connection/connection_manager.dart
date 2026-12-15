@@ -120,6 +120,8 @@ class ConnectionManager extends ChangeNotifier {
   bool _restoringSettings = false;
   int _settingsOwner = 0;
   ClientLocationsCatalog? _locationsCatalog;
+  (int, String)? _limitedCandidate;
+  _UdpUpgradeSearch? _udpSearch;
   _RouteAlternative? _temporaryRoute;
   _RouteAlternative? _routeOffer;
 
@@ -571,6 +573,8 @@ class ConnectionManager extends ChangeNotifier {
     }
     if (value != null && _runtimeStopConfirmed(value)) {
       _protectedHandoffActive = false;
+      _udpSearch?.close();
+      _udpSearch = null;
       _activeCandidateRef = null;
       _pendingNativeRecovery = null;
     } else if (value?.lastFailureKind == 'protected_handoff_failed' ||
@@ -1472,6 +1476,7 @@ class ConnectionManager extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _udpSearch?.close();
     _connectDeadline?.close();
     _cacheRefreshTimer?.cancel();
     _networkContextTimer?.cancel();
@@ -3475,6 +3480,7 @@ class ConnectionManager extends ChangeNotifier {
                 : const Duration(seconds: 12);
         try {
           payload = await _candidateSelector.select(
+            onSelected: (ref, udp) => _limitedCandidate = udp == false ? (generation, ref) : null,
             catalog: TransportCandidateCatalog(
                 revision: catalog.revision, selectedCandidateRef: catalog.selectedCandidateRef,
                 candidates: group),
@@ -3535,7 +3541,7 @@ class ConnectionManager extends ChangeNotifier {
               final checked = await _probeManagedCandidate(probing, probePayload, context: context, cancelled: stop,
                   timeout: timeout, generation: generation, requireCurrent: requireCurrent);
               return checked.success
-                  ? SmartConnectCandidateProbeResult.success(exact, duration: checked.duration,
+                  ? SmartConnectCandidateProbeResult.success(exact, udpAvailable: checked.udpAvailable, duration: checked.duration,
                       probeStage: checked.probeStage)
                   : SmartConnectCandidateProbeResult.failure(checked.failureKind, duration: checked.duration,
                       probeStage: checked.probeStage, http64kFailure: checked.http64kFailure,
@@ -3849,6 +3855,7 @@ class ConnectionManager extends ChangeNotifier {
               identical(group, warpCandidates) && group.length > 3;
           try {
             selected = await _candidateSelector.select(
+              onSelected: (ref, udp) => _limitedCandidate = udp == false ? (generation, ref) : null,
               catalog: TransportCandidateCatalog(revision: catalog.revision,
                   selectedCandidateRef: catalog.selectedCandidateRef,
                   candidates: group),
@@ -3900,7 +3907,7 @@ class ConnectionManager extends ChangeNotifier {
                     context: context, cancelled: stop, timeout: timeout,
                     generation: generation, requireCurrent: requireCurrent);
                 return checked.success
-                    ? SmartConnectCandidateProbeResult.success(exact, duration: checked.duration,
+                    ? SmartConnectCandidateProbeResult.success(exact, udpAvailable: checked.udpAvailable, duration: checked.duration,
                         probeStage: checked.probeStage)
                     : SmartConnectCandidateProbeResult.failure(checked.failureKind, duration: checked.duration,
                         probeStage: checked.probeStage, http64kFailure: checked.http64kFailure,
@@ -6257,6 +6264,11 @@ class ConnectionManager extends ChangeNotifier {
       final completion = _primaryConnectCompletion?.future ?? Future<void>.value();
       unawaited(completion.then((_) async {
         if (!_disposed && _connectionCoordinator.ownsOperation(generation) && _runtimeSnapshot?.isCleanlyHealthy == true) {
+          if (candidate != null && cacheInputs != null && _udpSearch?.generation != generation &&
+              (_limitedCandidate == (generation, candidate.candidateRef) || candidate.protocol == 'naive')) {
+            _udpSearch?.close();
+            _udpSearch = _UdpUpgradeSearch(this, generation, candidate, cacheInputs)..start();
+          }
           if (savedProof != null && _runtimeEngine is RuntimeRecoveryProfiles) {
             unawaited(savedProof.then((_) => _publishRecoveryProfiles(generation)));
           }
@@ -6685,6 +6697,7 @@ class ConnectionManager extends ChangeNotifier {
       {int? ownerGeneration, bool confirmedFailure = false, bool preferCachedProfile = false,
       bool pinnedProfileFailed = false,
       _ResumeReserve? resumeReserve,
+      ({ManagedProfilePayload profile, RuntimeCandidateNetwork network})? udpUpgrade,
       ({CatalogDomainPolicy policy, String digest})? smartAccessFallback}) async {
     final engine = _runtimeEngine;
     _cancelPostConnectHostHealthPolling();
@@ -6839,7 +6852,27 @@ class ConnectionManager extends ChangeNotifier {
       ManagedProfilePayload? payload;
       var triedBypass = false;
       final reserve = activation == 0 ? resumeReserve : null;
-      if (reserve != null) {
+      if (activation == 0 && udpUpgrade != null) {
+        payload = await _prepareManagedProfile(udpUpgrade.profile, offline: true,
+            ownerGeneration: generation, suppressWarpRuntime: true);
+        if (_disposed || !_connectionCoordinator.ownsOperation(generation) ||
+            profileRevision != _managedProfileRevision) throw const ConnectionOperationSuperseded();
+        final latest = await (engine as RuntimeCandidateProbing).readCandidateNetwork()
+            .timeout(_candidateWorkTimeout);
+        if (_disposed || !_connectionCoordinator.ownsOperation(generation) ||
+            profileRevision != _managedProfileRevision ||
+            latest.contextRef != udpUpgrade.network.contextRef ||
+            latest.selectionKey != udpUpgrade.network.selectionKey ||
+            latest.networkAvailable == false || latest.captivePortal == true ||
+            _runtimeSnapshot?.effectiveProfileDigest != failed?.effectiveProfileDigest ||
+            _accessDenialPending || _cachedProfileFallbackGate.authorizationDenied) {
+          throw const ConnectionOperationSuperseded();
+        }
+        _transportCatalog = udpUpgrade.profile.transportCatalog;
+        _candidateRef = udpUpgrade.profile.materialCandidate!.candidateRef;
+        _bindResumeNetwork(udpUpgrade.network);
+        usedCachedProfile = true;
+      } else if (reserve != null) {
         if (!reserve.current) throw const ConnectionOperationSuperseded();
         payload = await _prepareManagedProfile(reserve.selected, offline: true, ownerGeneration: generation,
             smartAccessVpnFallback: smartAccessVpnFallback);

@@ -1,5 +1,28 @@
 part of pokrov_app_shell;
 
+extension UdpConnectionNotice on ConnectionManager {
+  Widget? get udpNotice {
+    final search = _udpSearch;
+    if (search == null || !search.current || _runtimeBusy) return null;
+    final ref = search._offered;
+    return ui.WarnCard(
+      title: ref == null ? 'VPN подключён' : 'Нашли подключение для звонков и игр',
+      body: ref != null
+          ? 'При переключении загрузка может прерваться.'
+          : search.canSearch
+              ? 'Некоторые звонки и игры могут не работать. Ищем другое подключение.'
+              : 'Некоторые звонки и игры могут не работать с этим подключением.',
+      actions: [
+        if (ref != null) FilledButton(
+          onPressed: search._checking ? null : () => unawaited(search._search(accepted: ref)),
+          child: Text(search._checking ? 'Проверяем…' : 'Переключиться'),
+        ),
+        TextButton(onPressed: () { search.close(); _publish(); }, child: const Text('Закрыть')),
+      ],
+    );
+  }
+}
+
 class _QuickConnectSection extends StatelessWidget {
   const _QuickConnectSection({
     required this.desktop,

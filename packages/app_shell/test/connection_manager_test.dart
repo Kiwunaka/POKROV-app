@@ -884,6 +884,7 @@ class _SwitchingAccountBootstrapper extends _StartupAccountBootstrapper
 class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, RuntimeConnectProgress, RuntimeCandidateProbing, RuntimeProtectedHandoff, RuntimeNetworkAvailability {
   _Runtime({this.heldOperation, this.hostPlatform = HostPlatform.android});
   final String? heldOperation;
+  final udpResults = <String, bool>{};
   bool supportsCandidates = false;
   Iterable<RuntimeTransportFeature> candidateFeatures = RuntimeTransportFeature.values;
   bool supportsSlipstreamClient = true;
@@ -1018,7 +1019,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
     final success = !cancelled.isCompleted && !nativeDeadlineExpired && !failedProbeProtocols.contains(protocol) &&
         !failedProbeCandidates.contains(payload.materialCandidate?.candidateRef) &&
         !failedProbeProfiles.contains(payload.profileName);
-    return RuntimeCandidateProbeResult(success: success,
+    return RuntimeCandidateProbeResult(success: success, udpAvailable: udpResults[payload.profileName],
         failureKind: success ? '' : probeFailureKinds[payload.profileName] ??
             (nativeDeadlineExpired ? 'timeout' : 'cancelled'),
         duration: probeDuration, probeStage: probeStages[payload.profileName],
@@ -4731,6 +4732,51 @@ void main() {
     protocol: 'vless', transport: 'tcp', protection: 'reality', priority: priority, network: 'tcp',
     flow: '', minimumClientRelease: '1.5.0', minimumCoreRelease: null,
     platforms: {HostPlatform.android, HostPlatform.windows}, requiredFeatures: const {});
+
+  for (final stale in [false, true]) {
+    testWidgets('UDP upgrade waits for a tap and rechecks the protected route stale=$stale', (tester) async {
+      final bridge = germanRoute('de', 0, bridge: 'lampa');
+      final direct = germanRoute('de', 1);
+      final other = germanRoute('nl', 2, country: 'NL');
+      final routes = [bridge, direct, other];
+      final cache = _CachedBootstrapper(bundle: true)
+        ..candidates = routes
+        ..cachedCatalog = TransportCandidateCatalog(revision: 'cached',
+            selectedCandidateRef: bridge.candidateRef, candidates: routes)
+        ..failure = TimeoutException('offline');
+      final runtime = _Runtime()..supportsCandidates = true
+        ..profileDigest = 'a' * 64
+        ..udpResults.addAll({bridge.candidateRef: false, direct.candidateRef: true, other.candidateRef: true});
+      final preferences = _ExperienceStore()..saved =
+          const PokrovClientExperienceState.empty().copyWith(preferredCountryCode: 'DE');
+      final manager = _manager(runtime, cache, experienceStore: preferences);
+      manager.restoreConnectionPreferences(preferences.saved, const {});
+      await tester.runAsync(() async {
+        await manager.connect();
+        await Future<void>.delayed(Duration.zero);
+      });
+      expect(manager.status.phase, ConnectionPhase.connected);
+      expect(runtime.stagedProfile, bridge.candidateRef);
+      expect(runtime.handoffCalls, 0);
+      expect(runtime.probedPayloads.map((row) => row.profileName), [bridge.candidateRef, direct.candidateRef]);
+      await tester.pumpWidget(MaterialApp(theme: ui.pokrovUiTheme(), home: Scaffold(body: manager.udpNotice)));
+      expect(find.text('При переключении загрузка может прерваться.'), findsOneWidget);
+      if (stale) runtime.udpResults[direct.candidateRef] = false;
+      await tester.tap(find.text('Переключиться'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(runtime.probedPayloads.last.profileName, direct.candidateRef);
+      expect(runtime.probedPayloads, hasLength(3));
+      expect(runtime.handoffCalls, stale ? 0 : 1);
+      expect(runtime.calls, isNot(contains('disconnect')));
+      expect(runtime.stagedProfile, stale ? bridge.candidateRef : direct.candidateRef);
+      expect(manager.status.phase, ConnectionPhase.connected);
+      expect(preferences.saved.preferredCountryCode, 'DE');
+      if (!stale) expect(manager.udpNotice, isNull);
+      await tester.runAsync(manager.disconnect);
+      expect(manager.udpNotice, isNull);
+      manager.dispose();
+    });
+  }
 
   for (final reboot in [false, true]) {
     test('temporary country change needs a tap unless the sole exit is rebooting ($reboot)', () async {
