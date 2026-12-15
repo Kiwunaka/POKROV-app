@@ -771,6 +771,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
     widget.shellController?._attach(
       toggle: _toggleRuntime,
       disconnect: () => _connectionManager.disconnect(),
+      disconnectForExit: () => _connectionManager.disconnectForExit(),
       isConnected: () => _connectionPresentation.isVerified,
       retainsProtection: () => _connectionManager.retainsProtection,
       isBusy: () => _runtimeBusy,

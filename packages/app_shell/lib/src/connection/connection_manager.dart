@@ -901,7 +901,33 @@ class ConnectionManager extends ChangeNotifier {
           : _toggleRuntime(reconnectAfterDisconnect: _runtimeSnapshot?.phase == RuntimePhase.running);
     }, connectBudget: true);
   }
-  Future<void> disconnect() {
+  Future<void> disconnect() => _disconnect();
+
+  Future<bool> disconnectForExit() async {
+    final stopping = _disconnect(forceStop: true);
+    final command = _commandNumber;
+    try {
+      await stopping;
+      if (_disposed || command != _commandNumber || _runtimeBusy) return false;
+      final observed = await _withRuntimeActionTimeout('exitSnapshot', _runtimeEngine.snapshot);
+      if (_disposed || command != _commandNumber || _runtimeBusy) return false;
+      _update(() => _runtimeSnapshot = observed);
+      // A Windows status read also reports loss of the physical uplink.
+      // An offline machine can still have a confirmed stopped service.
+      if (_runtimeStopConfirmed(observed) && !retainsProtection &&
+          (observed.lastFailureKind == null || observed.lastFailureKind == 'network_unavailable')) {
+        return true;
+      }
+    } on Object {
+      if (_disposed || command != _commandNumber) return false;
+    }
+    const message = 'Служба не подтвердила отключение VPN. Повтори «Отключить VPN и выйти» в меню значка POKROV.';
+    _update(() => _runtimeHeadline = _connectionFailureMessage = message);
+    _notify(message, tone: PokrovSnackTone.danger);
+    return false;
+  }
+
+  Future<void> _disconnect({bool forceStop = false}) {
     _settingsFailed = false;
     _verifiedPreviousDigest = null;
     _settingsCommand++;
@@ -920,7 +946,7 @@ class ConnectionManager extends ChangeNotifier {
         } else {
           // Stop is an explicit command. A pending native attempt can settle
           // between observations; toggling that newer stopped state would start it.
-          if (retainsProtection || _activePhase == ConnectionPhase.actionRequired ||
+          if (forceStop || retainsProtection || _activePhase == ConnectionPhase.actionRequired ||
               _runtimeSnapshot?.phase == RuntimePhase.running ||
               _runtimeSnapshot?.connectionPending == true) {
             await _disconnectProtectedHandoff();

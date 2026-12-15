@@ -1753,6 +1753,23 @@ void main() {
       }
     });
   }
+  test('Windows exit verifies service Stop even with stale UI and refuses a late running state', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows, heldOperation: 'snapshot')
+      ..phase = RuntimePhase.running;
+    final manager = _manager(runtime, _CachedBootstrapper());
+    addTearDown(manager.dispose);
+    final stopping = manager.disconnectForExit();
+    await runtime.operationEntered.future.timeout(const Duration(seconds: 2));
+    expect(runtime.calls, ['disconnect', 'snapshot']);
+    runtime.phase = RuntimePhase.running;
+    runtime.releaseOperation.complete();
+    expect(await stopping, isFalse);
+    expect(manager.headline, contains('Повтори'));
+    expect(await manager.disconnectForExit(), isTrue);
+    expect(runtime.calls, ['disconnect', 'snapshot', 'disconnect', 'snapshot']);
+    expect(runtime.connectCalls, 0);
+  });
+
   testWidgets('resumed Windows Start joins its cancelled writer before using a verified reserve', (tester) async {
     final runtime = _Runtime(heldOperation: 'connect', hostPlatform: HostPlatform.windows)
       ..supportsCandidates = true

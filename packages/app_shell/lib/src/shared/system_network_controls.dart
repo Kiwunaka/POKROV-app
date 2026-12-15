@@ -364,6 +364,7 @@ typedef PokrovWindowsShellPreferencesUpdater
 class PokrovShellController extends ChangeNotifier {
   Future<void> Function()? _toggle;
   Future<void> Function()? _disconnect;
+  Future<bool> Function()? _disconnectForExit;
   bool Function()? _isConnected;
   bool Function()? _retainsProtection;
   bool Function()? _isBusy;
@@ -391,6 +392,19 @@ class PokrovShellController extends ChangeNotifier {
     }
   }
 
+  Future<bool> disconnectForExit() async {
+    final stop = _disconnectForExit;
+    if (stop == null || _externalActionBusy) return false;
+    _externalActionBusy = true;
+    notifyListeners();
+    try {
+      return await stop() && identical(stop, _disconnectForExit);
+    } finally {
+      _externalActionBusy = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> disconnectConnection() async {
     final action = _disconnect;
     if (action == null) return;
@@ -411,6 +425,7 @@ class PokrovShellController extends ChangeNotifier {
   void _attach({
     required Future<void> Function() toggle,
     required Future<void> Function() disconnect,
+    required Future<bool> Function() disconnectForExit,
     required bool Function() isConnected,
     required bool Function() retainsProtection,
     required bool Function() isBusy,
@@ -418,6 +433,7 @@ class PokrovShellController extends ChangeNotifier {
   }) {
     _toggle = toggle;
     _disconnect = disconnect;
+    _disconnectForExit = disconnectForExit;
     _isConnected = isConnected;
     _retainsProtection = retainsProtection;
     _isBusy = isBusy;
@@ -428,6 +444,7 @@ class PokrovShellController extends ChangeNotifier {
   void _detach() {
     _toggle = null;
     _disconnect = null;
+    _disconnectForExit = null;
     _isConnected = null;
     _retainsProtection = null;
     _isBusy = null;

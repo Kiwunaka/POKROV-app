@@ -46,6 +46,27 @@ void main() {
     expect(calls, ['marker_started', 'marker_clean', 'tray_destroyed', 'window_destroyed']);
   });
 
+  test('disconnect and exit keeps controls until the service confirms a retry', () async {
+    final calls = <String>[];
+    final result = Completer<bool>();
+    Future<void> exit(Future<bool> Function() stop) => windows.pokrovWindowsExit(
+      disconnectForExit: stop,
+      showOnFailure: () async => calls.add('show'),
+      markCleanExit: () async => calls.add('clean'),
+      destroyTray: () async => calls.add('tray'),
+      destroyWindow: () async => calls.add('window'),
+    );
+    final waiting = exit(() => result.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, isEmpty);
+    result.complete(false);
+    await waiting;
+    await exit(() async => throw TimeoutException('status'));
+    expect(calls, ['show', 'show']);
+    await exit(() async => true);
+    expect(calls, ['show', 'show', 'clean', 'tray', 'window']);
+  });
+
   test('Windows close keeps the tray run active and marks only an explicit exit clean', () async {
     final calls = <String>[];
     var closeToTray = true;

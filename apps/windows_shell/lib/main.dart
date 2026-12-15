@@ -36,8 +36,8 @@ Future<void> main(List<String> arguments) async {
   await _PokrovWindowsTray.install(shellController,
       markCleanExit: observability.markCleanExit);
   if (Platform.isWindows) {
-    // Tray-first lifecycle: the ✕ button hides to tray, the VPN keeps
-    // running, and only the tray «Выход» actually quits.
+    // The title-bar close follows the saved tray preference. Only an
+    // explicit disconnect command asks the installed service to stop.
     await windowManager.setPreventClose(true);
     const options = WindowOptions(
       size: _pokrovWindowSize,
@@ -135,7 +135,21 @@ Future<void> pokrovWindowsExit({
   required Future<void> Function() markCleanExit,
   required Future<void> Function() destroyTray,
   required Future<void> Function() destroyWindow,
+  Future<bool> Function()? disconnectForExit,
+  Future<void> Function()? showOnFailure,
 }) async {
+  if (disconnectForExit != null) {
+    var stopped = false;
+    try {
+      stopped = await disconnectForExit();
+    } on Object {
+      // A broken service channel gives no permission to tear down the UI.
+    }
+    if (!stopped) {
+      await showOnFailure?.call();
+      return;
+    }
+  }
   try {
     await markCleanExit();
     await destroyTray();
@@ -188,6 +202,7 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
   PokrovShellController? _shellController;
   late Future<void> Function() _markCleanExit;
   Future<void> _menuUpdate = Future<void>.value();
+  bool _exiting = false;
 
   static Future<void> install(PokrovShellController shellController, {
     required Future<void> Function() markCleanExit,
@@ -233,7 +248,10 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
             canToggle: controller?.canToggle == true,
           ),
           MenuItem.separator(),
-          MenuItem(key: 'exit_app', label: 'Выход'),
+          MenuItem(key: 'exit_app', label: connected || retainsProtection || busy
+              ? 'Закрыть приложение, оставив VPN' : 'Закрыть приложение'),
+          MenuItem(key: 'disconnect_and_exit', label: 'Отключить VPN и выйти',
+              disabled: !attached),
         ],
       ),
     );
@@ -242,6 +260,23 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
   Future<void> _toggleConnection(MenuItem item) async {
     await pokrovWindowsTrayConnectionAction(item, _shellController);
     await _applyControllerState();
+  }
+
+  Future<void> _exit({required bool disconnect}) async {
+    if (_exiting) return;
+    _exiting = true;
+    try {
+      await pokrovWindowsExit(
+        markCleanExit: _markCleanExit,
+        destroyTray: _destroyTray,
+        destroyWindow: windowManager.destroy,
+        disconnectForExit: disconnect ? () async => await _shellController?.disconnectForExit() ?? false : null,
+        showOnFailure: _showWindow,
+      );
+    } finally {
+      _exiting = false;
+      if (_shellController != null) _scheduleMenuUpdate();
+    }
   }
 
   Future<void> _destroyTray() async {
@@ -263,6 +298,8 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
 
   @override
   void onWindowClose() {
+    if (_exiting) return;
+    _exiting = true;
     unawaited(
       pokrovWindowsHandleClose(
         isPreventClose: windowManager.isPreventClose,
@@ -276,7 +313,7 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
         markCleanExit: _markCleanExit,
         destroyTray: _destroyTray,
         destroyWindow: windowManager.destroy,
-      ),
+      ).whenComplete(() => _exiting = false),
     );
   }
 
@@ -292,6 +329,7 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
 
   @override
   void onTrayMenuItemClick(MenuItem menuItem) {
+    if (_exiting) return;
     switch (menuItem.key) {
       case 'show_window':
         unawaited(_showWindow());
@@ -301,13 +339,10 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
         unawaited(_toggleConnection(menuItem));
         break;
       case 'exit_app':
-        unawaited(
-          pokrovWindowsExit(
-            markCleanExit: _markCleanExit,
-            destroyTray: _destroyTray,
-            destroyWindow: windowManager.destroy,
-          ),
-        );
+        unawaited(_exit(disconnect: false));
+        break;
+      case 'disconnect_and_exit':
+        unawaited(_exit(disconnect: true));
         break;
     }
   }
