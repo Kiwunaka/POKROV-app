@@ -78,6 +78,7 @@ part 'src/shared/info_sheet.dart';
 part 'src/features/support/help_surface.dart';
 part 'src/features/support/reminders.dart';
 part 'src/features/support/return_offer.dart';
+part 'src/features/support/discovery_question.dart';
 part 'src/features/support/incidents.dart';
 part 'src/features/support/support_chat.dart';
 part 'src/features/support/ticket_history.dart';

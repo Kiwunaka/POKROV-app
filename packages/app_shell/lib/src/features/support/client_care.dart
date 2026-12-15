@@ -129,6 +129,9 @@ class ClientCare {
   Future<ClientReminders> reminders([Map<String, Object?>? changes]) async =>
       ClientReminders.fromJson(await _request('notifications/preferences', changes));
 
+  Future<String> discovery(String choice) async =>
+      _clientText((await _request('discovery', {'choice': choice}))['state']);
+
   Future<ClientReturnOffer> offer({bool viewed = false}) async => ClientReturnOffer.fromJson(await _request(
         viewed ? 'notifications/return?viewed=true' : 'notifications/return',
       ));
