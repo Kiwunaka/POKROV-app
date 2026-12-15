@@ -274,6 +274,35 @@ class _CachedBootstrapper extends _Bootstrapper implements CachedManagedProfileB
       {bool? networkAvailable, bool? captivePortal}) async => ManagedProfileOfflineState.apiUnavailable;
 }
 
+class _ContinuityBootstrapper extends _CachedBootstrapper implements ExitContinuityService {
+  final requested = <(String, String)>[];
+  final confirmed = Completer<void>();
+  final reply = Completer<ExitReview?>();
+  late ExitReview initial;
+  final cached = <String>[];
+
+  @override
+  Future<ExitRecoveryGrant?> requestRecoveryGrant(ManagedProfileCacheInputs inputs,
+      {required Set<RuntimeTransportFeature> features, required String? coreRelease,
+      required String accessState, required bool Function() current}) async {
+    return (access: RuntimeProfileGrant(capability: '', until: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        accessState: accessState, country: inputs.preferredCountryCode, node: inputs.preferredNodeCode,
+        clientRelease: '', coreRelease: '', features: ''), review: (source, country, cancelled) async {
+      requested.add((source, country));
+      if (requested.length == 1) return initial;
+      if (requested.length > 2) return null;
+      confirmed.complete();
+      return reply.future;
+    });
+  }
+
+  @override
+  Future<void> cacheResolvedManagedProfile(ManagedProfileCacheInputs inputs, ManagedProfilePayload payload,
+      {Future<void>? cancelled, bool candidateOnly = false}) async {
+    if (candidateOnly) cached.add(payload.materialCandidateRef);
+  }
+}
+
 class _ControlledWarpBootstrapper extends _CachedBootstrapper implements AppFirstWarpActionService {
   _ControlledWarpBootstrapper() : super(warpEnabled: true) { cacheAvailable = false; }
   WarpControlStatus warpStatus = WarpControlStatus.fromPolicy(
@@ -1266,6 +1295,13 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
 
 class _RecoveryRuntime extends _Runtime implements RuntimeRecoveryProfiles {
   _RecoveryRuntime({required super.hostPlatform});
+  int? changeAfterReads;
+  @override
+  Future<RuntimeCandidateNetwork> readCandidateNetwork() {
+    if (changeAfterReads == 0) candidateContext = 'new-network';
+    if (changeAfterReads != null) changeAfterReads = changeAfterReads! - 1;
+    return super.readCandidateNetwork();
+  }
   final offered = Completer<List<ManagedProfilePayload>>();
   String? owner;
   @override
@@ -4732,6 +4768,66 @@ void main() {
     protocol: 'vless', transport: 'tcp', protection: 'reality', priority: priority, network: 'tcp',
     flow: '', minimumClientRelease: '1.5.0', minimumCoreRelease: null,
     platforms: {HostPlatform.android, HostPlatform.windows}, requiredFeatures: const {});
+
+  for (final scenario in ['prepare', 'switch', 'restored', 'network', 'last-check', 'stop', 'changed']) {
+    test('isolation handoff rechecks the live session and matching exit: $scenario', () async {
+      final original = germanRoute('de', 0);
+      final reserve = germanRoute('de2', 2);
+      final foreign = germanRoute('nl', 1, country: 'NL');
+      final cache = _ContinuityBootstrapper()..alreadyProven = true;
+      final preparing = scenario == 'prepare';
+      final runtime = _RecoveryRuntime(hostPlatform: preparing ? HostPlatform.windows : HostPlatform.android)
+        ..supportsCandidates = true..profileDigest = 'a' * 64;
+      final manager = _manager(runtime, cache, authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+      addTearDown(manager.dispose);
+      cache.cachedCatalog = TransportCandidateCatalog(revision: 'cached', selectedCandidateRef: original.candidateRef,
+          candidates: [original, foreign, reserve]);
+      final inputs = ManagedProfileCacheInputs(hostPlatform: runtime.hostPlatform,
+          routeMode: RouteMode.fullTunnel, preferredCountryCode: 'DE');
+      final materials = await cache.loadCachedManagedCandidateProfiles(inputs,
+          candidateRefs: {reserve.candidateRef, foreign.candidateRef});
+      final row = materials[reserve.candidateRef]!;
+      cache.initial = (switchAfter: preparing ? 180 : 0, profile: row.copyWith(candidateMaterials: materials));
+      manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+          preferredCountryCode: 'DE', firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.fullTunnel), const {});
+      await manager.connect();
+      if (preparing) {
+        await Future<void>.delayed(Duration.zero);
+        expect(cache.cached, [reserve.candidateRef]);
+        expect(cache.requested, [('de', 'DE')]);
+        expect(runtime.handoffCalls, 0);
+        expect(manager.materialCandidate?.nodeCode, 'de');
+        return;
+      }
+      await cache.confirmed.future.timeout(const Duration(seconds: 2));
+      expect(cache.requested, [('de', 'DE'), ('de', 'DE')]);
+      expect(runtime.handoffCalls, 0);
+      expect(runtime.probedPayloads.last.materialCandidateRef, reserve.candidateRef);
+      if (scenario == 'network') runtime.candidateContext = 'new-network';
+      if (scenario == 'last-check') runtime.changeAfterReads = 1;
+      if (scenario == 'stop') await manager.disconnect();
+      cache.reply.complete(switch (scenario) {
+        'restored' => null,
+        'changed' => (switchAfter: 0, profile: row.copyWith(candidateMaterials: {
+          reserve.candidateRef: row.copyWith(configPayload: '{}'),
+        })),
+        _ => cache.initial,
+      });
+      await Future<void>.delayed(Duration.zero);
+      if (scenario == 'switch') {
+        expect(runtime.handoffProfiles, [reserve.candidateRef], reason: manager.headline);
+        expect(cache.cached, [reserve.candidateRef]);
+        expect(manager.materialCandidate?.nodeCode, 'de2');
+      } else {
+        expect(runtime.handoffCalls, 0);
+        if (scenario != 'stop') {
+          expect(manager.presentation.isVerified, isTrue);
+          expect(manager.materialCandidate?.nodeCode, 'de');
+        }
+      }
+      expect(runtime.connectCalls, 1);
+    });
+  }
 
   for (final stale in [false, true]) {
     testWidgets('UDP upgrade waits for a tap and rechecks the protected route stale=$stale', (tester) async {

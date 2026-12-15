@@ -75,6 +75,7 @@ part 'src/shell/television_shell.dart';
 part 'src/connection/connection_manager.dart';
 part 'src/connection/route_alternative.dart';
 part 'src/connection/udp_upgrade.dart';
+part 'src/connection/exit_continuity.dart';
 part 'src/connection/resume_reserve.dart';
 part 'src/shell/navigation_shell.dart';
 part 'src/shared/info_sheet.dart';

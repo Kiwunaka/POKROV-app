@@ -335,6 +335,18 @@ class ManagedProfileCacheInputs {
   }
 }
 
+typedef ExitReview = ({int switchAfter, ManagedProfilePayload? profile});
+typedef ExitRecoveryGrant = ({
+  RuntimeProfileGrant access,
+  Future<ExitReview?> Function(String source, String country, Future<void> cancelled) review,
+});
+
+abstract interface class ExitContinuityService {
+  Future<ExitRecoveryGrant?> requestRecoveryGrant(ManagedProfileCacheInputs inputs,
+      {required Set<RuntimeTransportFeature> features, required String? coreRelease,
+      required String accessState, required bool Function() current});
+}
+
 abstract interface class CachedManagedProfileBootstrapper {
   Future<String?> successfulCandidateRef(
     ManagedProfileCacheInputs inputs, String networkSelectionKey);
@@ -3232,6 +3244,7 @@ class AppFirstRuntimeBootstrapper
     implements
         ManagedProfileBootstrapper,
         CachedManagedProfileBootstrapper,
+        ExitContinuityService,
         AppFirstAccountActionService,
         AppFirstBonusActionService,
         AppFirstWarpActionService,
@@ -4375,16 +4388,7 @@ class AppFirstRuntimeBootstrapper
             preferredCountryCode: preferredCountryCode,
             preferredCandidateRef: preferredCandidateRef,
           );
-          for (final material in {manifest.payload, ...manifest.payload.candidateMaterials.values}) {
-            _resolvedProfileCache[material] = (
-              state: state, manifest: _ManagedManifestEnvelope(payload: material,
-                  response: manifest.response, profileRevision: manifest.profileRevision,
-                  managedManifestPath: manifest.managedManifestPath, verifiedAt: manifest.verifiedAt),
-              binding: inputs.binding(state.accountId, state.installId),
-              generation: cacheGeneration,
-              runtimeFeatures: Set.unmodifiable(runtimeFeatures), coreRelease: coreRelease,
-            );
-          }
+          _rememberResolvedProfiles(inputs, state, manifest, cacheGeneration, runtimeFeatures, coreRelease);
           if (cacheResult) {
             try {
               await cacheResolvedManagedProfile(inputs, manifest.payload, cancelled: cancelled);
@@ -5936,7 +5940,77 @@ class AppFirstRuntimeBootstrapper
 
   // This method never refreshes a session. The foreground session owner is
   // the only writer of rotating credentials.
-  Future<RuntimeProfileGrant?> requestRecoveryGrant(ManagedProfileCacheInputs inputs,
+  void _rememberResolvedProfiles(ManagedProfileCacheInputs inputs, _StoredBootstrapState state,
+      _ManagedManifestEnvelope manifest, int cacheGeneration, Set<RuntimeTransportFeature> runtimeFeatures,
+      String? coreRelease) {
+    for (final material in {manifest.payload, ...manifest.payload.candidateMaterials.values}) {
+      _resolvedProfileCache[material] = (
+        state: state, manifest: _ManagedManifestEnvelope(payload: material,
+            response: manifest.response, profileRevision: manifest.profileRevision,
+            managedManifestPath: manifest.managedManifestPath, verifiedAt: manifest.verifiedAt),
+        binding: inputs.binding(state.accountId, state.installId),
+        generation: cacheGeneration,
+        runtimeFeatures: Set.unmodifiable(runtimeFeatures), coreRelease: coreRelease,
+      );
+    }
+  }
+
+  Future<ExitReview?> _reviewExit(ManagedProfileCacheInputs inputs, RuntimeProfileGrant grant,
+      String account, String install, String source, String country, Set<RuntimeTransportFeature> features,
+      String? coreRelease, Future<void> cancelled) async {
+    final platform = inputs.hostPlatform;
+    final requests = _ManagedProfileRequests(cancelled);
+    final state = await _loadState(platform);
+    requests.requireActive();
+    if (state == null || !state.hasSession || state.accountId != account || state.installId != install ||
+        !grant.until.isAfter(DateTime.now().toUtc()) || !RegExp(r'^[a-z0-9][a-z0-9_-]{0,19}$').hasMatch(source)) return null;
+    final generation = _managedProfileCache.generation(platform.name);
+    final client = requests.attach(_createHttpClient(platform));
+    final timer = Timer(const Duration(seconds: 12), () => client.close(force: true));
+    try {
+      final query = Uri(queryParameters: {
+        'client_platform': platform.name, 'catalog_version': '1', 'candidate_material_limit': '6',
+        'client_release': grant.clientRelease, 'runtime_features': grant.features, 'whitelist_profile': 'none',
+        if (grant.coreRelease.isNotEmpty) 'core_release': grant.coreRelease,
+        if (country.isNotEmpty) 'selected_country_code': country,
+      });
+      int? status;
+      final response = await _requestJson(method: 'GET', path: '$_defaultManagedManifestPath$query',
+          hostPlatform: platform, client: client, bearerToken: grant.capability, requireHttps: true,
+          headers: {'X-POKROV-Continuity-Exit': source, 'X-POKROV-Access-Preparing': '1'},
+          onResponse: (code, _) => status = code,
+          responseDecoder: (text) => status == 200 ? _readMap(jsonDecode(text)) : {});
+      requests.requireActive();
+      if (status == 204) return null;
+      if (status == 202) return (switchAfter: 30, profile: null);
+      final notice = _readMap(response['exit_continuity']);
+      final wait = notice['switch_after_seconds'];
+      final remaining = notice['remaining_seconds'];
+      final access = _readMap(response['access']);
+      final rawExpiry = access['expiry_at'];
+      final expiry = rawExpiry is String ? DateTime.tryParse(
+          RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(rawExpiry) ? rawExpiry : '${rawExpiry}Z') : null;
+      final now = DateTime.now().toUtc();
+      if (status != 200 || notice['source'] != source || remaining is! int || remaining > 1800 ||
+          wait is! int || wait < 0 || wait > remaining || access['access_state'] != grant.accessState ||
+          !access.containsKey('expiry_at') || rawExpiry != null && expiry?.isAfter(now) != true) {
+        return null;
+      }
+      final manifest = await _decodeManagedManifestResponse(response, state: state, hostPlatform: platform,
+          routeMode: inputs.routeMode, selectedApps: inputs.selectedApps, normalizedPreferredNode: '',
+          preferredVariantId: 'direct', preferredCountryCode: country, path: _defaultManagedManifestPath,
+          verifiedAt: now, client: client, runtimeFeatures: features, coreRelease: coreRelease);
+      requests.requireActive();
+      _rememberResolvedProfiles(inputs, state, manifest, generation, features, coreRelease);
+      return (switchAfter: wait, profile: manifest.payload);
+    } finally {
+      timer.cancel();
+      requests.close(client);
+    }
+  }
+
+  @override
+  Future<ExitRecoveryGrant?> requestRecoveryGrant(ManagedProfileCacheInputs inputs,
       {required Set<RuntimeTransportFeature> features, required String? coreRelease,
       required String accessState, required bool Function() current}) async {
     final platform = inputs.hostPlatform;
@@ -5960,7 +6034,7 @@ class AppFirstRuntimeBootstrapper
       final capability = _readText(reply['capability']);
       if (until == null || !until.isUtc || !until.isAfter(DateTime.now().toUtc()) ||
           !RegExp(r'^pkr_vpn1\.[a-f0-9-]{36}\.[a-f0-9]{64}$').hasMatch(capability)) return null;
-      return RuntimeProfileGrant(
+      final grant = RuntimeProfileGrant(
         capability: capability, until: until, accessState: accessState,
         country: inputs.preferredCountryCode.trim().toUpperCase(), node: inputs.preferredNodeCode,
         clientRelease: _managedCatalogClientRelease, coreRelease: coreRelease ?? '',
@@ -5971,6 +6045,8 @@ class AppFirstRuntimeBootstrapper
           RuntimeTransportFeature.hysteria2,
         }.contains(feature)).map((feature) => feature.wireName).toList()..sort()).join(','),
       );
+      return (access: grant, review: (source, country, cancelled) => _reviewExit(inputs, grant,
+          state.accountId, state.installId, source, country, features, coreRelease, cancelled));
     } finally {
       timer.cancel();
       client.close(force: true);

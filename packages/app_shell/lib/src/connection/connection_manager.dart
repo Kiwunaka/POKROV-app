@@ -122,6 +122,7 @@ class ConnectionManager extends ChangeNotifier {
   ClientLocationsCatalog? _locationsCatalog;
   (int, String)? _limitedCandidate;
   _UdpUpgradeSearch? _udpSearch;
+  _ExitContinuity? _exitContinuity;
   _RouteAlternative? _temporaryRoute;
   _RouteAlternative? _routeOffer;
 
@@ -575,6 +576,8 @@ class ConnectionManager extends ChangeNotifier {
       _protectedHandoffActive = false;
       _udpSearch?.close();
       _udpSearch = null;
+      _exitContinuity?.close();
+      _exitContinuity = null;
       _activeCandidateRef = null;
       _pendingNativeRecovery = null;
     } else if (value?.lastFailureKind == 'protected_handoff_failed' ||
@@ -1477,6 +1480,7 @@ class ConnectionManager extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _udpSearch?.close();
+    _exitContinuity?.close();
     _connectDeadline?.close();
     _cacheRefreshTimer?.cancel();
     _networkContextTimer?.cancel();
@@ -4113,6 +4117,7 @@ class ConnectionManager extends ChangeNotifier {
     bool suppressWarpRuntime = false,
     bool offline = false,
     bool recoveryOnly = false,
+    Future<void> Function()? confirmReserve,
     int? ownerGeneration,
     String? localSmartAccessState,
     bool? physicalIpv6Available,
@@ -4555,6 +4560,7 @@ class ConnectionManager extends ChangeNotifier {
           operation: 'routing_catalog');
     }
     if (recoveryOnly) return configuredPayload;
+    if (confirmReserve != null) await confirmReserve();
     if (!_disposed) {
       final resolvedAutomatic = configuredPayload.resolvedNodeCode.trim().toLowerCase();
       // Server stickiness is an automatic routing hint, not proof of a manual
@@ -6224,10 +6230,14 @@ class ConnectionManager extends ChangeNotifier {
         await (engine as RuntimeRecoveryProfiles).configureRecoveryProfiles(
             digest, profiles, primary.recoveryUntil);
       }
-      if (current() && cache is AppFirstRuntimeBootstrapper && engine is MobileArtifactRuntimeEngine) {
-        final grant = await cache.requestRecoveryGrant(inputs, features: snapshot.availableTransportFeatures,
-            coreRelease: snapshot.coreVersion, accessState: primary.freeProfileAccess!.accessState, current: current);
-        if (current() && grant != null) await engine.configureRecoveryAccess(digest, grant);
+      if (current() && cache is ExitContinuityService) {
+        final grant = await (cache as ExitContinuityService).requestRecoveryGrant(inputs,
+            features: snapshot.availableTransportFeatures, coreRelease: snapshot.coreVersion,
+            accessState: primary.freeProfileAccess!.accessState, current: current);
+        if (!current() || grant == null) return;
+        _exitContinuity?.close();
+        _exitContinuity = _ExitContinuity(this, generation, selected, inputs, digest, grant)..start();
+        if (engine is MobileArtifactRuntimeEngine) await engine.configureRecoveryAccess(digest, grant.access);
       }
     } on Object {
       // A failure preparing optional alternatives must not replace the live tunnel.
@@ -6723,7 +6733,7 @@ class ConnectionManager extends ChangeNotifier {
       {int? ownerGeneration, bool confirmedFailure = false, bool preferCachedProfile = false,
       bool pinnedProfileFailed = false,
       _ResumeReserve? resumeReserve,
-      ({ManagedProfilePayload profile, RuntimeCandidateNetwork network})? udpUpgrade,
+      ({ManagedProfilePayload profile, RuntimeCandidateNetwork network, bool fresh})? verifiedReserve,
       ({CatalogDomainPolicy policy, String digest})? smartAccessFallback}) async {
     final engine = _runtimeEngine;
     _cancelPostConnectHostHealthPolling();
@@ -6879,26 +6889,33 @@ class ConnectionManager extends ChangeNotifier {
       ManagedProfilePayload? payload;
       var triedBypass = false;
       final reserve = activation == 0 ? resumeReserve : null;
-      if (activation == 0 && udpUpgrade != null) {
-        payload = await _prepareManagedProfile(udpUpgrade.profile, offline: true,
-            ownerGeneration: generation, suppressWarpRuntime: true);
-        if (_disposed || !_connectionCoordinator.ownsOperation(generation) ||
-            profileRevision != _managedProfileRevision) throw const ConnectionOperationSuperseded();
-        final latest = await (engine as RuntimeCandidateProbing).readCandidateNetwork()
-            .timeout(_candidateWorkTimeout);
-        if (_disposed || !_connectionCoordinator.ownsOperation(generation) ||
-            profileRevision != _managedProfileRevision ||
-            latest.contextRef != udpUpgrade.network.contextRef ||
-            latest.selectionKey != udpUpgrade.network.selectionKey ||
-            latest.networkAvailable == false || latest.captivePortal == true ||
-            _runtimeSnapshot?.effectiveProfileDigest != failed?.effectiveProfileDigest ||
-            _accessDenialPending || _cachedProfileFallbackGate.authorizationDenied) {
-          throw const ConnectionOperationSuperseded();
-        }
-        _transportCatalog = udpUpgrade.profile.transportCatalog;
-        _candidateRef = udpUpgrade.profile.materialCandidate!.candidateRef;
-        _bindResumeNetwork(udpUpgrade.network);
-        usedCachedProfile = true;
+      if (activation == 0 && verifiedReserve != null) {
+        payload = await _prepareManagedProfile(verifiedReserve.profile, offline: true,
+            ownerGeneration: generation, suppressWarpRuntime: true, confirmReserve: () async {
+          final latest = await (engine as RuntimeCandidateProbing).readCandidateNetwork()
+              .timeout(_candidateWorkTimeout);
+          if (_disposed || !_connectionCoordinator.ownsOperation(generation) ||
+              profileRevision != _managedProfileRevision ||
+              _runtimeSnapshot?.effectiveProfileDigest != failed?.effectiveProfileDigest ||
+              _accessDenialPending || _cachedProfileFallbackGate.authorizationDenied) {
+            throw const ConnectionOperationSuperseded();
+          }
+          if (latest.contextRef != verifiedReserve.network.contextRef ||
+              latest.selectionKey != verifiedReserve.network.selectionKey ||
+              latest.networkAvailable == false || latest.captivePortal == true) {
+            // No handoff has started. The displayed route still belongs to the old tunnel.
+            _protectedHandoffActive = false;
+            _activePhase = null;
+            _pendingNativeRecovery = null;
+            _runtimeHeadline = 'Сеть изменилась. VPN продолжает работать.';
+            if (_runtimeSnapshot?.isCleanlyHealthy == true) _finalizeProvenConnection(_runtimeSnapshot!);
+            throw const ConnectionOperationSuperseded();
+          }
+        });
+        _transportCatalog = verifiedReserve.profile.transportCatalog;
+        _candidateRef = verifiedReserve.profile.materialCandidate!.candidateRef;
+        _bindResumeNetwork(verifiedReserve.network);
+        usedCachedProfile = !verifiedReserve.fresh;
       } else if (reserve != null) {
         if (!reserve.current) throw const ConnectionOperationSuperseded();
         payload = await _prepareManagedProfile(reserve.selected, offline: true, ownerGeneration: generation,

@@ -86,7 +86,7 @@ class _UdpUpgradeSearch {
           if (!current || owner._runtimeBusy) return;
           close();
           await owner._recoverCandidateConnection(observed, selected.candidateRef,
-              udpUpgrade: (profile: material, network: latest));
+              verifiedReserve: (profile: material, network: latest, fresh: false));
         }, connectBudget: true);
         return;
       }
