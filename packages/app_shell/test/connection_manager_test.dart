@@ -4778,6 +4778,34 @@ void main() {
     });
   }
 
+  test('relay catalog upgrade and rollback preserve the saved exit after a 409', () async {
+    const base = 'de2:dnstt_vless';
+    const physical = '$base:relay_de2';
+    for (final (pin, fresh) in [(base, physical), (physical, base)]) {
+      final current = TransportCandidate(
+        candidateRef: fresh, profileRef: 'dnstt_vless', nodeCode: 'de2',
+        countryCode: 'DE', protocol: 'vless', transport: 'dnstt', protection: 'noise',
+        priority: 1, network: 'tcp', flow: '', minimumClientRelease: '2.1.3',
+        minimumCoreRelease: null, platforms: {HostPlatform.android}, requiredFeatures: {},
+      );
+      final api = _Bootstrapper(catalog: true, bundle: true)
+        ..candidates = [current]
+        ..exactProfileFailure = const BootstrapFailure('Transport candidate unavailable',
+            statusCode: 409, operation: 'GET /api/client/profile/managed');
+      final runtime = _Runtime()..supportsCandidates = true;
+      final store = _ExperienceStore()..saved = const PokrovClientExperienceState.empty().copyWith(
+          interfaceMode: PokrovInterfaceMode.advanced, preferredCandidateRef: pin);
+      final manager = _manager(runtime, api, experienceStore: store);
+      addTearDown(manager.dispose);
+      manager.restoreConnectionPreferences(store.saved, const {});
+      await manager.connect();
+      expect(manager.status.phase, ConnectionPhase.connected, reason: manager.headline);
+      expect(runtime.probedPayloads.map((row) => row.profileName), [fresh]);
+      expect(store.saved.preferredCandidateRef, pin);
+      await manager.disconnect();
+    }
+  });
+
   for (final reboot in [false, true]) {
     test('temporary country change needs a tap unless the sole exit is rebooting ($reboot)', () async {
       final original = germanRoute('es', 0, country: 'ES');
@@ -5575,7 +5603,12 @@ void main() {
     const talk = ('de', 'ktalk_vless', 'ktalk', 'ktalk', 'reality', 'pokrov_room_vless_v1');
     const catalog = [ordinary, bitrix, bitrixSecond, mts, dns, teams, board, link, talk];
     const fixtureUuid = '11111111-1111-4111-8111-111111111111';
-    String ref((String, String, String, String, String, String) entry) => '${entry.$1}:${entry.$2}';
+    var dual = false;
+    const secondDns = ('de2', 'dnstt_vless', 'dnstt', 'dnstt', 'noise', 'dnstt_vless_v1');
+    String ref((String, String, String, String, String, String) entry) {
+      final suffix = !dual || entry.$2 != dns.$2 ? '' : entry == dns ? ':relay_lampa' : ':relay_de2';
+      return '${entry.$1}:${entry.$2}$suffix';
+    }
     Map<String, Object?> material(String kind) {
       final dns = kind == 'dnstt';
       final mts = kind == 'mts';
@@ -5629,7 +5662,8 @@ void main() {
         } else if (request.uri.path == '/api/client/profile/managed') {
           final profile = request.uri.queryParameters['whitelist_profile']!;
           downloads.add(profile);
-          final entries = catalog.where((entry) => entry.$2 ==
+          final available = [...catalog, if (dual && request.uri.queryParameters['relay_catalog'] == 'true') secondDns];
+          final entries = available.where((entry) => entry.$2 ==
               (profile == 'none' ? ordinary.$2 : profile)).toList();
           final selected = entries.first;
           response = {
@@ -5641,10 +5675,10 @@ void main() {
               'expiry_at': DateTime.now().toUtc().add(const Duration(days: 10)).toIso8601String()},
             'transport_catalog': {'schema_version': 'pokrov-transport-catalog-v1',
               'revision': 'fixture-catalog', 'selected_candidate_ref': ref(selected),
-              'candidates': [for (final (index, entry) in [...catalog,
+              'candidates': [for (final (index, entry) in [...available,
                 ('de', 'avito_vless', 'avito', 'avito', 'openflux', 'avito_vless_v1')].indexed) {
                 'candidate_ref': ref(entry), 'profile_ref': entry.$2, 'node_code': entry.$1,
-                'country_code': entry.$1.toUpperCase(), 'protocol': entry.$2.endsWith('_hy2') ? 'hysteria2' : 'vless',
+                'country_code': entry == secondDns ? 'DE' : entry.$1.toUpperCase(), 'protocol': entry.$2.endsWith('_hy2') ? 'hysteria2' : 'vless',
                 'transport': entry.$4, 'protection': entry.$5, 'priority': index,
                 'parameters': {'network': entry.$2.endsWith('_hy2') ? 'udp' : 'tcp',
                   'flow': entry == link || entry == talk ? 'xtls-rprx-vision' : ''},
@@ -5794,6 +5828,56 @@ void main() {
       }
       expect(manager.offlineState, ManagedProfileOfflineState.apiUnavailable, reason: choice);
     }
+
+    // Persist the two physical relays for one method. A new process loses
+    // both API origins and the chosen relay, but keeps the original country.
+    dual = true;
+    final refreshed = await online.resolveManagedProfile(hostPlatform: platform, routeMode: mode,
+        runtimeFeatures: features, selectCandidate: false, cacheResult: false);
+    await online.prefetchWhitelistProfiles(
+        ManagedProfileCacheInputs(hostPlatform: platform, routeMode: mode), refreshed.transportCatalog!,
+        runtimeFeatures: features, coreRelease: null, cancelled: Completer<void>().future);
+    final (failed, healthy) = platform == HostPlatform.android ? (dns, secondDns) : (secondDns, dns);
+    final failedService = _Runtime(hostPlatform: platform)..supportsCandidates = true
+      ..failedProbeCandidates.addAll([ref(failed), ref(healthy)]);
+    final manual = offlineManager(failedService);
+    final savedChoice = const PokrovClientExperienceState.empty().copyWith(
+        firstRouteScopeConfirmed: true, firstRouteScopeMode: mode, interfaceMode: PokrovInterfaceMode.advanced,
+        preferredCandidateRef: ref(failed));
+    manual.restoreConnectionPreferences(savedChoice, const {});
+    await manual.connect();
+    expect(manual.status.phase, ConnectionPhase.actionRequired);
+    expect(failedService.connectCalls, 0);
+    expect(manual.routeAlternative?.label, 'Подключиться через Тип 6');
+    await manual.routeAlternative!.connect();
+    expect(manual.status.phase, ConnectionPhase.connected, reason: manual.headline);
+    expect(failedService.stagedPayloads.single.materialCandidate!.candidateRef, ref(bitrix));
+    await manual.disconnect();
+
+    final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true
+      ..failedProbeCandidates.add(ref(failed));
+    final dualManager = offlineManager(runtime);
+    dualManager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+        firstRouteScopeConfirmed: true, firstRouteScopeMode: mode, interfaceMode: PokrovInterfaceMode.advanced,
+        preferredCandidateRef: ref(failed)), const {});
+    await dualManager.connect();
+    expect(dualManager.status.phase, ConnectionPhase.connected, reason: dualManager.headline);
+    expect(runtime.probedPayloads.map((row) => row.materialCandidate!.candidateRef), [ref(failed), ref(healthy)]);
+    expect(runtime.stagedPayloads.single.materialCandidate!.candidateRef, ref(healthy));
+    expect(dualManager.usingWhitelistTransport, isTrue);
+    runtime.failedProbeCandidates
+      ..clear()
+      ..add(ref(healthy));
+    runtime
+      ..candidateKey = 'network-mobile'
+      ..candidateContext = 'context-mobile'
+      ..candidateNetworkClass = 'cellular';
+    await dualManager.refresh().timeout(const Duration(seconds: 5));
+    expect(runtime.handoffCalls, 1);
+    expect(dualManager.materialCandidate?.candidateRef, ref(failed));
+    expect(runtime.calls, isNot(contains('disconnect')));
+    expect(dualManager.presentation.isVerified, isTrue);
+    await dualManager.disconnect();
   });
   }
 

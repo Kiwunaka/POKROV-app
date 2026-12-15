@@ -46,7 +46,15 @@ class _WhitelistConnectionsSheetState
           final automatic = profile.isEmpty && widget.manager._editing.profile.autoWhitelistEnabled;
           final profiles = <String, List<domain.TransportCandidate>>{};
           for (final candidate in widget.manager.whitelistCandidates) {
-            (profiles[candidate.profileRef] ??= []).add(candidate);
+            final exits = profiles[candidate.profileRef] ??= [];
+            final sameExit = exits.indexWhere((row) =>
+                whitelistExit(row.candidateRef) == whitelistExit(candidate.candidateRef));
+            if (sameExit < 0) {
+              exits.add(candidate);
+            } else if (candidate.candidateRef == preferred ||
+                exits[sameExit].candidateRef != preferred && candidate.priority < exits[sameExit].priority) {
+              exits[sameExit] = candidate;
+            }
           }
           final selectedExits = profiles.remove(profile);
           final methods = [
@@ -110,7 +118,7 @@ class _WhitelistConnectionsSheetState
     final expanded = profile == (_expandedProfile ?? preferredProfile);
     final auto = automaticWhitelistPreference(profile);
     final exit = exits
-        .where((candidate) => candidate.candidateRef == preferred)
+        .where((candidate) => whitelistExit(candidate.candidateRef) == whitelistExit(preferred))
         .firstOrNull;
     final country = exit?.countryCode;
     final summary = !selected
@@ -185,7 +193,7 @@ class _WhitelistConnectionsSheetState
                                     : null,
                                 leading: ui.FlagTile(
                                     code: candidate.countryCode, size: 36),
-                                selected: candidate.candidateRef == preferred,
+                                selected: whitelistExit(candidate.candidateRef) == whitelistExit(preferred),
                                 onTap: () => Navigator.of(context)
                                     .pop(candidate.candidateRef),
                               ),

@@ -252,13 +252,22 @@ class ManagedProfileCacheInputs {
 
   String get whitelist => whitelistProfile(preferredCandidateRef);
   // Keep the original proven profile intact while the temporary route is active.
-  String get cacheSlot => temporary ? 'temporary_route' : whitelist;
+  String get cacheSlot => temporary && whitelist.isEmpty ? 'temporary_route' : whitelist;
 
   /// Use the admitted catalog to interpret a manual selection. An opaque ref
   /// alone cannot establish the country, transport or type of ingress.
   TransportCandidate? manualRoute(TransportCandidateCatalog catalog, {TransportCandidate? proven}) {
-    if (whitelist.isNotEmpty || preferredVariantId != 'direct') return null;
+    if (preferredVariantId != 'direct') return null;
     final ref = preferredCandidateRef;
+    if (whitelist.isNotEmpty) {
+      if (!relayProfiles.contains(whitelist) || isAutomaticWhitelistPreference(ref)) return null;
+      final peers = catalog.candidates.where((row) => row.profileRef == whitelist &&
+          row.usesWhitelistTransport && whitelistExit(row.candidateRef) == whitelistExit(ref));
+      final pin = peers.where((row) => row.candidateRef == ref).firstOrNull ?? peers.firstOrNull;
+      if (pin != null && (relayHost(pin.candidateRef).isNotEmpty || relayHost(ref).isNotEmpty)) return pin;
+      return proven != null && relayHost(proven.candidateRef).isNotEmpty &&
+          proven.profileRef == whitelist ? proven : null;
+    }
     if (ref.isEmpty && preferredNodeCode.isEmpty) return null;
     final original = ref.isNotEmpty
         ? catalog.candidates.where((row) => row.candidateRef == ref).firstOrNull
@@ -4185,7 +4194,7 @@ class AppFirstRuntimeBootstrapper
             waitForVpnNode: waitForVpnNode,
             includeReserves: includeCandidateReserves || preferredCandidateRef.isNotEmpty &&
                 preferredCandidateRef == selectedCandidateRef &&
-                (whitelistProfile(preferredCandidateRef).isEmpty ||
+                (whitelistProfile(preferredCandidateRef).isEmpty || relayHost(preferredCandidateRef).isNotEmpty ||
                     runtimeFeatures.contains(RuntimeTransportFeature.youtubeFailover)),
             tcpFallbackFromRevision: tcpFallbackFromRevision,
             state: state,
@@ -8109,6 +8118,7 @@ class AppFirstRuntimeBootstrapper
         if (preferredNodeCode.isNotEmpty && selectedCandidateRef.isEmpty && manualWhitelistProfile.isEmpty)
           'selected_ingress': 'direct',
         'whitelist_profile': manualWhitelistProfile.isEmpty ? 'none' : manualWhitelistProfile,
+        'relay_catalog': 'true',
       };
       requestPath += '${requestPath.contains('?') ? '&' : '?'}${Uri(queryParameters: query).query}';
     }

@@ -103,6 +103,17 @@ extension _RouteAlternatives on ConnectionManager {
     final catalog = error is _ManualRouteExhausted ? error.catalog : _transportCatalog;
     if (catalog == null) return null;
     final original = error is _ManualRouteExhausted ? error.original : inputs.manualRoute(catalog);
+    if (inputs.whitelist.isNotEmpty) {
+      final automatic = isAutomaticWhitelistPreference(inputs.preferredCandidateRef);
+      if (!automatic && original == null) return null;
+      final country = original?.countryCode ?? inputs.preferredCountryCode;
+      final next = catalog.candidates.where((row) => row.usesWhitelistTransport &&
+          row.profileRef != inputs.whitelist && (country.isEmpty || row.countryCode == country)).firstOrNull;
+      if (next == null) return null;
+      return _RouteAlternative(country, automatic ? automaticWhitelistPreference(next.profileRef) : next.candidateRef,
+          _whitelistMethod(next.profileRef).name,
+          'Выбранный способ сейчас недоступен. Можно сменить его до отключения VPN.');
+    }
     if (original == null) return null;
     final eligible = catalog.candidates.where((row) =>
         row.countryCode == original.countryCode && row.warpMode == null && !row.usesWhitelistTransport &&

@@ -200,7 +200,15 @@ class SmartConnectCandidateSelector {
     final priorityGroups = <String, int>{};
     var group = 0;
     bool? previousBridge;
+    final failedHost = excludedCandidateRefs.contains(recoveryCandidateRef) ? relayHost(recoveryCandidateRef) : '';
     for (final candidate in ordered) {
+      if (failedHost.isNotEmpty) {
+        final host = relayHost(candidate.candidateRef);
+        final peer = host.isNotEmpty && host != failedHost &&
+            candidate.profileRef == whitelistProfile(recoveryCandidateRef);
+        priorityGroups[candidate.candidateRef] = peer ? 0 : 1;
+        continue;
+      }
       if (manualCandidateRef.isNotEmpty) {
         priorityGroups[candidate.candidateRef] = candidate.candidateRef == preferred ? 0 : 1;
         continue;

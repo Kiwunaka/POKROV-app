@@ -87,7 +87,12 @@ TransportCandidateCatalog decodeManagedTransportCatalog(Object? input, {
       final endpointSuffix = deliveryId == null ? '' : ':endpoint_$deliveryId:$family:g$generation';
       final expectedRef = warpDirect ? 'warp:warp_free:warp_direct'
           : '$node:$profile${bridgeId == null ? '' : ':bridge_$bridgeId'}$endpointSuffix${warpMode == null ? '' : ':$warpMode'}';
-      if (!refs.add(ref) || ref != expectedRef ||
+      final relay = relayHost(ref);
+      if (relay.isNotEmpty && (bridgeId != null || deliveryId != null || warpMode != null ||
+          profile != (item['transport'] == 'bitrix' ? 'bitrix_hy2' : "${item['transport']}_vless"))) {
+        throw const FormatException();
+      }
+      if (!refs.add(ref) || ref != (relay.isEmpty ? expectedRef : '${expectedRef}:relay_$relay') ||
           (warpMode == 'warp_over_proxy' || warpDirect ? country != 'ZZ' : country == 'ZZ') ||
           (warpDirect && (node.isNotEmpty || profile != 'warp_free' || deliveryId != null)) ||
           item['priority'] is! int ||

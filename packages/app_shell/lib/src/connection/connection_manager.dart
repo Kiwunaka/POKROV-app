@@ -3330,6 +3330,7 @@ class ConnectionManager extends ChangeNotifier {
     _invitationAuthorityGeneration = invitation == null ? null : generation;
     final pinnedCandidate = pinnedCandidatePreference(inputs.preferredCandidateRef);
     final manualWhitelistProfile = whitelistProfile(inputs.preferredCandidateRef);
+    var refusedRelay = '';
     ManagedProfilePayload payload;
     try {
       payload = invitation?.payload ?? await resolve(candidateRef: pinnedCandidate,
@@ -3350,16 +3351,27 @@ class ConnectionManager extends ChangeNotifier {
         _notify('Сервер перезагружается. До отключения VPN подключаемся через ${next.target}.');
       } else {
         final previous = previousProfile?.transportCatalog ?? _transportCatalog;
-        if (previous == null) rethrow;
-        replacementFor = inputs.manualRoute(previous,
-            proven: previousProfile?.resumeProven == true ? previousProfile?.materialCandidate : null);
-        if (replacementFor == null) rethrow;
+        if (previous != null) {
+          replacementFor = inputs.manualRoute(previous,
+              proven: previousProfile?.resumeProven == true ? previousProfile?.materialCandidate : null);
+        }
+        // A catalog upgrade or rollback can change relay identifiers. Never
+        // probe the refused material again, even if a stale list includes it.
+        if (relayProfiles.contains(manualWhitelistProfile) && pinnedCandidate.isNotEmpty) {
+          refusedRelay = pinnedCandidate;
+        } else if (replacementFor == null) {
+          rethrow;
+        }
       }
       payload = await resolve(select: false, cache: false);
+      if (refusedRelay.isNotEmpty && payload.transportCatalog?.candidates.any((row) =>
+          row.profileRef == manualWhitelistProfile && row.candidateRef != refusedRelay &&
+          (relayHost(row.candidateRef).isNotEmpty ||
+              row.candidateRef == whitelistExit(refusedRelay))) != true) rethrow;
     }
     requireCurrent();
     final catalog = payload.transportCatalog;
-    if ((replacementFor != null || inputs.temporary) && catalog == null) {
+    if ((replacementFor != null || inputs.temporary || manualWhitelistProfile.isNotEmpty) && catalog == null) {
       throw const BootstrapFailure('Нет подходящего сервера в выбранной стране.',
           code: 'candidate_selection_exhausted', operationalCode: 'CONN-008');
     }
@@ -3436,6 +3448,7 @@ class ConnectionManager extends ChangeNotifier {
       };
       final manualRoute = replacementFor ?? inputs.manualRoute(catalog);
       final eligibleCandidates = catalog.candidates.where((candidate) =>
+          candidate.candidateRef != refusedRelay &&
           (candidate.warpMode == 'warp_direct' || country.isEmpty || candidate.nodeCountryCode(catalog.candidates) == country) &&
           inputs.matchesRoute(candidate, manualRoute)).toList();
       final warpCandidates = eligibleCandidates.where((candidate) =>
@@ -3928,6 +3941,9 @@ class ConnectionManager extends ChangeNotifier {
             }
           }
         }
+        if (!found && manualRoute != null && inputs.preferredCandidateRef.isNotEmpty) {
+          throw _ManualRouteExhausted(manualRoute, catalog);
+        }
         if (!found) throw const SmartConnectSelectionExhausted();
       } on SmartConnectSelectionExhausted {
         throw const BootstrapFailure('Рабочее подключение не найдено. Проверь сеть и попробуй ещё раз.',
@@ -3995,6 +4011,7 @@ class ConnectionManager extends ChangeNotifier {
     required int profileRevision,
     Set<String> excludedCandidateRefs = const {},
     Map<String, ManagedProfilePayload>? cachedMaterials,
+    String failedRelay = '',
     TransportCandidateCatalog? freshCatalog,
   }) async {
     if (!_canUseAutomaticWhitelist(inputs)) return null;
@@ -4025,7 +4042,7 @@ class ConnectionManager extends ChangeNotifier {
     try {
       selected = await _resolveCachedCandidateProfile(inputs, materials.values.first,
           generation: generation, excludedCandidateRefs: excludedCandidateRefs,
-          automaticWhitelistMaterials: materials);
+          automaticWhitelistMaterials: materials, recoveryCandidateRef: failedRelay);
     } on BootstrapFailure catch (error) {
       if (error.code == 'candidate_selection_exhausted') return null;
       rethrow;
@@ -4072,8 +4089,16 @@ class ConnectionManager extends ChangeNotifier {
   static const _whitelistRollbackMessage =
       'Выбранный обход недоступен. Режим «Авто» восстановил подключение.';
 
+  bool _hasRelayChoices(String ref) {
+    final profile = whitelistProfile(ref);
+    return relayHost(ref).isNotEmpty || relayProfiles.contains(profile) &&
+        (_transportCatalog?.candidates.any((row) =>
+            row.profileRef == profile && relayHost(row.candidateRef).isNotEmpty) ?? false);
+  }
+
   String _androidWhitelistPin(ManagedProfileCacheInputs inputs) {
     final ref = inputs.preferredCandidateRef;
+    if (_hasRelayChoices(ref)) return '';
     if (inputs.hostPlatform != HostPlatform.android || ref.isEmpty) return '';
     final candidate = _reportedCandidate(ref);
     if (candidate != null) return candidate.usesWhitelistTransport ? ref : '';
@@ -5785,6 +5810,7 @@ class ConnectionManager extends ChangeNotifier {
       final snapshot = _runtimeSnapshot;
       if (failureOperation == 'managed_profile_refresh' &&
           _unavailablePinnedCandidate(error) && attemptedWhitelistPin.isNotEmpty &&
+          !_hasRelayChoices(attemptedWhitelistPin) &&
           _managedProfileCacheInputs.preferredCandidateRef == attemptedWhitelistPin &&
           snapshot != null && _scheduleCandidateRecovery(snapshot,
               previousCandidateRef: attemptedWhitelistPin, profileErrorCode: error.operationalErrorCode)) return;
@@ -6780,7 +6806,7 @@ class ConnectionManager extends ChangeNotifier {
       // A new Bitrix call can move the relay without changing its candidate ref.
       // Refresh the manually selected route before excluding that candidate.
       final refreshBitrix = confirmedFailure && !pinnedProfileFailed &&
-          whitelistProfile(currentRef) == 'bitrix_hy2' &&
+          relayHost(currentRef).isEmpty && whitelistProfile(currentRef) == 'bitrix_hy2' &&
           whitelistProfile(cacheInputs.preferredCandidateRef) == 'bitrix_hy2';
       final failedActivations = <String>{
         if (confirmedFailure && currentRef.isNotEmpty && !refreshBitrix) currentRef,
@@ -6807,7 +6833,8 @@ class ConnectionManager extends ChangeNotifier {
       var pickedAutomaticBypass = false;
       Future<ManagedProfilePayload?> recoverWithBypass() async {
         final payload = await _prepareAutomaticWhitelist(cacheInputs, generation: generation,
-            profileRevision: profileRevision, excludedCandidateRefs: failedActivations);
+            profileRevision: profileRevision, excludedCandidateRefs: failedActivations,
+            failedRelay: confirmedFailure && relayHost(currentRef).isNotEmpty ? currentRef : '');
         if (payload != null) pickedAutomaticBypass = true;
         return payload;
       }
@@ -6880,7 +6907,8 @@ class ConnectionManager extends ChangeNotifier {
         usedCachedProfile = true;
       } else if (!refreshBitrixEndpoint && !refreshLimitedCatalog && (confirmedFailure || preferCachedProfile)) {
         // A failed manual bypass still leaves the other saved bypass methods available.
-        if (rolledBackWhitelist) {
+        if (rolledBackWhitelist || confirmedFailure && relayHost(currentRef).isNotEmpty &&
+            cacheInputs.preferredCandidateRef.isEmpty) {
           triedBypass = true;
           payload = await recoverWithBypass();
         }
