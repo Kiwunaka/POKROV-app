@@ -154,6 +154,7 @@ class PokrovRoutingPreferences {
     required this.trustedWifiNames,
     required this.pauseOnTrustedWifi,
     this.autoConnectOnUntrustedWifi = false,
+    this.killSwitch = true,
     this.localDpiEnabled = true,
     this.connectionHelper = WarpRuntimeTransport.wireguard,
     required this.windowsConnectionMode,
@@ -173,6 +174,7 @@ class PokrovRoutingPreferences {
         trustedWifiNames = const <String>[],
         pauseOnTrustedWifi = false,
         autoConnectOnUntrustedWifi = false,
+        killSwitch = true,
         localDpiEnabled = true,
         connectionHelper = WarpRuntimeTransport.wireguard,
         windowsConnectionMode = PokrovWindowsConnectionMode.vpn,
@@ -190,6 +192,7 @@ class PokrovRoutingPreferences {
   final List<String> trustedWifiNames;
   final bool pauseOnTrustedWifi;
   final bool autoConnectOnUntrustedWifi;
+  final bool killSwitch;
   final bool localDpiEnabled;
   final WarpRuntimeTransport connectionHelper;
   final PokrovWindowsConnectionMode windowsConnectionMode;
@@ -208,6 +211,7 @@ class PokrovRoutingPreferences {
     List<String>? trustedWifiNames,
     bool? pauseOnTrustedWifi,
     bool? autoConnectOnUntrustedWifi,
+    bool? killSwitch,
     bool? localDpiEnabled,
     WarpRuntimeTransport? connectionHelper,
     PokrovWindowsConnectionMode? windowsConnectionMode,
@@ -227,6 +231,7 @@ class PokrovRoutingPreferences {
       trustedWifiNames: trustedWifiNames ?? this.trustedWifiNames,
       pauseOnTrustedWifi: pauseOnTrustedWifi ?? this.pauseOnTrustedWifi,
       autoConnectOnUntrustedWifi: autoConnectOnUntrustedWifi ?? this.autoConnectOnUntrustedWifi,
+      killSwitch: killSwitch ?? this.killSwitch,
       localDpiEnabled: localDpiEnabled ?? this.localDpiEnabled,
       connectionHelper: connectionHelper ?? this.connectionHelper,
       windowsConnectionMode:
@@ -300,6 +305,7 @@ class PokrovRoutingPreferences {
       pauseOnTrustedWifi:
           json['pauseOnTrustedWifi'] == true && trustedWifi.isNotEmpty,
       autoConnectOnUntrustedWifi: json['autoConnectOnUntrustedWifi'] == true,
+      killSwitch: json['killSwitch'] != false,
       localDpiEnabled: !json.containsKey('localDpiEnabled') || json['localDpiEnabled'] == true,
       connectionHelper: WarpRuntimeTransport.values.firstWhere(
         (value) => value.name == json['connectionHelper'],
@@ -325,6 +331,7 @@ class PokrovRoutingPreferences {
         'trustedWifiNames': trustedWifiNames.take(20).toList(),
         'pauseOnTrustedWifi': pauseOnTrustedWifi,
         'autoConnectOnUntrustedWifi': autoConnectOnUntrustedWifi,
+        'killSwitch': killSwitch,
         'localDpiEnabled': localDpiEnabled,
         'connectionHelper': connectionHelper.name,
         'windowsConnectionMode': windowsConnectionMode.name,
@@ -523,6 +530,9 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
   int nativeSmartAccessLeaseVersion = 0,
   List<String> defaultRuAppPackageIds = const <String>[],
 }) {
+  // Recovery and foreground starts must use the same local choice. The
+  // server does not control how the host handles a tunnel failure.
+  payload = payload.copyWith(killSwitch: preferences.killSwitch);
   // The DNS resolver attached to the whitelist profile follows its VPN exit.
   final ownedDns = hostPlatform == HostPlatform.windows &&
       windowsOwnedDnsConfigured && payload.materialCandidate?.usesWhitelistTransport != true;

@@ -3779,6 +3779,29 @@ void main() {
     expect(store.saved.routingPreferences.dnsTransport, PokrovDnsTransport.vpn);
   });
 
+  testWidgets('Kill Switch defaults on and stores the explicit choice after Apply', (tester) async {
+    final store = await _openDnsSettings(tester, routeMode: RouteMode.fullTunnel);
+    final toggle = find.byKey(const ValueKey('rules-kill-switch'));
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    expect((tester.widget(toggle) as dynamic).value, isTrue);
+    expect(find.textContaining('Звонки могут прерваться'), findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect((tester.widget(toggle) as dynamic).value, isFalse);
+    expect(store.saved.routingPreferences.killSwitch, isTrue);
+    final apply = find.byKey(const ValueKey('rules-apply-changes'));
+    await tester.ensureVisible(apply);
+    await tester.pumpAndSettle();
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(store.saved.routingPreferences.killSwitch, isFalse);
+    expect(PokrovRoutingPreferences.fromJson(store.saved.routingPreferences.toJson()).killSwitch, isFalse);
+    expect(PokrovRoutingPreferences.fromJson({}).killSwitch, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   testWidgets('Android profile bypass entry works in simple mode and saves without connecting', (tester) async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -4380,10 +4403,8 @@ void main() {
     expect(rules().selectedRouteMode, RouteMode.fullTunnel);
     expect(experienceStore.saved.firstRouteScopeMode, RouteMode.fullTunnel);
     expect(nativeMutations, isEmpty, reason: 'changing a stopped connection must not start it');
-    await tester.scrollUntilVisible(advanced, 400, scrollable: find.descendant(
-      of: find.byWidgetPredicate((widget) => widget.runtimeType.toString() == '_RulesSection'),
-      matching: find.byType(Scrollable),
-    ).first);
+    await Scrollable.ensureVisible(tester.element(advanced), alignment: .5);
+    await tester.pumpAndSettle();
     await tester.tap(advanced);
     await tester.pumpAndSettle();
     final auto = find.byKey(const ValueKey('rules-untrusted-wifi-auto-connect'));
@@ -9036,6 +9057,7 @@ void main() {
     addTearDown(manager.dispose);
     await manager.refresh();
     expect(manager.retainsProtection, isTrue);
+    expect(manager.presentation.subtitle, contains('для всех приложений'));
     expect(manager.presentation.primaryActionLabel, 'Подключить');
     expect(manager.presentation.primaryActionIsDisconnect, isFalse);
 

@@ -60,29 +60,31 @@ internal class AndroidServiceRecovery(
         return true
     }
 
-    private fun available(owner: String, network: Long): Attempt? {
+    private fun available(owner: String, network: Long, includeOwner: Boolean): Attempt? {
         if (attempt != null) return null
         val primary = routes.firstOrNull { it.profile.configDigest == owner }
             ?: template?.takeIf { it.profile.configDigest == owner } ?: return null
         val cached = routes.filter {
-            it !== primary && (primary === template || valid(primary.untilMillis)) && valid(it.untilMillis)
+            (includeOwner || it !== primary) && (primary === template || valid(primary.untilMillis)) && valid(it.untilMillis)
         }
         val grant = access?.takeIf { valid(it.until) }
         if (cached.isEmpty() && grant == null) return null
         return Attempt(owner, network, primary, cached, grant)
     }
 
+    @Synchronized fun canRestart(owner: String) = available(owner, 0, includeOwner = true) != null
+
     // If Core failed to reload there is no active egress monitor left.
-    @Synchronized fun nextRetry(owner: String): Long? {
-        val next = available(owner, 0) ?: return null
+    @Synchronized fun nextRetry(owner: String, includeOwner: Boolean = false): Long? {
+        val next = available(owner, 0, includeOwner) ?: return null
         retryDelay = (retryDelay * 2).coerceIn(5_000L, 60_000L)
         return if (next.routes.isEmpty()) maxOf(retryDelay, nextFetch - elapsed()) else retryDelay
     }
 
     @Synchronized fun resetRetry() { retryDelay = 0L }
 
-    @Synchronized fun begin(owner: String, network: Long): Attempt? =
-        available(owner, network)?.also { attempt = it }
+    @Synchronized fun begin(owner: String, network: Long, includeOwner: Boolean = false): Attempt? =
+        available(owner, network, includeOwner)?.also { attempt = it }
 
     @Synchronized fun current(check: Attempt, owner: String?, network: Long?): Boolean =
         check === attempt && owner == check.owner && network == check.network

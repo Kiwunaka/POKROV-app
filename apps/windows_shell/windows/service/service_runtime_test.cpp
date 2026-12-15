@@ -1168,7 +1168,47 @@ void TestCoreErrorsAreSanitized() {
   RemoveTestRoot(root);
 }
 
-void TestOwnedDnsProtectsStagingAndRetriesProof() {
+void TestKillSwitchAfterTunnelStart() {
+  using namespace pokrov::service;
+  for (const bool enabled : {true, false}) {
+    const auto root = CreateTestRoot();
+    {
+      auto core = std::make_unique<FakeCoreRuntime>();
+      auto* observed = core.get();
+      auto probe = std::make_unique<FakeEgressProbe>();
+      auto* health = probe.get();
+      auto guard = std::make_unique<FakeTransitionGuard>();
+      auto* protection = guard.get();
+      auto recovery = std::make_unique<FakeRecovery>();
+      auto* journal = recovery.get();
+      RuntimeHost host(std::move(core), std::move(probe), std::move(recovery),
+                       root, false, nullptr, std::move(guard));
+      const std::string profile = enabled ? "0\n{}" : "0\n{\"_meta\":{\"kill_switch\":false}}";
+      const auto digest = ProfileDigest(profile);
+      Expect(host.StageProfile(profile).status == Status::kOk, "kill switch profile failed");
+      journal->begin_error = "recovery_network_capture_failed";
+      Expect(host.Connect(digest).status != Status::kOk && !protection->armed && observed->start_calls == 0,
+             "failure before tunnel startup blocked internet");
+      journal->begin_error.clear();
+      observed->on_start = [&] { Expect(protection->armed, "route setup lacked temporary protection"); };
+      health->verify_error = "core_egress_connect_failed";
+      Expect(host.Connect(digest).status != Status::kOk && protection->armed == enabled,
+             "first traffic failure violated kill switch choice");
+      Expect(host.Disconnect().status == Status::kOk && !protection->armed, "stop retained a failed start");
+      health->verify_error.clear();
+      Expect(host.Connect(digest).status == Status::kOk, "could not retry after first failure");
+      health->verify_error = "core_egress_connect_failed";
+      const auto loss = host.RecheckEgress({});
+      Expect(loss.status != Status::kOk && protection->armed == enabled &&
+             Contains(loss, enabled ? "phase=running;" : "phase=config_staged;"),
+             "periodic failure did not respect kill switch");
+      Expect(host.Disconnect().status == Status::kOk && !protection->armed, "stop retained protection");
+    }
+    RemoveTestRoot(root);
+  }
+}
+
+void TestOwnedDnsProtectsStartAndRetriesProof() {
   using namespace pokrov::service;
   const auto root = CreateTestRoot();
   if (root.empty()) {
@@ -1185,8 +1225,12 @@ void TestOwnedDnsProtectsStagingAndRetriesProof() {
     auto probe = std::make_unique<FakeEgressProbe>();
     auto* egress = probe.get();
     runtime->on_initialize = [&] {
+      Expect(!protection->armed && !protection->llmnr_blocked,
+             "preparing the owned DNS profile blocked ordinary traffic");
+    };
+    runtime->on_start = [&] {
       Expect(protection->armed && protection->llmnr_blocked,
-             "owned DNS initialization started before the network protection");
+             "owned DNS tunnel started before the network protection");
     };
     EgressProbeObservation timeout{};
     timeout.stage = EgressProbeStage::kDnsWait;
@@ -1199,9 +1243,9 @@ void TestOwnedDnsProtectsStagingAndRetriesProof() {
     RuntimeHost host(std::move(core), std::move(probe), std::make_unique<FakeRecovery>(),
                      root, false, nullptr, std::move(guard));
     const auto staged = host.StageProfile(body);
-    Expect(staged.status == Status::kOk && protection->armed &&
+    Expect(staged.status == Status::kOk && !protection->armed &&
                Contains(staged, "failure=none;") && Contains(staged, "can_connect=1;"),
-           "owned DNS staging did not arm protection");
+           "staging alone changed network protection");
     Expect(host.Connect(ProfileDigest(body)).status == Status::kOk &&
                runtime->start_calls == 1 && egress->verify_calls == 2 && protection->offs == 0 &&
                egress->last_reserve == EgressProbeReserve::kApi && protection->llmnr_blocked,
@@ -2328,6 +2372,15 @@ void TestProtectedHandoffRetainsGuardUntilVerifiedOrExplicitOff() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 2 && std::string(argv[1]) == "--kill-switch") {
+    TestKillSwitchAfterTunnelStart();
+    TestOwnedDnsProtectsStartAndRetriesProof();
+    TestProtectedHandoffRetainsGuardUntilVerifiedOrExplicitOff();
+    TestInterruptedConnectNeverPublishesProtection();
+    TestSnapshotCaptureFailureDoesNotStartCore();
+    TestRollbackFailuresStayClosedAndCanRetry();
+    return failures == 0 ? 0 : 1;
+  }
   if (argc == 2 && std::string(argv[1]) == "--bitrix-egress") {
     TestBitrixPeriodicEgressTargets();
     return failures == 0 ? 0 : 1;
@@ -2402,7 +2455,8 @@ int main(int argc, char** argv) {
   TestRuntimeLifecycle();
   TestBundledRuleSetsAreStagedInsideProtectedWorkingDirectory();
   TestCoreErrorsAreSanitized();
-  TestOwnedDnsProtectsStagingAndRetriesProof();
+  TestOwnedDnsProtectsStartAndRetriesProof();
+  TestKillSwitchAfterTunnelStart();
   TestConnectionHelperWaitsForFullTunProof();
   TestSlipstreamPeriodicEgressBudget();
   TestBitrixPeriodicEgressTargets();

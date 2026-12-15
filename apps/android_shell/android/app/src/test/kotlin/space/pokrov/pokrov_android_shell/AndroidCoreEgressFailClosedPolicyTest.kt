@@ -6,6 +6,23 @@ import org.junit.Test
 
 class AndroidCoreEgressFailClosedPolicyTest {
     @Test
+    fun onlyExplicitOptOutAllowsDirectTrafficAfterFailure() {
+        val policy = AndroidCoreEgressFailClosedPolicy
+        val config = org.json.JSONObject()
+        assertTrue(policy.killSwitchEnabled(config))
+        val meta = org.json.JSONObject().put("kill_switch", "false")
+        config.put("_meta", meta)
+        assertTrue(policy.killSwitchEnabled(config))
+        meta.put("kill_switch", false)
+        assertFalse(policy.killSwitchEnabled(config))
+        val failed = AndroidCoreEgressProbeResult.CONNECT_FAILED
+        assertTrue(policy.retainOrdinaryTunnel(true, false, failed))
+        assertTrue(policy.retainOrdinaryTunnel(false, true, failed))
+        assertFalse(policy.retainOrdinaryTunnel(false, false, failed))
+        assertTrue(policy.retainOrdinaryTunnel(false, false, AndroidCoreEgressProbeResult.UNAVAILABLE))
+    }
+
+    @Test
     fun healthyProbe_keepsRuntimeRunning() {
         assertFalse(
             AndroidCoreEgressFailClosedPolicy.shouldStopRuntime(

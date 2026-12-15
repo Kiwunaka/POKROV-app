@@ -712,7 +712,8 @@ std::optional<std::string> ReadWindowsSmartAccessProbeTarget(const std::string& 
 
 bool StripWindowsLocalDpiMetadata(const std::string& original,
                                  std::string* runtime_copy, bool* requested,
-                                 bool* telegram_requested) {
+                                 bool* telegram_requested, bool* kill_switch) {
+  if (kill_switch) *kill_switch = true;
   *requested = false;
   if (telegram_requested) *telegram_requested = false;
   JsonApartment apartment;
@@ -726,6 +727,7 @@ bool StripWindowsLocalDpiMetadata(const std::string& original,
       FAILED(fields->HasKey(meta_name.value, &has_meta))) return false;
   if (!has_meta) { *runtime_copy = original; return true; }
   const auto meta = Object(profile.Get(), L"_meta");
+  if (kill_switch && Enabled(meta.Get(), L"kill_switch", false)) *kill_switch = false;
   const auto dpi = meta ? Object(meta.Get(), L"local_dpi") : ComPtr<IJsonObject>{};
   if (dpi) {
     const auto mode = String(dpi.Get(), L"mode");

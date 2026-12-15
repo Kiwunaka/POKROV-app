@@ -377,8 +377,14 @@ class ConnectionPresentation {
       ConnectionExperiencePhase.reconnecting =>
         ConnectionTone.muted,
     };
-    final subtitle = resumeProtection
-        ? 'Пока VPN не подключён, POKROV ограничивает доступ в интернет. Нажми «Подключить», чтобы восстановить связь.'
+    final subtitle = retainedFailure && snapshot?.lastFailureKind == 'transition_guard_failed'
+        ? 'Не удалось подтвердить блокировку интернета. Повтори подключение или отключи VPN.'
+        : retainedFailure && snapshot?.hostPlatform == HostPlatform.windows && snapshot?.protectionRetained == true
+        ? (resumeProtection
+            ? 'Интернет приостановлен для всех приложений. Нажми «Подключить», чтобы восстановить VPN.'
+            : 'Интернет приостановлен для всех приложений. Восстанови подключение или отключи VPN.')
+        : snapshot?.lastStopReason == 'vpn_permission_revoked' && !tunnelActive && !transitioning
+        ? 'Android отозвал разрешение на VPN. Нажми «Подключить» и разреши доступ снова.'
         : retainedFailure
         ? 'Состояние соединения не подтверждено. Попробуй восстановить его или отключи POKROV.'
         : switch (phase) {

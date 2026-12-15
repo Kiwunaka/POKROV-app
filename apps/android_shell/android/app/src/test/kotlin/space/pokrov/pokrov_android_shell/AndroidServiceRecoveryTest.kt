@@ -42,6 +42,10 @@ class AndroidServiceRecoveryTest {
         val primary = route('a', until = 110)
         val owner = primary.profile.configDigest
         pool.install(primary, emptyList())
+        assertNull(pool.begin(owner, 1))
+        val restart = checkNotNull(pool.begin(owner, 1, includeOwner = true))
+        assertEquals(listOf(primary), restart.routes)
+        pool.finish(restart)
         val access = recoveryGrant(90_000)
         assertFalse(pool.attach("other", access))
         assertTrue(pool.attach(owner, access))

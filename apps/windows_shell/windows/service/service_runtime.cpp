@@ -1407,16 +1407,9 @@ RuntimeResult RuntimeHost::StageProfile(const std::string& body, bool requires_b
                 ServiceEventOutcome::kFailed);
     return Fail(Status::kInvalid, "profile_payload_invalid");
   }
-  // The managed profile already has its peer IPs. Block the physical network
-  // before initializing Core or staging the config for this connection.
+  // Preparation does not direct traffic into the tunnel. Keep any existing
+  // guard, but do not install one until Core is about to take over routing.
   const bool owned_dns = UsesWindowsOwnedDns(profile);
-  if (owned_dns && transition_guard_ &&
-      ((!TransitionGuardArmed() && !transition_guard_->Start().empty()) ||
-       !transition_guard_->SetLlmnrBlock(true).empty())) {
-    RecordEvent(ServiceEvent::kRuntimeProfileStage,
-                ServiceEventOutcome::kFailed);
-    return Fail(Status::kNotReady, "transition_guard_failed");
-  }
   if (!initialized_) {
     const auto initialized = Initialize();
     if (initialized.status != Status::kOk) {
@@ -1451,7 +1444,8 @@ RuntimeResult RuntimeHost::StageProfile(const std::string& body, bool requires_b
   std::string runtime_copy;
   bool requests_local_dpi = false;
   bool requests_telegram_ws = false;
-  if (!StripWindowsLocalDpiMetadata(profile, &runtime_copy, &requests_local_dpi, &requests_telegram_ws)) {
+  bool kill_switch = true;
+  if (!StripWindowsLocalDpiMetadata(profile, &runtime_copy, &requests_local_dpi, &requests_telegram_ws, &kill_switch)) {
     CleanupBundledRuleSets(staged_rule_set_slot);
     return Fail(Status::kInvalid, "profile_payload_invalid");
   }
@@ -1478,6 +1472,7 @@ RuntimeResult RuntimeHost::StageProfile(const std::string& body, bool requires_b
   effective_profile_digest_.clear();
   profile_staged_ = true;
   owned_dns_profile_ = owned_dns;
+  kill_switch_ = kill_switch;
   egress_failure_observation_.reset();
   phase_ = Phase::kConfigStaged;
   failure_.clear();
@@ -1580,6 +1575,7 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
                                       const CheckInterruption& telegram_interrupted) {
   // Core and network state stay on this serial owner. An interruption never
   // races Stop against Start, and rollback must finish even after the deadline.
+  bool starting_core = false;
   const auto interruption = [&](bool rollback) -> std::optional<RuntimeResult> {
     const auto reason =
         interrupted ? interrupted() : OperationInterruption::kNone;
@@ -1587,7 +1583,7 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
         core_->CoreModuleSHA256() != expected_core_digest;
     if (reason == OperationInterruption::kNone && !identity_mismatch) return std::nullopt;
     if (rollback) {
-      const auto error = RollbackRuntime();
+      const auto error = RollbackRuntime(starting_core);
       effective_profile_digest_.clear();
       core_egress_validated_ = false;
       phase_ = error.empty() ? Phase::kConfigStaged : Phase::kRecoveryRequired;
@@ -1622,11 +1618,6 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
   if (recovery_ == nullptr) {
     return Fail(Status::kNotReady, "recovery_unavailable");
   }
-  if (transition_guard_ &&
-      (!transition_guard_->Start().empty() ||
-       !transition_guard_->SetLlmnrBlock(owned_dns_profile_).empty())) {
-    return Fail(Status::kNotReady, "transition_guard_failed");
-  }
   egress_failure_observation_.reset();
   local_dpi_preparation_.reset();
   local_dpi_runtime_failure_reported_ = false;
@@ -1657,9 +1648,6 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
         prepared_config, kWindowsCatalogPublicKeys, kWindowsCatalogAudience,
         local_dpi_network->bind_interface));
     if (prepared && !core_->CoreModuleSHA256().empty()) {
-      if (!TransitionGuardArmed() && !transition_guard_->Start().empty()) {
-        return Fail(Status::kNotReady, "transition_guard_failed");
-      }
       prepared_config = prepared->profile;
       local_dpi_preparation_ = std::make_unique<WindowsLocalDpiPreparation>(std::move(*prepared));
       local_dpi_disabled_ = false;
@@ -1693,7 +1681,7 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
   if (const auto result = interruption(true)) return *result;
   recovery_error = recovery_->Record(RecoveryStage::kCoreStarted);
   if (!recovery_error.empty()) {
-    const auto rollback_error = RollbackRuntime();
+    const auto rollback_error = RollbackRuntime(false);
     phase_ = rollback_error.empty() ? Phase::kConfigStaged
                                     : Phase::kRecoveryRequired;
     if (!rollback_error.empty()) {
@@ -1715,6 +1703,14 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
   RecordEvent(ServiceEvent::kRuntimeDnsApply,
               ServiceEventOutcome::kAttempted);
   if (const auto result = interruption(true)) return *result;
+  if (transition_guard_ &&
+      (!transition_guard_->Start().empty() ||
+       !transition_guard_->SetLlmnrBlock(owned_dns_profile_).empty())) {
+    const auto rollback = RollbackRuntime(false);
+    if (!rollback.empty()) phase_ = Phase::kRecoveryRequired;
+    return Fail(Status::kNotReady, rollback.empty() ? "transition_guard_failed" : rollback.c_str());
+  }
+  starting_core = true;
   const auto start_error = expected_core_digest.empty()
       ? core_->Start(profile_path_, disable_memory_limit_)
       : core_->StartInterruptible(profile_path_, disable_memory_limit_, interrupted);
@@ -1738,6 +1734,8 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
                   ServiceEventOutcome::kFailed);
       return Fail(Status::kNotReady, rollback_error.c_str());
     }
+    if (!kill_switch_ && transition_guard_ && !transition_guard_->ExplicitOff().empty())
+      return Fail(Status::kNotReady, "transition_guard_failed");
     return Fail(Status::kNotReady, "core_start_failed");
   }
   if (const auto result = interruption(true)) return *result;
@@ -1799,6 +1797,8 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
                     ServiceEventOutcome::kFailed);
         return Fail(Status::kNotReady, rollback_error.c_str());
       }
+      if (!kill_switch_ && transition_guard_ && !transition_guard_->ExplicitOff().empty())
+        return Fail(Status::kNotReady, "transition_guard_failed");
       return Fail(Status::kNotReady, SafeEgressFailure(egress_failure));
     }
     RecordEvent(ServiceEvent::kRuntimeEgressVerify,
@@ -2157,8 +2157,9 @@ bool RuntimeHost::ProbeRecoveryProfile(const std::string& body, const CandidateN
   if (!ParseProfilePayload(body.substr(2), &bundle) || !IsValidUtf8JsonObject(bundle.profile) ||
       UsesWindowsOwnedDns(bundle.profile) != owned_dns_profile_) return false;
   std::string config;
-  bool dpi = false, telegram = false;
-  if (!StripWindowsLocalDpiMetadata(bundle.profile, &config, &dpi, &telegram) || dpi || telegram) return false;
+  bool dpi = false, telegram = false, kill_switch = true;
+  if (!StripWindowsLocalDpiMetadata(bundle.profile, &config, &dpi, &telegram, &kill_switch) ||
+      dpi || telegram || kill_switch != kill_switch_) return false;
   const CandidateProbeRequest request{"recovery_" + std::to_string(::GetTickCount64()), 8000,
                                      network.network.reference, std::move(config)};
   const auto result = core_->ProbeCandidate(request, network.bind_interface, interrupted);
@@ -2286,8 +2287,12 @@ RuntimeResult RuntimeHost::RecheckEgress(const CheckInterruption& interrupted,
   if (!failure.empty() || interruption == OperationInterruption::kDeadlineExceeded) {
     core_egress_validated_ = false;
     RecordEvent(ServiceEvent::kRuntimeEgressVerify, ServiceEventOutcome::kFailed);
-    if (transition_guard_ && !transition_guard_->Start().empty())
+    if (!kill_switch_) {
+      const auto stopped = Disconnect(true);
+      if (stopped.status != Status::kOk) return stopped;
+    } else if (transition_guard_ && !transition_guard_->Start().empty()) {
       return Fail(Status::kNotReady, "transition_guard_failed");
+    }
     const bool timed_out = interruption == OperationInterruption::kDeadlineExceeded &&
         failure != "core_egress_probe_unavailable";
     return Fail(Status::kNotReady, timed_out ? "core_egress_timeout" : SafeEgressFailure(failure));
@@ -2390,6 +2395,7 @@ void RuntimeHost::Shutdown() {
       (phase_ == Phase::kRunning ||
        phase_ == Phase::kRecoveryRequired)) {
     const auto rollback_error = RollbackRuntime();
+    if (rollback_error.empty() && !kill_switch_ && transition_guard_) transition_guard_->ExplicitOff();
     effective_profile_digest_.clear();
     core_egress_validated_ = false;
     phase_ = rollback_error.empty()
@@ -2641,8 +2647,8 @@ std::string RuntimeHost::RecoverPendingRuntime() {
   return complete_error.empty() ? "" : complete_error;
 }
 
-std::string RuntimeHost::RollbackRuntime() {
-  if (transition_guard_ && !transition_guard_->IsArmed() &&
+std::string RuntimeHost::RollbackRuntime(bool protect) {
+  if (protect && transition_guard_ && !transition_guard_->IsArmed() &&
       !transition_guard_->Start().empty()) return "transition_guard_failed";
   // Observe a late failure before our normal withdrawal replaces the holder's
   // state. Healthy Stop keeps the same-network ordering hint.

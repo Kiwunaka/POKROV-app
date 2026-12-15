@@ -180,8 +180,9 @@ int RunRecoveryClient(DWORD pid) {
   return 0;
 }
 
-enum class RecoveryCase { Switch, Stop, Retry, Refresh, Revoke };
+enum class RecoveryCase { Switch, Stop, Retry, Refresh, Revoke, DirectWhileRetrying };
 void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, RecoveryCase scenario) {
+  const bool direct = scenario == RecoveryCase::DirectWhileRetrying;
   const bool retry = scenario == RecoveryCase::Retry;
   const bool refresh = scenario == RecoveryCase::Refresh || scenario == RecoveryCase::Revoke;
   auto core = std::make_unique<ProbeCore>();
@@ -235,7 +236,8 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     }
     return dispatcher.Execute(frame, stop, ::GetTickCount64() + 3000, pipe);
   };
-  const std::string primary = refresh ? "0\n" + original_exit : "0\n{}";
+  const std::string primary = direct ? "0\n{\"_meta\":{\"kill_switch\":false}}" :
+      refresh ? "0\n" + original_exit : "0\n{}";
   const std::string reserve = "0\n{\"outbounds\":[]}";
   const auto row = [](const std::string& profile, std::string until = "4102444800000") {
     return "\n" + until + "\n" + std::to_string(profile.size()) + "\n" + profile;
@@ -248,7 +250,7 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
   Expect(call(Command::kConfigureRecoveryProfiles, ProfileDigest(reserve) + row(reserve)).status != Status::kOk,
          "different profile owned recovery");
   std::atomic<int> reads{0};
-  std::string expected = ProfileDigest(retry ? primary : reserve);
+  std::string expected = ProfileDigest(retry || direct ? primary : reserve);
   if (refresh) {
     const auto grant = RecoveryGrant(ProfileDigest(primary));
     const auto access = DecodeRecoveryAccess(grant);
@@ -271,7 +273,7 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     Expect(call(Command::kConfigureRecoveryProfiles, bundle).status == Status::kOk, "reserves not installed");
   }
   health->mode = 2;
-  Expect(wait_for([&] { return health->calls >= 3; }) && observed->entered == 0,
+  Expect(wait_for([&] { return direct ? observed->stops == 1 : health->calls >= 3; }) && observed->entered == 0,
          "service raced the live foreground process");
   ::CloseHandle(pipe);
   Expect(::WaitForSingleObject(process.hProcess, 3000) == WAIT_OBJECT_0, "client did not terminate");
@@ -292,7 +294,9 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     Expect(call(Command::kDisconnect).status == Status::kOk && observed->active == 0 &&
            observed->starts == 1 && observed->stops == 1, "stop did not join recovery");
   } else {
-    if (refresh) {
+    if (direct) {
+      Expect(!runtime.TransitionGuardArmed() && observed->stops == 1, "opt-out did not release failed tunnel");
+    } else if (refresh) {
       Expect(reads == 2, "backup API not used after failure");
     } else {
       ++revision;
@@ -728,6 +732,7 @@ int main(int argc, char** argv) {
   }
   if (argc != 2 || std::string(argv[1]) != "--candidate-response") {
     TestRecoveryResponse();
+    TestDetachedRecovery(root / "detached-direct", stop, RecoveryCase::DirectWhileRetrying);
     TestDetachedRecovery(root / "detached-refresh", stop, RecoveryCase::Refresh);
     TestDetachedRecovery(root / "detached-revoke", stop, RecoveryCase::Revoke);
     TestPeriodicEgressSchedule();

@@ -7,6 +7,14 @@ package space.pokrov.pokrov_android_shell
  * connection after the service has started another generation or stopped.
  */
 internal object AndroidCoreEgressFailClosedPolicy {
+    // Only the explicit local opt-out is allowed to release a failed TUN.
+    fun killSwitchEnabled(config: org.json.JSONObject): Boolean =
+        config.optJSONObject("_meta")?.opt("kill_switch") != false
+
+    fun retainOrdinaryTunnel(killSwitch: Boolean, lockdown: Boolean, probe: AndroidCoreEgressProbeResult) =
+        killSwitch || lockdown || probe == AndroidCoreEgressProbeResult.UNAVAILABLE
+
+
     fun shouldStopRuntime(
         probeResult: AndroidCoreEgressProbeResult,
         probeGeneration: Long,

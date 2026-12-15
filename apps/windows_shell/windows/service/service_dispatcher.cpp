@@ -292,7 +292,8 @@ RuntimeResult RuntimeDispatcher::ConfigureRecovery(const Frame& request, HANDLE 
 // Only the periodic check owns execution here. An explicit lifecycle command
 // signals its cancellation before joining, including during an isolated probe.
 bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted) {
-  if (!exits_ || !runtime_->TransitionGuardArmed() || exits_->profiles.routes.empty() ||
+  if (!exits_ || (!runtime_->TransitionGuardArmed() && !runtime_->ReleasedForRecovery()) ||
+      exits_->profiles.routes.empty() ||
       ::WaitForSingleObject(exits_->client, 0) != WAIT_OBJECT_0) return false;
   auto& session = *exits_;
   if (!session.retry && !runtime_->OwnsRecoveryProfile(session.profiles.digest)) return false;
@@ -326,14 +327,21 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted) {
         if (closing_ || check() != OperationInterruption::kNone) return false;
         snapshot_ = runtime_->PendingSnapshot(Command::kReplaceManagedProfile);
       }
-      const auto result = runtime_->ReplaceManagedProfile(route.body, check);
+      // With Kill Switch off the old tunnel was fully stopped. Use a fresh
+      // start only in that confirmed state. A retained guard always uses handoff.
+      const auto result = [&] {
+        if (!runtime_->ReleasedForRecovery()) return runtime_->ReplaceManagedProfile(route.body, check);
+        const auto staged = runtime_->StageProfile(route.body);
+        return staged.status == Status::kOk ? runtime_->Connect(digest, check) : staged;
+      }();
       if (result.status == Status::kOk) {
         session.profiles.digest = digest;
         session.owner_until = route.until_ms;
         session.retry = false;
         return true;
       }
-      session.retry = runtime_->TransitionGuardArmed() && !runtime_->CanRecheckEgress();
+      session.retry = !runtime_->CanRecheckEgress() &&
+          (runtime_->TransitionGuardArmed() || runtime_->ReleasedForRecovery());
       if (session.retry) std::rotate(rows.begin(), it + 1, rows.end());
       return false;
     }
@@ -351,7 +359,8 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted) {
   if (update.denied) {
     // Withdraw only this service session. Keep the guard until explicit stop.
     exits_.reset();
-    if (runtime_->CancelProtectedHandoff().status == Status::kOk) runtime_->InvalidateProfile();
+    if (runtime_->ReleasedForRecovery() || runtime_->CancelProtectedHandoff().status == Status::kOk)
+      runtime_->InvalidateProfile();
     return false;
   }
   session.next_read = ::GetTickCount64() + (update.retry_seconds ? update.retry_seconds : 5U) * 1000ULL;
@@ -369,7 +378,8 @@ void RuntimeDispatcher::CheckRunningEgress() {
   std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
   if (!execution.owns_lock()) return;
   const bool running = runtime_->CanRecheckEgress();
-  if (!running && !(exits_ && exits_->retry && runtime_->TransitionGuardArmed())) {
+  if (!running && !(exits_ && exits_->retry &&
+                    (runtime_->TransitionGuardArmed() || runtime_->ReleasedForRecovery()))) {
     egress_schedule_.Reset();
     return;
   }
@@ -387,6 +397,7 @@ void RuntimeDispatcher::CheckRunningEgress() {
   state.lock();
   egress_traffic_ = nullptr;
   if (!healthy && !closing_ && !cancelled->load() && !active_connect_ && exits_) {
+    if (runtime_->ReleasedForRecovery()) exits_->retry = true;
     snapshot_ = runtime_->Snapshot();
     state.unlock();
     healthy = RecoverExit(interrupted);

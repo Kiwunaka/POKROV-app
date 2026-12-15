@@ -8,6 +8,10 @@ internal class AndroidProtectedHandoff {
     @Volatile var retainsTun: Boolean = false
         private set
 
+    @Synchronized fun retainAfterFailure() {
+        retainsTun = true
+    }
+
     @Synchronized fun begin(id: String): Boolean {
         if (replacing) return false
         request = id

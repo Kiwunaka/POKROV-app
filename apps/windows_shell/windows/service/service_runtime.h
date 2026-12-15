@@ -180,6 +180,9 @@ class RuntimeHost {
   RuntimeResult RevokeTransportLease(const TransportLeaseRevocation& target);
   RuntimeResult Disconnect(bool explicit_disconnect = true);
   bool CanRecheckEgress() const;
+  bool ReleasedForRecovery() const {
+    return !kill_switch_ && phase_ == Phase::kConfigStaged && !TransitionGuardArmed();
+  }
   bool VerifiedEgress() const { return core_egress_validated_ && !TransitionGuardArmed(); }
   bool OwnsRecoveryProfile(const std::string& digest) const;
   bool ProbeRecoveryProfile(const std::string& body, const CandidateNetworkContext& network,
@@ -246,7 +249,7 @@ class RuntimeHost {
       std::vector<std::wstring>* written_paths);
   void CleanupBundledRuleSets(int slot);
   std::string RecoverPendingRuntime();
-  std::string RollbackRuntime();
+  std::string RollbackRuntime(bool protect = true);
   void RecordEvent(ServiceEvent event, ServiceEventOutcome outcome);
   std::string VerifyEgress(bool periodic, const CheckInterruption& interrupted,
                           std::uint64_t deadline_tick = 0);
@@ -285,6 +288,7 @@ class RuntimeHost {
   bool initialized_ = false;
   bool profile_staged_ = false;
   bool owned_dns_profile_ = false;
+  bool kill_switch_ = true;
   bool requires_bound_connect_ = false;
   std::string staged_profile_digest_;
   std::string effective_profile_digest_;

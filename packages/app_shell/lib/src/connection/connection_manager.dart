@@ -4565,6 +4565,7 @@ class ConnectionManager extends ChangeNotifier {
       config['dns'] = dns;
       final basePayload = ManagedProfilePayload(
         profileName: 'pokrov-cached-android',
+        killSwitch: _clientExperience.routingPreferences.killSwitch,
         configPayload: jsonEncode(config),
         materializedForRuntime: true,
         routeMode: _selectedRouteMode,

@@ -1517,6 +1517,7 @@ class ManagedProfilePayload {
     this.materializedForRuntime = false,
     this.quickSettingsEligible = false,
     this.lanScopeVersion = 0,
+    this.killSwitch = true,
     this.coreEgressProbeRequired = true,
     this.routeMode = RouteMode.fullTunnel,
     this.smartConnect,
@@ -1552,6 +1553,7 @@ class ManagedProfilePayload {
 
   /// Set by the final preferences assembler after replacing blanket LAN bypass.
   final int lanScopeVersion;
+  final bool killSwitch;
 
   /// Ordinary Android profiles prove their selected outbound after TUN start.
   /// A transport profile using bound proof disables only that live
@@ -1601,6 +1603,7 @@ class ManagedProfilePayload {
     bool? materializedForRuntime,
     bool? quickSettingsEligible,
     int? lanScopeVersion,
+    bool? killSwitch,
     bool? coreEgressProbeRequired,
     RouteMode? routeMode,
     SmartConnectProfile? smartConnect,
@@ -1624,6 +1627,7 @@ class ManagedProfilePayload {
       quickSettingsEligible:
           quickSettingsEligible ?? this.quickSettingsEligible,
       lanScopeVersion: lanScopeVersion ?? this.lanScopeVersion,
+      killSwitch: killSwitch ?? this.killSwitch,
       coreEgressProbeRequired:
           coreEgressProbeRequired ?? this.coreEgressProbeRequired,
       routeMode: routeMode ?? this.routeMode,
@@ -3137,6 +3141,7 @@ final _pokrovHy2HostPattern =
 String _materializePokrovCoreConfig(
   String configPayload,
   WarpRuntimePolicy policy, {
+  bool killSwitch = true,
   bool preserveAndroidHostMetadata = false,
   bool preserveWindowsLocalDpiMetadata = false,
   bool pinWindowsTun = false,
@@ -3174,8 +3179,10 @@ String _materializePokrovCoreConfig(
   // Host-only metadata is consumed by Android VpnService or the Windows
   // native owner; both remove it from the runtime copy before Core starts.
   config.remove('_meta');
-  if (runtimeVariantProbe.isNotEmpty || localDpi.isNotEmpty || telegramWs.isNotEmpty) {
+  final allowDirectOnFailure = !killSwitch && (preserveAndroidHostMetadata || preserveWindowsLocalDpiMetadata);
+  if (allowDirectOnFailure || runtimeVariantProbe.isNotEmpty || localDpi.isNotEmpty || telegramWs.isNotEmpty) {
     config['_meta'] = <String, Object?>{
+      if (allowDirectOnFailure) 'kill_switch': false,
       if (runtimeVariantProbe.isNotEmpty) 'runtime_variant_probe': runtimeVariantProbe,
       if (localDpi.isNotEmpty) 'local_dpi': localDpi,
       if (telegramWs.isNotEmpty) 'telegram_ws': telegramWs,
@@ -4207,10 +4214,11 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
       for (final profile in [if (windows) staged, ...profiles]) {
         final until = identical(profile, staged) ? primaryUntil : profile.recoveryUntil;
         if (until == null || !profile.materializedForRuntime || profile.routeMode != staged.routeMode ||
-            profile.lanScopeVersion != staged.lanScopeVersion || !profile.coreEgressProbeRequired ||
+            profile.lanScopeVersion != staged.lanScopeVersion || profile.killSwitch != staged.killSwitch ||
+            !profile.coreEgressProbeRequired ||
             profile.catalogAppSigners.isNotEmpty || profile.warpPolicy.canEnableRuntime) continue;
         final config = _materializePokrovCoreConfig(profile.configPayload, profile.warpPolicy,
-            preserveAndroidHostMetadata: !windows, preserveWindowsLocalDpiMetadata: windows, pinWindowsTun: windows);
+            killSwitch: profile.killSwitch, preserveAndroidHostMetadata: !windows, preserveWindowsLocalDpiMetadata: windows, pinWindowsTun: windows);
         if (_profileRequiresRestrictions(jsonDecode(config) as Map)) continue;
         if (windows) {
           final body = '${profile.disableMemoryLimit ? 1 : 0}\n${await _buildWindowsServiceProfileBundle(config) ?? config}';
@@ -4266,6 +4274,7 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     final configPayload = _materializePokrovCoreConfig(
       payload.configPayload,
       payload.warpPolicy,
+      killSwitch: payload.killSwitch,
       preserveAndroidHostMetadata: hostPlatform == HostPlatform.android,
       preserveWindowsLocalDpiMetadata: hostPlatform == HostPlatform.windows,
       pinWindowsTun: hostPlatform == HostPlatform.windows,
@@ -4567,6 +4576,7 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     final configPayload = _materializePokrovCoreConfig(
       staged.configPayload,
       nextPolicy,
+      killSwitch: nextPayload.killSwitch,
       preserveAndroidHostMetadata: hostPlatform == HostPlatform.android,
       preserveWindowsLocalDpiMetadata: hostPlatform == HostPlatform.windows,
       pinWindowsTun: hostPlatform == HostPlatform.windows,

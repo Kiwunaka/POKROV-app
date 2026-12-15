@@ -491,6 +491,7 @@ extension _SettingsPresentation on _PokrovSeedShellState {
         'Автоматический обход · ${flag(before.profile.autoWhitelistEnabled)} → ${flag(after.profile.autoWhitelistEnabled)}',
       if (before.warp != after.warp || a.connectionHelper != b.connectionHelper)
         '${helper(a.connectionHelper)} ${flag(before.warp)} → ${helper(b.connectionHelper)} ${flag(after.warp)}',
+      if (a.killSwitch != b.killSwitch) 'Kill Switch · ${flag(a.killSwitch)} → ${flag(b.killSwitch)}',
       if (a.localDpiEnabled != b.localDpiEnabled)
         'Обход блокировок · ${flag(a.localDpiEnabled)} → ${flag(b.localDpiEnabled)}',
       if (a.dnsPreset != b.dnsPreset || a.dnsTransport != b.dnsTransport)

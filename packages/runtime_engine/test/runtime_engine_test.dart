@@ -576,8 +576,10 @@ void main() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final digest = 'a' * 64;
     final offers = <Map>[];
+    Map? staged;
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'runtimeEngine.stageManagedProfile') {
+        staged = jsonDecode(call.arguments['configPayload'] as String) as Map;
         return {'phase': 'configStaged', 'stagedProfileDigest': digest, 'supportsLiveConnect': true,
           'stagedConfigPath': '/host/runtime/managed.json', 'canConnect': true};
       }
@@ -649,6 +651,16 @@ void main() {
     expect(fields.length, 9);
     expect(fields.first, digest);
     expect(fields[4], 'DE');
+    for (final host in [engine, windows]) {
+      final remote = payload.copyWith(configPayload: jsonEncode({
+        ...jsonDecode(payload.configPayload) as Map,
+        '_meta': {'kill_switch': false},
+      }));
+      await host.stageManagedProfile(remote);
+      expect(staged?['_meta']?['kill_switch'], isNull);
+      await host.stageManagedProfile(payload.copyWith(killSwitch: false));
+      expect(staged?['_meta']?['kill_switch'], isFalse);
+    }
   });
 
   test('mobile lane forwards materialized runtime configs without re-parsing',

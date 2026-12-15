@@ -68,6 +68,17 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     @Volatile private var activeCatalogAppRequired = false
     private var activeTun: ParcelFileDescriptor? = null
     private val protectedHandoff = AndroidProtectedHandoff()
+    private var killSwitch = true
+    @Volatile private var releasedForRecovery = false
+
+    private fun systemLockdown() = android.os.Build.VERSION.SDK_INT >= 29 &&
+        runCatching { isLockdownEnabled }.getOrDefault(true)
+
+    private fun ordinaryTunnel() = activeConnectDeadline == null && activePromotedUntilElapsed == null &&
+        !activeCatalogAppRequired
+
+    private fun recoveryPending(digest: String) = if (releasedForRecovery)
+        AndroidRuntimeState.isStagedProfileCurrent(digest) else AndroidRuntimeState.failedEgressFor(digest)
     private val recovery = AndroidServiceRecovery()
     private val dnsFailureTokenGate = AndroidDnsFailureTokenGate()
     private val runtimeExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -519,6 +530,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     }
 
     private fun cancelRuntimeSession() {
+        releasedForRecovery = false
         mainHandler.removeCallbacksAndMessages(recovery)
         recovery.clear()
         val (scope, localDpi) = synchronized(serviceCommandLock) {
@@ -857,6 +869,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             if (!ownsRuntimeSession(session)) throw SupersededRuntimeStart()
             activeConfigContent = dpiContent
             activeVariantConfigContent = rawContent
+            killSwitch = AndroidCoreEgressFailClosedPolicy.killSwitchEnabled(JSONObject(rawContent))
             activeTileStartGeneration = tileGeneration
             if (expectedCoreModuleSha256 != null &&
                 !AndroidRuntimeState.matchesCoreModuleSha256(expectedCoreModuleSha256)) {
@@ -902,6 +915,12 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                     failureKind,
                 ),
             )
+            if (activeTun != null && activeStartupCommitted && ordinaryTunnel() && (killSwitch || systemLockdown())) {
+                protectedHandoff.retainAfterFailure()
+                retainProtectedFailure("protected_handoff_failed")
+                retryRetainedTunnel()
+                return
+            }
             cleanupFailedStartup()
             activeTileStartGeneration = null
             PokrovQuickSettingsTileService.completeRuntimeTransition(this, tileGeneration)
@@ -913,8 +932,8 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         val session = activeRuntimeSession ?: return
         val digest = activeStartupProfileDigest ?: return
         if (!ownsRuntimeSession(session) || uiOwners.get() != 0L || activeCoreStartCompleted ||
-            !protectedHandoff.retainsTun || !AndroidRuntimeState.failedEgressFor(digest)) return
-        val delay = recovery.nextRetry(digest) ?: return
+            (!protectedHandoff.retainsTun && !releasedForRecovery) || !recoveryPending(digest)) return
+        val delay = recovery.nextRetry(digest, includeOwner = true) ?: return
         mainHandler.removeCallbacksAndMessages(recovery)
         mainHandler.postAtTime({
             AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
@@ -931,14 +950,14 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         val session = activeRuntimeSession ?: return
         val digest = activeStartupProfileDigest ?: return
         if (uiOwners.get() != 0L || !ownsRuntimeSession(session) ||
-            (!activeCoreStartCompleted && !protectedHandoff.retainsTun) ||
-            !AndroidRuntimeState.failedEgressFor(digest)) return
+            (!activeCoreStartCompleted && !protectedHandoff.retainsTun && !releasedForRecovery) ||
+            !recoveryPending(digest)) return
         val network = AndroidDefaultNetworkMonitor.contextGeneration() ?: return retryRetainedTunnel()
         val uplink = AndroidDefaultNetworkMonitor.currentUplink() ?: return retryRetainedTunnel()
         val window = uiGeneration.get()
-        val attempt = recovery.begin(digest, network) ?: return
+        val attempt = recovery.begin(digest, network, includeOwner = !activeCoreStartCompleted) ?: return
         fun current(): Boolean = uiOwners.get() == 0L && uiGeneration.get() == window &&
-            ownsRuntimeSession(session) && AndroidRuntimeState.failedEgressFor(digest) &&
+            ownsRuntimeSession(session) && recoveryPending(digest) &&
             recovery.current(attempt, activeStartupProfileDigest, AndroidDefaultNetworkMonitor.contextGeneration())
         fun eligible(route: AndroidRecoveryRoute): Boolean =
             current() && recovery.owns(attempt, route, digest, network)
@@ -1003,9 +1022,9 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         val generation = activeServiceCommandGeneration
         synchronized(serviceCommandLock) {
             if (recoveryAllowed?.invoke() == false ||
-                !ownsRuntimeSession(session) || activeTun == null || commandServer == null ||
-                activeConnectDeadline != null || activePromotedUntilElapsed != null ||
-                activeCatalogAppRequired || (!activeCoreStartCompleted && !protectedHandoff.retainsTun) ||
+                !ownsRuntimeSession(session) || (activeTun == null && !(releasedForRecovery && recoveryAllowed != null)) ||
+                commandServer == null || activeConnectDeadline != null || activePromotedUntilElapsed != null ||
+                activeCatalogAppRequired || (!activeCoreStartCompleted && !protectedHandoff.retainsTun && !releasedForRecovery) ||
                 AndroidConnectRequestOwner.blocksStart(request)) return false
         }
         if (!protectedHandoff.begin(request)) return false
@@ -1051,6 +1070,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 AndroidRuntimeState.bindActiveProfile(profile.configDigest)
                 activeConfigContent = content
                 activeVariantConfigContent = raw
+                killSwitch = AndroidCoreEgressFailClosedPolicy.killSwitchEnabled(JSONObject(raw))
                 val oldTun = activeTun
                 server.startOrReloadService(content, OverrideOptions())
                 check(protectedHandoff.owns(request) && ownsServiceCommand(generation))
@@ -1077,6 +1097,12 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         activeCoreStartCompleted = false
         activeConfigContent = null
         activeVariantConfigContent = null
+        if (releasedForRecovery && activeTun == null) {
+            protectedHandoff.release()
+            AndroidRuntimeState.markFailure(kind, "Восстанавливаем VPN. Интернет может работать напрямую.")
+            updateRuntimeNotification(AndroidRuntimeNotificationState.RECONNECTING)
+            return
+        }
         val message = "Интернет через VPN не подтверждён. Подключись снова или отключи POKROV."
         AndroidRuntimeState.markRunning(message)
         AndroidRuntimeState.updateCoreEgressValidation(false)
@@ -1491,7 +1517,15 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 validated = runtimeSnapshot["core_egress_validated"] as? Boolean,
             ),
         )
-        val visibleContent = if (selectedPackageRemoved) content.copy(
+        val visibleContent = if (releasedForRecovery) content.copy(
+            text = "Восстанавливаем VPN. Интернет может работать напрямую.",
+        ) else if (activeTun != null && killSwitch && runtimeSnapshot["core_egress_validated"] == false)
+            content.copy(text = when {
+                activeCoreStartCompleted -> "Восстанавливаем VPN. Защита пока не подтверждена."
+                activeSelectedAppsMode -> "Восстанавливаем VPN. Интернет для выбранных приложений приостановлен."
+                else -> "Восстанавливаем VPN. Защищённый трафик приостановлен."
+            })
+        else if (selectedPackageRemoved) content.copy(
             text = "Приложение удалено. Проверь список в разделе «Маршрут и приложения».",
         ) else content
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -1861,6 +1895,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                     }
                     replacedTun = activeTun
                     activeTun = tun
+                    releasedForRecovery = false
                     activeSelectedPackages = requestedSelectedPackages
                     selectedPackageRemoved = missingSelectedPackage
                     activeStartupCommitted = true
@@ -2206,7 +2241,10 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             },
             generation,
         )
-        if ((keepRuntimeOnFailure || protectedHandoff.retainsTun) && probeResult != AndroidCoreEgressProbeResult.HEALTHY) {
+        val ordinary = ordinaryTunnel() && probeResult != AndroidCoreEgressProbeResult.SMART_ACCESS_LEASE_EXPIRED
+        val retain = if (ordinary) AndroidCoreEgressFailClosedPolicy.retainOrdinaryTunnel(
+            killSwitch, systemLockdown(), probeResult) else keepRuntimeOnFailure || protectedHandoff.retainsTun
+        if (retain && probeResult != AndroidCoreEgressProbeResult.HEALTHY) {
             val failureKind = probeResult.failureKind(periodic)
             AndroidRuntimeState.updateCoreEgressValidation(false)
             AndroidRuntimeState.markDegraded(
@@ -2249,6 +2287,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
 
         val failureKind = probeResult.failureKind()
         val failureMessage = AndroidRuntimeSafety.publicFailureMessage(failureKind)
+        if (ordinary && !retain && uiOwners.get() == 0L && releaseForRecovery(failureKind)) return
         AndroidRuntimeState.updateCoreEgressValidation(false)
         stopRuntime(
             message = failureMessage,
@@ -2260,6 +2299,28 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             failureKind = failureKind,
         )
         mainHandler.post { stopSelf() }
+    }
+
+    // Keep only the service's command owner and the in-memory authorized
+    // alternatives. There is no live tunnel while the user permits direct access.
+    private fun releaseForRecovery(kind: String): Boolean {
+        val digest = activeStartupProfileDigest ?: return false
+        if (activeLocalDpi != null || !recovery.canRestart(digest)) return false
+        releaseDnsFailureToken()
+        if (runCatching { commandServer?.closeService(); activeTun?.close() }.isFailure) return false
+        activeTun = null
+        activeCoreStartCompleted = false
+        activeConfigContent = null
+        activeVariantConfigContent = null
+        activeUplinkProfile = null
+        protectedHandoff.release()
+        releasedForRecovery = true
+        markServiceStopped()
+        AndroidRuntimeState.markFailure(kind, "Восстанавливаем VPN. Интернет может работать напрямую.")
+        updateRuntimeNotification(AndroidRuntimeNotificationState.RECONNECTING)
+        runCatching { AndroidDefaultNetworkMonitor.ensureStarted(this) }
+        recoverWithoutUi()
+        return true
     }
 
     private fun scheduleDnsTransportFailure(token: Any, failureKind: String, isIpv6Query: Boolean) {
@@ -2416,8 +2477,14 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     private fun stopRuntimeFromCore(session: AndroidLifecycleTaskScope) {
         runtimeExecutor.execute {
             if (!ownsRuntimeSession(session)) return@execute
-            if (protectedHandoff.retainsTun) {
+            if (releasedForRecovery) return@execute
+            if (!killSwitch && !systemLockdown() && ordinaryTunnel() && uiOwners.get() == 0L &&
+                releaseForRecovery("core_egress_probe_failed")) return@execute
+            if (protectedHandoff.retainsTun || (activeTun != null && ordinaryTunnel() && (killSwitch || systemLockdown()))) {
+                if (!activeCoreStartCompleted) return@execute
+                protectedHandoff.retainAfterFailure()
                 retainProtectedFailure("protected_handoff_failed")
+                retryRetainedTunnel()
                 return@execute
             }
             val commandGeneration = activeServiceCommandGeneration

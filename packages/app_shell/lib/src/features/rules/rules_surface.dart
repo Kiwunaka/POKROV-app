@@ -247,6 +247,26 @@ class _RulesAdvancedSectionState extends State<_RulesAdvancedSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if ((target == null || target == _RuleTarget.startup) &&
+            (widget.hostPlatform == HostPlatform.android || widget.hostPlatform == HostPlatform.windows))
+          _SectionCard(
+            title: 'Защита при обрыве',
+            lines: [
+              if (_draftPreferences.killSwitch)
+                'Если не получится ограничить только выбранные приложения, интернет временно отключится для всех. Звонки могут прерваться.',
+              if (widget.hostPlatform == HostPlatform.android)
+                'Системная блокировка Android действует независимо от этой настройки.',
+            ],
+            child: _RoutingToggleRow(
+              key: const ValueKey('rules-kill-switch'),
+              title: 'Kill Switch',
+              subtitle: _draftPreferences.killSwitch
+                  ? 'При обрыве VPN приостановим доступ в интернет до восстановления связи или отключения VPN.'
+                  : 'При обрыве VPN приложения смогут выйти в интернет напрямую.',
+              value: _draftPreferences.killSwitch,
+              onChanged: (value) => _stage(_draftPreferences.copyWith(killSwitch: value)),
+            ),
+          ),
         if (target == null) ...[
           if (widget.hostPlatform == HostPlatform.android || widget.hostPlatform == HostPlatform.windows)
             _LocalDpiCard(preferences: _draftPreferences, onChanged: _stage,
@@ -331,6 +351,7 @@ bool _sameRoutingPreferences(
     left.customDnsUrl == right.customDnsUrl &&
     left.smartDnsProviderId == right.smartDnsProviderId &&
     left.connectionHelper == right.connectionHelper &&
+    left.killSwitch == right.killSwitch &&
     left.localDpiEnabled == right.localDpiEnabled &&
     left.allowLan == right.allowLan &&
     listEquals(left.lanSubnets, right.lanSubnets) &&
