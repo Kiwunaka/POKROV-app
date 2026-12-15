@@ -4695,13 +4695,14 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onHelp: _showSupportHub,
             onRepair: () => _openProtectionCenter(startRepair: true),
             firstTrial: _firstTrialConnection,
-            trialReminder: _trialReminder() ?? (_clientCare != null &&
+            trialReminder: _clientCare != null &&
                     connectionPresentation.isVerified &&
                     !_accountSessionChanging &&
                     !_accountSessionCoordinator.loginRecoveryRequired &&
                     _selectedIndex == SeedTab.protection.index
-                ? _DiscoveryQuestion(key: ValueKey(_accountUiRevision), care: _clientCare!)
-                : null),
+                ? DiscoveryQuestion(key: ValueKey(_accountUiRevision), care: _clientCare!,
+                    trialReminder: _trialReminder())
+                : _trialReminder(),
             appContext: widget.appContext,
             freeProfileAccess: _accountSessionCoordinator.freeProfileAccessForDisplay,
             loginRecoveryRequired: _accountSessionCoordinator.loginRecoveryRequired,

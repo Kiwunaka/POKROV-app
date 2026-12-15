@@ -9,6 +9,15 @@ class _Preferences implements ClientCare {
   final Map<String, Object?> options;
   final updates = <Map<String, Object?>>[];
   int permissionRequests = 0;
+  final choices = <String>[];
+
+  @override
+  Future<String> discovery(String choice) async {
+    choices.add(choice);
+    if (choice == 'claim') return choices.length == 1 ? 'show' : 'closed';
+    if (choices.length == 2) throw StateError('offline');
+    return 'closed';
+  }
 
   @override
   HostPlatform get platform => HostPlatform.android;
@@ -37,6 +46,39 @@ class _Preferences implements ClientCare {
 }
 
 void main() {
+  testWidgets(
+      'a late trial reminder keeps the discovery claim and skip can be retried',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final service = _Preferences({});
+    const heading = 'Откуда вы узнали о POKROV?';
+    Future<void> draw(Widget? reminder) async {
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+        body: DiscoveryQuestion(care: service, trialReminder: reminder),
+      )));
+    }
+
+    await draw(null);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text(heading), findsOneWidget);
+    await draw(const Text('Напомнить за сутки'));
+    expect(find.text('Напомнить за сутки'), findsOneWidget);
+    await draw(null);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text(heading), findsOneWidget);
+    expect(service.choices, ['claim']);
+    await tester.tap(find.text('Пропустить'));
+    await tester.pump();
+    expect(find.textContaining('Не удалось сохранить пропуск'), findsOneWidget);
+    await tester.tap(find.text('Пропустить'));
+    await tester.pump();
+    expect(find.text(heading), findsNothing);
+    expect(service.choices, ['claim', 'skip', 'skip']);
+  });
+
   const offers = 'Бонусные предложения';
   const survey = 'Опросы о POKROV';
 

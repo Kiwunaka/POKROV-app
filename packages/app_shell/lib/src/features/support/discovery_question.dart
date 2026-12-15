@@ -1,14 +1,15 @@
 part of pokrov_app_shell;
 
-class _DiscoveryQuestion extends StatefulWidget {
-  const _DiscoveryQuestion({super.key, required this.care});
+class DiscoveryQuestion extends StatefulWidget {
+  const DiscoveryQuestion({super.key, required this.care, this.trialReminder});
   final ClientCare care;
+  final Widget? trialReminder;
 
   @override
-  State<_DiscoveryQuestion> createState() => _DiscoveryQuestionState();
+  State<DiscoveryQuestion> createState() => _DiscoveryQuestionState();
 }
 
-class _DiscoveryQuestionState extends State<_DiscoveryQuestion> {
+class _DiscoveryQuestionState extends State<DiscoveryQuestion> {
   static const _choices = {
     'ai': 'ChatGPT, DeepSeek или другой ИИ',
     'search': 'Поисковик',
@@ -21,42 +22,66 @@ class _DiscoveryQuestionState extends State<_DiscoveryQuestion> {
 
   bool _visible = false;
   bool _busy = false;
-  bool _failed = false;
+  String? _error;
+  Timer? _timer;
+  bool _claiming = false;
+  bool _claimed = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_claim());
+    _schedule();
   }
 
-  Future<void> _claim() async {
-    // The local connection can be ready before the server observes traffic.
-    for (final delay in const [2, 8, 20, 30]) {
-      await Future<void>.delayed(Duration(seconds: delay));
-      if (!mounted) return;
+  @override
+  void didUpdateWidget(DiscoveryQuestion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.trialReminder != null) {
+      _timer?.cancel();
+    } else if (oldWidget.trialReminder != null) {
+      _schedule();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _schedule([int attempt = 0]) {
+    // The server can observe traffic later than the local VPN status.
+    const waits = [2, 8, 20, 30];
+    if (_claimed ||
+        _claiming ||
+        widget.trialReminder != null ||
+        attempt >= waits.length) return;
+    _timer = Timer(Duration(seconds: waits[attempt]), () async {
       if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
           ModalRoute.of(context)?.isCurrent == false) {
-        continue;
+        _schedule(attempt + 1);
+        return;
       }
+      _claiming = true;
       try {
         final state = await widget.care.discovery('claim');
         if (!mounted) return;
-        if (state == 'waiting') continue;
+        _claimed = state == 'show' || state == 'closed';
         if (state == 'show') setState(() => _visible = true);
-        return;
       } catch (_) {
-        // This optional question must never interfere with a working tunnel.
-        return;
+        // The optional survey must not interrupt a working connection.
+      } finally {
+        _claiming = false;
       }
-    }
+      if (mounted) _schedule(attempt + 1);
+    });
   }
 
   Future<void> _answer(String choice) async {
     if (_busy) return;
     setState(() {
       _busy = true;
-      _failed = false;
-      if (choice == 'skip') _visible = false;
+      _error = null;
     });
     try {
       await widget.care.discovery(choice);
@@ -64,7 +89,9 @@ class _DiscoveryQuestionState extends State<_DiscoveryQuestion> {
     } catch (_) {
       if (mounted) {
         setState(() {
-          _failed = true;
+          _error = choice == 'skip'
+              ? 'Не удалось сохранить пропуск. Нажмите «Пропустить» ещё раз.'
+              : 'Ответ не сохранился. Повторите выбор или пропустите вопрос.';
           _busy = false;
         });
       }
@@ -73,6 +100,7 @@ class _DiscoveryQuestionState extends State<_DiscoveryQuestion> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.trialReminder case final reminder?) return reminder;
     if (!_visible) return const SizedBox.shrink();
     return Card(
       elevation: 0,
@@ -95,9 +123,7 @@ class _DiscoveryQuestionState extends State<_DiscoveryQuestion> {
                 child: const Text('Пропустить'),
               ),
             ]),
-            if (_failed)
-              const Text(
-                  'Ответ не сохранился. Повторите выбор или пропустите вопрос.'),
+            if (_error case final message?) Text(message),
           ],
         ),
       ),
