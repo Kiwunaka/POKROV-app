@@ -4290,6 +4290,7 @@ void main() {
     const id = 'abcdefghijklmnopqrstuvwxyz123456';
     const settings = {'theme': 'dark', 'apps': ['com.example.maps']};
     String? targetKey, envelope;
+    var transferNotices = false;
     var acknowledged = false;
     var disconnectBeforeAck = false;
     const pair = {
@@ -4310,6 +4311,7 @@ void main() {
             'phone_code': 'ABCD-2345', 'check_code': '1234', 'expires_in': 300};
         case 'decide':
           envelope = body['settings_box'];
+          transferNotices = body['transfer_notices'] == true;
           response = {'status': 'approved'};
         case 'poll':
           response = body['operation'] == 'cancel' ? {'status': 'cancelled'}
@@ -4317,7 +4319,7 @@ void main() {
         case 'accept':
           if (disconnectBeforeAck) request.response.statusCode = HttpStatus.serviceUnavailable;
           acknowledged = request.headers.value(HttpHeaders.authorizationHeader) == 'Bearer qa-access';
-          response = {'status': 'completed'};
+          response = {'status': 'completed', 'transfer_notices': transferNotices};
         default:
           request.response.statusCode = 404;
           response = {};
@@ -4341,12 +4343,13 @@ void main() {
       'purpose': 'transfer', 'review': 'fixture', 'target_key': targetKey,
       'devices': [{'replace': 'selection', 'is_current': true}],
     });
-    await sender.replaceDevice(id, view, view.replacements.single, settings: settings);
+    await sender.replaceDevice(id, view, view.replacements.single, settings: settings, transferNotices: true);
     expect(utf8.decode(base64Url.decode(envelope!), allowMalformed: true), isNot(contains('com.example.maps')));
     expect(acknowledged, isFalse);
     expect((await receiver.receive(ticket))?.ok, isTrue);
     expect(acknowledged, isTrue);
     expect(ticket.settings, settings);
+    expect(ticket.remindersTransferred, isTrue);
 
     disconnectBeforeAck = true;
     final otherPhone = DeviceLinkClient(app('abort'), HostPlatform.android);

@@ -106,6 +106,7 @@ class _QrActions extends _PairingActions implements DeviceLinkClient, AppFirstCl
       if (purpose == 'transfer') 'phone_code': 'ABCD-2345',
     });
     if (purpose == 'transfer') {
+      ticket.remindersTransferred = true;
       ticket.settings = {
         'theme': 'dark', 'interface': 'simple', 'tiles': ['devices', 'help'],
         'mode': 'selectedApps', 'apps': ['com.example.missing'], 'autoWhitelist': false, 'bypass': false,
@@ -546,7 +547,14 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('new Android keeps subscription when the settings preview is skipped', (tester) async {
+  testWidgets('new Android keeps access when transferred reminders and settings are skipped', (tester) async {
+    const notices = MethodChannel('space.pokrov/client_notices');
+    messenger.setMockMethodCallHandler(notices, (call) async {
+      nativeCalls.add(call.method);
+      if (call.method == 'status') return {'available': true, 'enabled': false};
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(notices, null));
     final service = _QrActions();
     final store = _MemoryFirstLaunchStore();
     tester.view.physicalSize = const Size(360, 720);
@@ -567,6 +575,10 @@ void main() {
     service.approved = true;
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
+    expect(find.text('Получать напоминания на этом телефоне?'), findsOneWidget);
+    await tester.tap(find.text('Позже'));
+    await tester.pumpAndSettle();
+    expect(nativeCalls, isNot(contains('enable')));
     expect(find.text('Доступ перенесён'), findsOneWidget);
     expect(find.textContaining('Совпадений нет'), findsOneWidget);
     final skip = find.text('Пропустить настройки');

@@ -51,6 +51,7 @@ class DeviceLinkTicket {
   DevicePairingClaimResult? _accepted;
   Map<String, dynamic>? settings;
   bool settingsUnavailable = false;
+  bool remindersTransferred = false;
 
   factory DeviceLinkTicket.fromJson(Map<String, dynamic> data) {
     final id = _clientText(data['request_id']);
@@ -347,6 +348,7 @@ class DeviceLinkClient {
     if (response['status'] != 'completed') {
       throw const BootstrapFailure('Перенос отменён. Попробуй ещё раз.', code: 'request_closed');
     }
+    ticket.remindersTransferred = response['transfer_notices'] == true;
     return ticket._accepted!;
   }
 

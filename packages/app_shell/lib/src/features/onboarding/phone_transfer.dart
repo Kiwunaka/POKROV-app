@@ -95,13 +95,17 @@ extension _PhoneTransfer on _PokrovSeedShellState {
     );
     if (!mounted || ticket == null) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
+    final revision = _accountUiRevision;
+    if (ticket.remindersTransferred) {
+      await _confirmTransferredReminders();
+      if (!mounted || revision != _accountUiRevision) return;
+    }
     if (ticket.settingsUnavailable) {
       showPokrovSnack(
           context, 'Доступ перенесён. Настройки прочитать не удалось. На этом телефоне они не изменились.');
     }
     final settings = ticket.settings;
     if (settings == null) return;
-    final revision = _accountUiRevision;
     final installed = await _loadAndroidInstalledAppCandidates();
     if (!mounted || revision != _accountUiRevision) return;
     final previous = _clientExperience;

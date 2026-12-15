@@ -78,6 +78,37 @@ extension _ReminderActions on _PokrovSeedShellState {
     return mounted && owner == _accountUiRevision && _pushRegistration != null && !_canEnablePush;
   }
 
+  Future<void> _confirmTransferredReminders() async {
+    final owner = _accountUiRevision;
+    bool current() => mounted && owner == _accountUiRevision;
+    try {
+      final status = await _PokrovSeedShellState._pushChannel.invokeMapMethod<String, Object?>('status');
+      if (!mounted || owner != _accountUiRevision) return;
+      if (status?['available'] == true) {
+        if (status?['enabled'] == true) return;
+        final allow = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('Получать напоминания на этом телефоне?'),
+            content: const Text('Ты перенёс напоминания со старого телефона. Разреши уведомления в Android. '
+                'Без разрешения сможем напомнить только по выбранному резервному каналу.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Позже')),
+              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Разрешить')),
+            ],
+          ),
+        );
+        if (!current() || allow != true) return;
+        if (await _prepareReminderDevice()) return;
+      }
+    } on Exception {
+      // Push setup must not block importing the rest of the phone settings.
+    }
+    if (current()) {
+      showPokrovSnack(context, 'Доступ перенесён. Доставку уведомлений пока не удалось подтвердить. Проверь «Напоминания».');
+    }
+  }
+
   Future<bool> _requestTrialReminder() async {
     final care = _clientCare;
     final owner = _accountUiRevision;
@@ -193,6 +224,16 @@ class _ReminderPreferencesState extends State<ReminderPreferencesPage> {
     _load();
   }
 
+  void _showPreferences(ClientReminders data) {
+    _data = data;
+    _selected = {...data.selected};
+    _primary = data.availablePrimary;
+    _backup = data.availableBackup;
+    _device = data.devices.containsKey(data.device) ? data.device : '';
+    _useHere = _device.isNotEmpty && _device == data.thisDevice;
+    _country = data.country;
+  }
+
   Future<void> _load() async {
     setState(() {
       _busy = true;
@@ -202,16 +243,8 @@ class _ReminderPreferencesState extends State<ReminderPreferencesPage> {
       final data = await widget.care.reminders();
       if (!mounted || !widget.current()) return;
       setState(() {
-        _data = data;
-        _selected = {
-          ...data.selected,
-          if (widget.trial) ...['enabled', 'trial']
-        };
-        _primary = data.availablePrimary;
-        _backup = data.availableBackup;
-        _device = data.devices.containsKey(data.device) ? data.device : '';
-        _useHere = _device.isNotEmpty && _device == data.thisDevice;
-        _country = data.country;
+        _showPreferences(data);
+        if (widget.trial) _selected.addAll(['enabled', 'trial']);
       });
     } catch (_) {
       if (mounted) setState(() => _error = 'Не удалось получить настройки. Проверь связь.');
@@ -283,16 +316,20 @@ class _ReminderPreferencesState extends State<ReminderPreferencesPage> {
           changes['timezone'] = _localReminderZone();
         }
       }
-      final result = changes.isEmpty ? data : await widget.care.reminders(changes);
+      final retry = enabled && changes.isEmpty && !data.deliverable;
+      final result = changes.isEmpty && !retry ? data : await widget.care.reminders(retry ? null : changes);
       if (!mounted || !widget.current()) return;
-      if (needsDelivery && !result.deliverable) {
-        setState(() => _error = 'Доставку пока не удалось подтвердить. Выбери другой канал.');
+      if ((needsDelivery || retry) && result.selected.contains('enabled') && !result.deliverable) {
+        setState(() {
+          _showPreferences(result);
+          _error = 'Настройки сохранены. Доставку пока не удалось подтвердить. Выбери другой канал или повтори.';
+        });
         return;
       }
       final time = result.confirmedTime;
       showPokrovSnack(
           context,
-          !enabled
+          !result.selected.contains('enabled')
               ? 'Напоминания выключены во всех каналах.'
               : time != null
                   ? 'Напоминание запланировано на ${_reminderTime(time)}.'

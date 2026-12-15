@@ -231,6 +231,10 @@ class _ReturnOfferPageState extends State<_ReturnOfferPage> {
                         : 'Доступ до ${_reminderTime(offer.endsAt!)}.'
                     : 'Ответь на один вопрос и получи ещё 3 дня. Оплата не нужна.',
                 style: const TextStyle(color: Colors.white, height: 1.4, fontSize: 16)),
+            if (!active && offer.extra.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(offer.extra, style: const TextStyle(color: Colors.white, height: 1.4)),
+            ],
             if (!active && offer.deadline != null) ...[
               const SizedBox(height: 12),
               Text('Забери до ${_reminderTime(offer.deadline!)}.',

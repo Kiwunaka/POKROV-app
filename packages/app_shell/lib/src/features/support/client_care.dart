@@ -50,6 +50,7 @@ class ClientReminders {
 class ClientReturnOffer {
   ClientReturnOffer.fromJson(Map<String, dynamic> data)
       : available = _clientBool(data['available']),
+        extra = _clientText(data['extra']),
         activated = DateTime.tryParse(_clientText(data['activated_at'])) != null,
         days = int.tryParse(_clientText(data['days'])) ?? 0,
         deadline = DateTime.tryParse(_clientText(data['deadline']))?.toLocal(),
@@ -64,6 +65,7 @@ class ClientReturnOffer {
         help = _clientBool(data['help']);
 
   final bool available;
+  final String extra;
   final bool activated;
   final int days;
   final DateTime? deadline;

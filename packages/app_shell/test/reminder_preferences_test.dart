@@ -117,4 +117,25 @@ void main() {
     expect(client.updates.last, {'offers': false});
     expect(client.permissionRequests, 0);
   });
+
+  testWidgets('an unconfirmed channel does not prevent revoking saved consent', (tester) async {
+    final client = _Preferences({'enabled': false, 'trial': false, 'deliverable': false});
+    await open(tester, client);
+    await tap(tester, 'Получать напоминания');
+    await tester.drag(find.byType(ListView), const Offset(0, -1800));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Пора продлить подписку');
+    await tap(tester, 'Сохранить');
+    expect(client.updates.single['enabled'], isTrue);
+    expect(client.updates.single['renewal'], isTrue);
+    client.options.addAll(client.updates.single);
+    await tap(tester, 'Сохранить');
+    expect(find.textContaining('Доставку пока не удалось подтвердить'), findsOneWidget);
+    expect(client.updates, hasLength(1));
+    await tester.drag(find.byType(ListView), const Offset(0, 1800));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Получать напоминания');
+    await tap(tester, 'Сохранить');
+    expect(client.updates.last, {'enabled': false});
+  });
 }
