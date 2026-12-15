@@ -2113,6 +2113,38 @@ RuntimeResult RuntimeHost::RevokeSmartAccessPolicy(const std::string& body) {
   return {Status::kOk, result == 1 ? "revoked=1" : "revoked=0"};
 }
 
+RecoveryUpdate RefreshRecoveryRoutes(const RecoveryAccess& access, const std::string& base,
+    std::uint64_t now, const CheckInterruption& interrupted,
+    const std::function<RecoveryResponse(bool)>& fetch) {
+  ParsedProfileBundle bundle;
+  if (base.size() < 4 || !ParseProfilePayload(base.substr(2), &bundle)) return {};
+  const auto prefix = base.substr(0, base.size() - bundle.profile.size());
+  for (const bool backup : {false, true}) {
+    if (interrupted() != OperationInterruption::kNone) return {};
+    const auto response = fetch(backup);
+    if (interrupted() != OperationInterruption::kNone) return {};
+    if (response.status == 401 || response.status == 403)
+      return {{}, 30, response.denied};
+    if (response.status == 202 || response.status == 429) return {{}, response.retry_seconds, false};
+    if (response.status != 200) continue;
+    auto update = ReadRecoveryUpdate(access, bundle.profile, response.body, now);
+    if (update.denied || update.retry_seconds) return update;
+    std::size_t total = 0;
+    for (auto& row : update.routes) {
+      row.body.insert(0, prefix);
+      total += row.body.size();
+      if (row.body.size() > kMaxProfileBodySize || total > kMaxBodySize) {
+        row.body.clear();
+      }
+    }
+    auto& routes = update.routes;
+    routes.erase(std::remove_if(routes.begin(), routes.end(),
+        [](const auto& route) { return route.body.empty(); }), routes.end());
+    if (!routes.empty()) return update;
+  }
+  return {};
+}
+
 bool RuntimeHost::OwnsRecoveryProfile(const std::string& digest) const {
   return CanRecheckEgress() && transition_guard_ && profile_staged_ &&
       staged_profile_digest_ == digest && effective_profile_digest_ == digest &&

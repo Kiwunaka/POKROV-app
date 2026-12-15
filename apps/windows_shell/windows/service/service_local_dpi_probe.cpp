@@ -12,6 +12,8 @@
 #include "service_transition_guard.h"
 
 #include <array>
+#include <algorithm>
+#include <charconv>
 #include <climits>
 #include <cstring>
 #include <vector>
@@ -33,6 +35,57 @@ bool ConsumeWindowsLocalDpiTlsRecord(SECURITY_STATUS status, DWORD protocol,
   if (extra > pending->size()) return false;
   pending->erase(pending->begin(), pending->end() - extra);
   return true;
+}
+
+// Owned profile responses use HTTP/1.0, identity encoding and a known
+// length. Reject ambiguous framing and never follow a redirect with the grant.
+int ParseRecoveryResponse(const std::string& response, RecoveryResponse* reply) {
+  const auto end = response.find("\r\n\r\n");
+  if (end == std::string::npos) return response.size() > 16384 ? -1 : 0;
+  if (end > 16384 || end < 12 ||
+      (response.rfind("HTTP/1.1 ", 0) != 0 && response.rfind("HTTP/1.0 ", 0) != 0) ||
+      (response[12] != ' ' && response[12] != '\r')) return -1;
+  int status = 0;
+  const auto code = std::from_chars(response.data() + 9, response.data() + 12, status);
+  if (code.ptr != response.data() + 12 || status < 100 || status > 599) return -1;
+  std::size_t length = 0;
+  bool seen = false;
+  auto pos = response.find("\r\n") + 2;
+  while (pos < end) {
+    const auto next = response.find("\r\n", pos);
+    const auto colon = response.find(':', pos);
+    if (colon >= next) return -1;
+    auto key = response.substr(pos, colon - pos);
+    for (auto& ch : key) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    auto first = colon + 1;
+    while (first < next && (response[first] == ' ' || response[first] == '\t')) ++first;
+    const auto* start = response.data() + first;
+    const auto* last = response.data() + next;
+    if (key == "content-length" && status == 200) {
+      const auto number = std::from_chars(start, last, length);
+      if (seen || number.ec != std::errc{} || number.ptr != last || !length || length > 4 * 1024 * 1024)
+        return -1;
+      seen = true;
+    } else if (status == 200 && (key == "transfer-encoding" || key == "content-encoding")) {
+      return -1;
+    } else if (key == "retry-after") {
+      unsigned value = 0;
+      const auto number = std::from_chars(start, last, value);
+      if (number.ec == std::errc{} && number.ptr == last)
+        reply->retry_seconds = (std::min)(3600U, (std::max)(value, 1U));
+    } else if (key == "x-pokrov-error" && (status == 401 || status == 403)) {
+      const auto error = response.substr(first, next - first);
+      reply->denied = error == "runtime_profile_unavailable" || error == "active_access_required" ||
+          error == "device_revoked" || error == "device_credential_changed" || error == "account_unavailable";
+    }
+    pos = next + 2;
+  }
+  if (status == 200) {
+    if (!seen || response.size() > end + 4 + length) return -1;
+    if (response.size() < end + 4 + length) return 0;
+    reply->body = response.substr(end + 4);
+  }
+  return status;
 }
 
 namespace {
@@ -253,7 +306,7 @@ bool Handshake(Tls* tls, SOCKET socket, const std::wstring& host, std::vector<ch
 }
 
 int HttpStatus(Tls* tls, SOCKET socket, const std::wstring& host, const std::string& request, std::vector<char>* pending,
-               const CheckInterruption& interrupted, ULONGLONG deadline) {
+               const CheckInterruption& interrupted, ULONGLONG deadline, RecoveryResponse* reply) {
   SecPkgContext_ConnectionInfo connection{};
   if (::QueryContextAttributesW(&tls->context, SECPKG_ATTR_CONNECTION_INFO, &connection) != SEC_E_OK) return 0;
   SecPkgContext_StreamSizes sizes{};
@@ -280,12 +333,21 @@ int HttpStatus(Tls* tls, SOCKET socket, const std::wstring& host, const std::str
       if (!Receive(socket, pending, interrupted, deadline)) return false;
       continue;
     }
-    if (!ConsumeWindowsLocalDpiTlsRecord(status, connection.dwProtocol, incoming, pending, &response)) return 0;
+    std::string record;
+    if (!ConsumeWindowsLocalDpiTlsRecord(status, connection.dwProtocol, incoming, pending,
+                                        reply ? &record : &response)) return 0;
+    if (reply) response += record;
     // TLS 1.3 session tickets/key updates use Schannel's renegotiation signal.
     // Continue the same authenticated context and deadline; never resend HEAD.
     // TLS 1.2 renegotiation remains rejected by the record check above.
     if (status == SEC_I_RENEGOTIATE &&
         !Handshake(tls, socket, host, pending, interrupted, deadline)) return 0;
+    if (reply) {
+      const auto code = ParseRecoveryResponse(response, reply);
+      if (code < 0 || !Current(interrupted, deadline)) return 0;
+      if (code > 0) return code;
+      continue;
+    }
     if (response.find("\r\n\r\n") != std::string::npos) {
       const bool protocol = response.rfind("HTTP/1.1 ", 0) == 0 || response.rfind("HTTP/1.0 ", 0) == 0;
       if (!Current(interrupted, deadline) || !protocol || response.size() < 13 ||
@@ -299,7 +361,7 @@ int HttpStatus(Tls* tls, SOCKET socket, const std::wstring& host, const std::str
 std::string BoundHttpExchange(const std::string& control_host, const std::string& bind_interface,
                              const std::string& request, const CheckInterruption& interrupted,
                              ULONGLONG timeout_ms, bool local_dpi_control,
-                             bool standalone_permit, int* status) {
+                             bool standalone_permit, int* status, RecoveryResponse* reply = nullptr) {
   const auto host = Wide(control_host), alias = Wide(bind_interface);
   if (host.empty() || alias.empty()) return "local_dpi_control_invalid";
   const auto deadline = ::GetTickCount64() + timeout_ms;
@@ -329,7 +391,7 @@ std::string BoundHttpExchange(const std::string& control_host, const std::string
   Tls tls;
   std::vector<char> pending;
   if (!Handshake(&tls, socket.value, host, &pending, interrupted, deadline)) return "local_dpi_control_tls_failed";
-  *status = HttpStatus(&tls, socket.value, host, request, &pending, interrupted, deadline);
+  *status = HttpStatus(&tls, socket.value, host, request, &pending, interrupted, deadline, reply);
   return *status != 0 ? "" : "local_dpi_control_http_failed";
 }
 }  // namespace
@@ -345,6 +407,28 @@ std::string VerifyWindowsLocalDpiControlHost(const std::string& control_host,
       interrupted, timeout_ms, true, standalone_permit, &status);
   if (!failure.empty()) return failure;
   return status >= 200 && status < 300 ? "" : "local_dpi_control_http_failed";
+}
+
+RecoveryResponse FetchRecoveryProfile(const RecoveryAccess& access, bool backup,
+                                      const std::string& bind_interface, const CheckInterruption& interrupted) {
+  const std::string host = backup ? "app.pokrov.space" : "api.pokrov.space";
+  const auto release = [](const std::string& text) {
+    std::string value;
+    for (char c : text) if (c == '+') value += "%2B"; else value += c;
+    return value;
+  };
+  auto request = "GET /api/client/profile/managed?catalog_version=1&client_platform=windows"
+      "&whitelist_profile=none&candidate_material_limit=6&client_release=" + release(access.client_release) +
+      "&runtime_features=" + access.features;
+  if (!access.core_release.empty()) request += "&core_release=" + release(access.core_release);
+  if (!access.country.empty()) request += "&selected_country_code=" + access.country;
+  if (!access.node.empty()) request += "&selected_node_code=" + access.node;
+  request += " HTTP/1.0\r\nHost: " + host + "\r\nAuthorization: Bearer " + access.capability +
+      "\r\nX-POKROV-Access-Preparing: 1\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
+  RecoveryResponse reply;
+  if (!BoundHttpExchange(host, bind_interface, request, interrupted, 6500, false, false,
+                         &reply.status, &reply).empty()) return {};
+  return reply;
 }
 
 std::string ObserveWindowsNetworkContext(const NetworkObservationRequest& request,

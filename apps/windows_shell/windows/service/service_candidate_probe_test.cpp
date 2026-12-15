@@ -1,4 +1,5 @@
 #include "service_dispatcher.h"
+#include "service_local_dpi_json.h"
 #include "service_profile_identity.h"
 #include "service_boot_clock.h"
 #include "service_server.h"
@@ -8,6 +9,15 @@
 #include <iostream>
 #include <thread>
 
+namespace pokrov::service {
+class RuntimeDispatcherRetryTestAccess {
+ public:
+  static void SetFetch(RuntimeDispatcher& dispatcher, std::function<decltype(FetchRecoveryProfile)> fetch) {
+    std::lock_guard<std::mutex> execution(dispatcher.execution_lock_);
+    dispatcher.fetch_recovery_ = std::move(fetch);
+  }
+};
+}
 namespace {
 using namespace pokrov::service;
 int failures = 0;
@@ -45,7 +55,7 @@ class ProbeCore final : public CoreRuntime {
   std::string ProbeCandidate(const CandidateProbeRequest& request, const std::string& binding,
                               const CheckInterruption& interrupted) override {
     if (binding != "physical-fixture" || (request.config != "{\"outbounds\":[]}" &&
-        !(request.probe_id.rfind("recovery_", 0) == 0 && request.config == "{}"))) ++invalid;
+        !(request.probe_id.rfind("recovery_", 0) == 0 && (request.config == "{}" || request.config.find("192.0.2.2") != std::string::npos)))) ++invalid;
     ++active;
     ++entered;
     while (!release && interrupted() == OperationInterruption::kNone) ::Sleep(1);
@@ -104,6 +114,57 @@ class HealthProbe final : public RuntimeEgressProbe {
   std::atomic<bool> overlapped{false};
 };
 
+std::string RecoveryGrant(const std::string& digest) {
+  return digest + "\npkr_vpn1." + std::string(36, 'a') + "." + std::string(64, 'b') +
+      "\n4102444800000\nactive\nDE\n\n2.3.1\n1.2.4\nsingbox_vless_v1,singbox_tls_v1";
+}
+
+const std::string original_exit = R"({"dns":{"final":"local"},"route":{"final":"chosen"},"outbounds":[{"type":"vless","tag":"chosen","server":"192.0.2.1","server_port":443,"tls":{"enabled":true}}]})";
+const std::string fresh_response = R"({"access":{"access_state":"active","expiry_at":"2099-12-01T10:20:30.123456+00:00"},
+  "transport_catalog":{"candidates":[{"candidate_ref":"a","node_code":"de-a","country_code":"DE",
+  "protocol":"vless","transport":"tcp","protection":"tls"}]},"candidate_materials":[{"candidate_ref":"a",
+  "config_format":"singbox-json","config_payload":{"dns":{"final":"remote"},"route":{"final":"server"},
+  "outbounds":[{"type":"vless","tag":"server","server":"192.0.2.2","server_port":443,
+  "tls":{"enabled":true}}]}}]})";
+
+void TestRecoveryResponse() {
+  const auto base = "0\n" + original_exit;
+  const auto encoded = RecoveryGrant(ProfileDigest(base));
+  const auto access = DecodeRecoveryAccess(encoded);
+  Expect(access && !DecodeRecoveryAccess(encoded + "\r\n") && !DecodeRecoveryAccess(encoded + "&x=1"),
+         "service accepted a malformed grant");
+  if (!access) return;
+  RecoveryResponse reply;
+  const auto header = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(fresh_response.size()) + "\r\n\r\n";
+  Expect(ParseRecoveryResponse(header + fresh_response.substr(0, 100), &reply) == 0 &&
+         ParseRecoveryResponse(header + fresh_response, &reply) == 200 && reply.body == fresh_response &&
+         ParseRecoveryResponse(header + fresh_response + "x", &reply) < 0, "response length was not enforced");
+  auto grant = *access;
+  auto update = ReadRecoveryUpdate(grant, original_exit, reply.body, 1);
+  Expect(update.routes.size() == 1 && update.routes.front().body.find("192.0.2.2") != std::string::npos &&
+         update.routes.front().body.find("chosen") != std::string::npos &&
+         update.routes.front().body.find("local") != std::string::npos &&
+         update.routes.front().body.find("remote") == std::string::npos, "response changed local route policy");
+  grant.country = "ES";
+  Expect(ReadRecoveryUpdate(grant, original_exit, reply.body, 1).routes.empty(), "manual country changed");
+  auto insecure = fresh_response;
+  insecure.insert(insecure.find("\"enabled\""), "\"insecure\":true,");
+  Expect(ReadRecoveryUpdate(*access, original_exit, insecure, 1).routes.empty(), "insecure exit accepted");
+  int calls = 0;
+  bool current = true;
+  const auto check = [&] { return current ? OperationInterruption::kNone : OperationInterruption::kCancelled; };
+  const auto fetch = [&](bool) { ++calls; return reply; };
+  reply.status = ParseRecoveryResponse("HTTP/1.1 429 Rate\r\nRetry-After: 19\r\n\r\n", &reply);
+  Expect(RefreshRecoveryRoutes(*access, base, 1, check, fetch).retry_seconds == 19 && calls == 1,
+         "rate limit did not suspend backup");
+  reply.status = ParseRecoveryResponse("HTTP/1.1 401 Denied\r\nX-POKROV-Error: runtime_profile_unavailable\r\n\r\n", &reply);
+  Expect(RefreshRecoveryRoutes(*access, base, 1, check, fetch).denied && calls == 2,
+         "typed denial did not stop fallback");
+  reply.status = 200;
+  Expect(RefreshRecoveryRoutes(*access, base, 1, check,
+      [&](bool) { current = false; return reply; }).routes.empty(), "late response survived cancellation");
+}
+
 std::wstring RecoveryPipe(DWORD pid) {
   return std::wstring(kTestPipePrefix) + L"Recovery." + std::to_wstring(pid);
 }
@@ -119,7 +180,10 @@ int RunRecoveryClient(DWORD pid) {
   return 0;
 }
 
-void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, bool disconnect, bool retry = false) {
+enum class RecoveryCase { Switch, Stop, Retry, Refresh, Revoke };
+void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, RecoveryCase scenario) {
+  const bool retry = scenario == RecoveryCase::Retry;
+  const bool refresh = scenario == RecoveryCase::Refresh || scenario == RecoveryCase::Revoke;
   auto core = std::make_unique<ProbeCore>();
   auto* observed = core.get();
   auto probe = std::make_unique<HealthProbe>();
@@ -159,7 +223,7 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, bool d
     Frame frame{};
     frame.command = op;
     frame.body = body;
-    if (op == Command::kConfigureRecoveryProfiles) {
+    if (op == Command::kConfigureRecoveryProfiles || op == Command::kConfigureRecoveryAccess) {
       frame.kind = FrameKind::kRequest;
       frame.status = Status::kNone;
       frame.session_token[0] = 1;
@@ -171,7 +235,7 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, bool d
     }
     return dispatcher.Execute(frame, stop, ::GetTickCount64() + 3000, pipe);
   };
-  const std::string primary = "0\n{}";
+  const std::string primary = refresh ? "0\n" + original_exit : "0\n{}";
   const std::string reserve = "0\n{\"outbounds\":[]}";
   const auto row = [](const std::string& profile, std::string until = "4102444800000") {
     return "\n" + until + "\n" + std::to_string(profile.size()) + "\n" + profile;
@@ -183,21 +247,58 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, bool d
          call(Command::kConnect, ProfileDigest(primary)).status == Status::kOk, "recovery test did not connect");
   Expect(call(Command::kConfigureRecoveryProfiles, ProfileDigest(reserve) + row(reserve)).status != Status::kOk,
          "different profile owned recovery");
-  Expect(call(Command::kConfigureRecoveryProfiles, bundle).status == Status::kOk, "reserves not installed");
+  std::atomic<int> reads{0};
+  std::string expected = ProfileDigest(retry ? primary : reserve);
+  if (refresh) {
+    const auto grant = RecoveryGrant(ProfileDigest(primary));
+    const auto access = DecodeRecoveryAccess(grant);
+    if (!access) { Expect(false, "grant unavailable"); }
+    else {
+      auto update = ReadRecoveryUpdate(*access, original_exit, fresh_response, 1);
+      if (!update.routes.empty()) expected = ProfileDigest("0\n" + update.routes.front().body);
+    }
+    RuntimeDispatcherRetryTestAccess::SetFetch(dispatcher,
+        [&](const RecoveryAccess&, bool backup, const std::string& binding, const CheckInterruption&) {
+          ++reads;
+          if (binding != "physical-fixture") return RecoveryResponse{};
+          if (scenario == RecoveryCase::Revoke) return RecoveryResponse{401, 0, true, {}};
+          return backup ? RecoveryResponse{200, 0, false, fresh_response} : RecoveryResponse{};
+        });
+    Expect(call(Command::kConfigureRecoveryProfiles, ProfileDigest(primary) + row(primary, "1")).status == Status::kOk &&
+           call(Command::kConfigureRecoveryAccess, RecoveryGrant(ProfileDigest(reserve))).status != Status::kOk &&
+           call(Command::kConfigureRecoveryAccess, grant).status == Status::kOk, "grant did not bind to owner");
+  } else {
+    Expect(call(Command::kConfigureRecoveryProfiles, bundle).status == Status::kOk, "reserves not installed");
+  }
   health->mode = 2;
   Expect(wait_for([&] { return health->calls >= 3; }) && observed->entered == 0,
          "service raced the live foreground process");
   ::CloseHandle(pipe);
   Expect(::WaitForSingleObject(process.hProcess, 3000) == WAIT_OBJECT_0, "client did not terminate");
   ::CloseHandle(process.hProcess);
+  if (scenario == RecoveryCase::Revoke) {
+    Expect(wait_for([&] {
+      const auto status = call(Command::kStatus).body;
+      return status.find("staged_profile_digest=none") != std::string::npos &&
+             status.find("effective_profile_digest=none") != std::string::npos;
+    }) && reads == 1 && observed->entered == 0 && observed->stops == 1 && runtime.TransitionGuardArmed(),
+       "device denial reused a profile or released protection");
+    Expect(call(Command::kDisconnect).status == Status::kOk && !runtime.TransitionGuardArmed(),
+           "explicit disconnect after denial failed");
+    return;
+  }
   Expect(wait_for([&] { return observed->active == 1; }), "service did not probe after client exit");
-  if (disconnect) {
+  if (scenario == RecoveryCase::Stop) {
     Expect(call(Command::kDisconnect).status == Status::kOk && observed->active == 0 &&
            observed->starts == 1 && observed->stops == 1, "stop did not join recovery");
   } else {
-    ++revision;
-    Expect(wait_for([&] { return observed->entered >= 2; }) && observed->starts == 1 && observed->stops == 0,
-           "obsolete probe replaced the tunnel");
+    if (refresh) {
+      Expect(reads == 2, "backup API not used after failure");
+    } else {
+      ++revision;
+      Expect(wait_for([&] { return observed->entered >= 2; }) && observed->starts == 1 && observed->stops == 0,
+             "obsolete probe replaced the tunnel");
+    }
     if (retry) {
       observed->release = true;
       Expect(wait_for([&] { return observed->stops >= 2; }), "bad reserve start did not roll back");
@@ -209,7 +310,7 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, bool d
     observed->release = true;
     Expect(wait_for([&] {
       const auto body = call(Command::kStatus).body;
-      return body.find("effective_profile_digest=" + ProfileDigest(retry ? primary : reserve)) != std::string::npos &&
+      return body.find("effective_profile_digest=" + expected) != std::string::npos &&
              body.find("core_egress_validated=1") != std::string::npos;
     }), "replacement not verified");
     Expect(observed->starts == (retry ? 3 : 2) && observed->stops == (retry ? 2 : 1) &&
@@ -626,10 +727,13 @@ int main(int argc, char** argv) {
     Expect(command(Command::kDisconnect).status == Status::kOk, "test tunnel did not disconnect");
   }
   if (argc != 2 || std::string(argv[1]) != "--candidate-response") {
+    TestRecoveryResponse();
+    TestDetachedRecovery(root / "detached-refresh", stop, RecoveryCase::Refresh);
+    TestDetachedRecovery(root / "detached-revoke", stop, RecoveryCase::Revoke);
     TestPeriodicEgressSchedule();
-    TestDetachedRecovery(root / "detached", stop, false);
-    TestDetachedRecovery(root / "detached-stop", stop, true);
-    TestDetachedRecovery(root / "detached-retry", stop, false, true);
+    TestDetachedRecovery(root / "detached", stop, RecoveryCase::Switch);
+    TestDetachedRecovery(root / "detached-stop", stop, RecoveryCase::Stop);
+    TestDetachedRecovery(root / "detached-retry", stop, RecoveryCase::Retry);
     TestPeriodicEgressLifecycle(root / "periodic", stop);
     TestPeriodicEgressDeadlineRetainsTun(root / "periodic-deadline", stop);
     if (!egress_only) TestBoundSmartAccessStartupHandoff(root / "bound-smart", stop);

@@ -644,6 +644,11 @@ void main() {
       offset += length;
     }
     expect(offset, bytes.length);
+    await windows.configureRecoveryAccess(digest, grant);
+    final fields = (offers.last['grant'] as String).split('\n');
+    expect(fields.length, 9);
+    expect(fields.first, digest);
+    expect(fields[4], 'DE');
   });
 
   test('mobile lane forwards materialized runtime configs without re-parsing',

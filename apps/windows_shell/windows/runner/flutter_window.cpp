@@ -1082,10 +1082,13 @@ bool FlutterWindow::OnCreate() {
           snapshot_call(Command::kInitialize, "", expected_profile_digest_);
           return;
         }
-        if (call.method_name() == "runtimeEngine.configureRecoveryProfiles") {
-          const auto* body = StringArgument(MapArguments(call), "bundle");
+        if (call.method_name() == "runtimeEngine.configureRecoveryProfiles" ||
+            call.method_name() == "runtimeEngine.configureRecoveryAccess") {
+          const bool grant = call.method_name() == "runtimeEngine.configureRecoveryAccess";
+          const auto command = grant ? Command::kConfigureRecoveryAccess : Command::kConfigureRecoveryProfiles;
+          const auto* body = StringArgument(MapArguments(call), grant ? "grant" : "bundle");
           if (!body || body->size() > pokrov::service::kMaxBodySize ||
-              !QueueRuntime(Command::kConfigureRecoveryProfiles, *body, [reply](auto snapshot) {
+              !QueueRuntime(command, *body, [reply](auto snapshot) {
                 reply->Success(flutter::EncodableValue(snapshot.command_accepted));
               })) reply->Success(flutter::EncodableValue(false));
           return;

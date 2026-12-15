@@ -48,6 +48,15 @@ constexpr std::uint64_t kCapabilityProtectedHandoff = 1ULL << 22;
 constexpr std::uint64_t kCapabilityNetworkObservation = 1ULL << 23;
 constexpr std::uint64_t kCapabilityRecoveryProfiles = 1ULL << 24;
 
+constexpr std::uint64_t kCapabilityRecoveryAccess = 1ULL << 25;
+
+struct RecoveryAccess {
+  std::string digest, capability;
+  std::uint64_t until_ms;
+  std::string access_state, country, node, client_release, core_release, features;
+};
+std::optional<RecoveryAccess> DecodeRecoveryAccess(const std::string& body);
+
 struct RecoveryProfile {
   std::uint64_t until_ms;
   std::string body;
@@ -189,6 +198,7 @@ enum class Command : std::uint16_t {
   kConnectionSpeedTest = 33,
   kReadTunnelTraffic = 34,
   kConfigureRecoveryProfiles = 35,
+  kConfigureRecoveryAccess = 36,
 };
 
 bool IsConnectCommand(Command command);

@@ -5881,7 +5881,7 @@ class AppFirstRuntimeBootstrapper
       {required Set<RuntimeTransportFeature> features, required String? coreRelease,
       required String accessState, required bool Function() current}) async {
     final platform = inputs.hostPlatform;
-    if (platform != HostPlatform.android || transportManifestEnabled ||
+    if ((platform != HostPlatform.android && platform != HostPlatform.windows) || transportManifestEnabled ||
         invitationNetworkDeferred || _apiBaseUrls.any((base) =>
             !_ownedApiHosts.contains(Uri.parse(base).host) || !base.startsWith('https://'))) return null;
     final state = await _loadState(platform);

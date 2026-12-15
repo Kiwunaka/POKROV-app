@@ -12,6 +12,7 @@
 
 #include "service_runtime.h"
 #include "service_network_observer.h"
+#include "service_local_dpi_probe.h"
 
 namespace pokrov::service {
 
@@ -106,11 +107,17 @@ class RuntimeDispatcher {
   struct ExitRecovery {
     ~ExitRecovery() { if (client != nullptr) ::CloseHandle(client); }
     HANDLE client = nullptr;
+    DWORD client_pid = 0;
     RecoveryProfiles profiles;
+    std::optional<RecoveryAccess> access;
+    std::string base;
+    std::uint64_t owner_until = 0;
+    ULONGLONG next_read = 0;
     std::uint64_t installed_ms = 0;
     ULONGLONG installed_tick = 0;
     bool retry = false;
   };
+  std::function<decltype(FetchRecoveryProfile)> fetch_recovery_ = FetchRecoveryProfile;
   std::unique_ptr<ExitRecovery> exits_;  // execution_lock_ held
   void WaitForEgressRead(std::unique_lock<std::mutex>& execution, ULONGLONG deadline);
   void WaitForMaintenance(std::unique_lock<std::mutex>& state,

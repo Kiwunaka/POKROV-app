@@ -4232,8 +4232,16 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
   }
 
   Future<void> configureRecoveryAccess(String digest, RuntimeProfileGrant grant) async {
-    if (hostPlatform != HostPlatform.android || _stagedRequiresBoundConnect ||
-        digest != _acknowledgedProfileDigest || !grant.until.isAfter(DateTime.now().toUtc())) return;
+    if (_stagedRequiresBoundConnect || digest != _acknowledgedProfileDigest ||
+        !grant.until.isAfter(DateTime.now().toUtc())) return;
+    if (hostPlatform == HostPlatform.windows) {
+      final fields = [digest, grant.capability, grant.until.millisecondsSinceEpoch.toString(),
+          grant.accessState, grant.country, grant.node, grant.clientRelease, grant.coreRelease, grant.features];
+      if (fields.any((field) => field.contains('\n'))) return;
+      await _runtimeChannel.invokeMethod<bool>('runtimeEngine.configureRecoveryAccess', {'grant': fields.join('\n')});
+      return;
+    }
+    if (hostPlatform != HostPlatform.android) return;
     await _runtimeChannel.invokeMethod<bool>('runtimeEngine.configureRecoveryAccess', {
       'digest': digest, 'capability': grant.capability, 'until': grant.until.millisecondsSinceEpoch,
       'accessState': grant.accessState, 'country': grant.country, 'node': grant.node,

@@ -6093,8 +6093,7 @@ class ConnectionManager extends ChangeNotifier {
         await (engine as RuntimeRecoveryProfiles).configureRecoveryProfiles(
             digest, profiles, primary.recoveryUntil);
       }
-      if (current() && _appContext.hostPlatform == HostPlatform.android &&
-          cache is AppFirstRuntimeBootstrapper && engine is MobileArtifactRuntimeEngine) {
+      if (current() && cache is AppFirstRuntimeBootstrapper && engine is MobileArtifactRuntimeEngine) {
         final grant = await cache.requestRecoveryGrant(inputs, features: snapshot.availableTransportFeatures,
             coreRelease: snapshot.coreVersion, accessState: primary.freeProfileAccess!.accessState, current: current);
         if (current() && grant != null) await engine.configureRecoveryAccess(digest, grant);

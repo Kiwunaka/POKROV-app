@@ -274,7 +274,7 @@ ExchangeResult Exchange(Command command, const std::string& body,
           kCapabilityProfileIdentity | kCapabilityCancellation | kCapabilitySanitizedDiagnostic |
           kCapabilityRoutingCatalogWindow | kCapabilitySmartAccessLease | kCapabilityRoutingCatalogControl |
           kCapabilitySmartAccessPolicyControl | kCapabilityRoutingCatalogServiceControl | kCapabilitySmartAccessRenewal |
-          kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles,
+          kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles | kCapabilityRecoveryAccess,
       "",
   };
   if (!WriteFrame(pipe, hello, ::GetTickCount64() + 3000, control)) {
@@ -312,7 +312,9 @@ ExchangeResult Exchange(Command command, const std::string& body,
     ::CloseHandle(pipe);
     return result;
   }
-  if ((command == Command::kConfigureRecoveryProfiles &&
+  if ((command == Command::kConfigureRecoveryAccess &&
+       (hello_response->capabilities & kCapabilityRecoveryAccess) == 0) ||
+      (command == Command::kConfigureRecoveryProfiles &&
        (hello_response->capabilities & kCapabilityRecoveryProfiles) == 0) ||
       (command == Command::kObserveNetworkContext &&
        (hello_response->capabilities & kCapabilityNetworkObservation) == 0) ||
@@ -998,7 +1000,7 @@ ServiceRuntimeSnapshot InvokeService(Command command, const std::string& body,
       return result;
     }
   }
-  if (command == Command::kConfigureRecoveryProfiles) {
+  if (command == Command::kConfigureRecoveryProfiles || command == Command::kConfigureRecoveryAccess) {
     result.command_accepted = result.command_accepted && exchange.response->body == "accepted";
     return result;
   }

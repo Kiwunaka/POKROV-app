@@ -175,6 +175,7 @@ bool IsKnownCommand(Command command) {
     case Command::kProbeCandidate:
     case Command::kCancelCandidateProbe:
     case Command::kReplaceManagedProfile:
+    case Command::kConfigureRecoveryAccess:
     case Command::kConfigureRecoveryProfiles:
     case Command::kObserveNetworkContext:
     case Command::kConnectionSpeedTest:
@@ -221,6 +222,8 @@ bool IsValidFrame(const Frame& frame) {
              frame.deadline_unix_ms != 0 && frame.capabilities == 0 &&
              (frame.command == Command::kConfigureBoundSmartAccessRuntimeControl
                   ? IsBoundSmartAccessRuntimeControl(frame.body)
+                  : frame.command == Command::kConfigureRecoveryAccess
+                  ? DecodeRecoveryAccess(frame.body).has_value()
                   : frame.command == Command::kConfigureRecoveryProfiles
                   ? DecodeRecoveryProfiles(frame.body).has_value()
                   : frame.command == Command::kObserveNetworkContext
@@ -285,6 +288,37 @@ std::optional<FrameKind> DecodeKind(std::uint16_t raw_kind) {
 }
 
 }  // namespace
+
+std::optional<RecoveryAccess> DecodeRecoveryAccess(const std::string& body) {
+  if (body.size() > 1536) return std::nullopt;
+  std::array<std::string, 9> fields;
+  std::size_t offset = 0;
+  for (auto& field : fields) {
+    auto end = body.find('\n', offset);
+    if ((end == std::string::npos) != (&field == &fields.back())) return std::nullopt;
+    field = body.substr(offset, end - offset);
+    offset = end + 1;
+  }
+  const auto& [digest, token, until, state, country, node, client, core, features] = fields;
+  if (!IsProfileDigest(digest) || token.size() != 110 || token.compare(0, 9, "pkr_vpn1.") != 0 ||
+      token[45] != '.' || token.substr(9, 36).find_first_not_of("0123456789abcdef-") != std::string::npos ||
+      !IsProfileDigest(token.substr(46))) return std::nullopt;
+  std::uint64_t expiry = 0;
+  const auto parsed = std::from_chars(until.data(), until.data() + until.size(), expiry);
+  if (parsed.ec != std::errc{} || parsed.ptr != until.data() + until.size() || !expiry) return std::nullopt;
+  const auto valid = [](const std::string& value, const char* extra) {
+    return std::all_of(value.begin(), value.end(), [&](char c) {
+      return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+             (c != 0 && std::strchr(extra, c) != nullptr);
+    });
+  };
+  if (state.empty() || !valid(state, "_") || state == "expired_or_blocked" ||
+      (!country.empty() && (country.size() != 2 || country.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos)) ||
+      node.size() > 64 || !valid(node, "-_") || client.empty() || client.size() > 64 ||
+      !valid(client, ".+-") || core.size() > 64 || !valid(core, ".+-") ||
+      features.empty() || features.size() > 1024 || !valid(features, "_,")) return std::nullopt;
+  return RecoveryAccess{digest, token, expiry, state, country, node, client, core, features};
+}
 
 std::optional<RecoveryProfiles> DecodeRecoveryProfiles(const std::string& body) {
   if (body.size() > kMaxBodySize || body.size() < 64 || !IsProfileDigest(body.substr(0, 64)))

@@ -305,6 +305,161 @@ bool IsWindowsFirstProviderQaRuntimeControl(const std::string& config) {
       String(worker.Get(), L"capability").rfind("saqa1.", 0) == 0;
 }
 
+namespace {
+bool HasField(IJsonObject* object, const wchar_t* key) {
+  HString name;
+  ComPtr<IJsonValue> value;
+  return object && name.Set(key) && SUCCEEDED(object->GetNamedValue(name.value, value.GetAddressOf()));
+}
+
+bool Enabled(IJsonObject* object, const wchar_t* key, bool expected = true) {
+  HString name;
+  boolean value = false;
+  return object && name.Set(key) && SUCCEEDED(object->GetNamedBoolean(name.value, &value)) &&
+         static_cast<bool>(value) == expected;
+}
+
+bool ProtectedPeer(IJsonObject* row) {
+  const auto type = String(row, L"type");
+  if ((type != "vless" && type != "hysteria2") || HasField(row, L"pokrov_room") || IsBitrixRelay(row)) return false;
+  const auto tls = Object(row, L"tls");
+  HString port;
+  double value = 0;
+  return Enabled(tls.Get(), L"enabled") &&
+      (!HasField(tls.Get(), L"insecure") || Enabled(tls.Get(), L"insecure", false)) &&
+      !String(row, L"server").empty() && port.Set(L"server_port") &&
+      SUCCEEDED(row->GetNamedNumber(port.value, &value)) && value >= 1 && value <= 65535 && value == std::floor(value);
+}
+
+// A managed candidate contains one protected exit and possibly one bridge.
+// Keep the original exit tag so the app's DNS, process and route rules stay bound.
+struct ExitGraph {
+  ComPtr<JsonVector> rows;
+  ComPtr<IJsonObject> exit, bridge;
+  UINT32 exit_index = 0, bridge_index = 0;
+};
+
+bool ReadExitGraph(IJsonObject* config, ExitGraph* graph) {
+  if (!config || HasField(config, L"endpoints")) return false;
+  const auto array = Array(config, L"outbounds");
+  const auto rows = Rows(array.Get());
+  UINT32 count = 0;
+  if (!array || !Size(array.Get(), &count) || rows.size() != count ||
+      FAILED(array.As(&graph->rows))) return false;
+  std::set<std::string> tags, detours;
+  for (const auto& row : rows) {
+    const auto tag = String(row.Get(), L"tag");
+    if (tag.empty() || !tags.insert(tag).second) return false;
+    const auto detour = String(row.Get(), L"detour");
+    if (!detour.empty()) detours.insert(detour);
+  }
+  for (UINT32 i = 0; i < count; ++i) {
+    auto* row = rows[i].Get();
+    const auto type = String(row, L"type");
+    if (type == "selector" || type == "urltest" || type == "block" || type == "direct" || type == "dns") continue;
+    if (!ProtectedPeer(row)) return false;
+    if (detours.count(String(row, L"tag"))) {
+      if (graph->bridge || HasField(row, L"detour")) return false;
+      graph->bridge = rows[i];
+      graph->bridge_index = i;
+    } else {
+      if (graph->exit) return false;
+      graph->exit = rows[i];
+      graph->exit_index = i;
+    }
+  }
+  if (!graph->exit) return false;
+  const auto via = String(graph->exit.Get(), L"detour");
+  return graph->bridge ? via == String(graph->bridge.Get(), L"tag") : via.empty();
+}
+
+std::string UpdatedExit(const std::string& base, IJsonObject* source, IJsonObject* candidate) {
+  const auto config = ParseObject(base);
+  ExitGraph local, remote;
+  if (!ReadExitGraph(config.Get(), &local) || !ReadExitGraph(source, &remote)) return {};
+  const auto tls = Object(remote.exit.Get(), L"tls");
+  const bool reality = Enabled(Object(tls.Get(), L"reality").Get(), L"enabled");
+  if (String(remote.exit.Get(), L"type") != String(candidate, L"protocol") ||
+      String(candidate, L"protection") != (reality ? "reality" : "tls")) return {};
+  HString name;
+  ComPtr<IJsonValue> tag, replacement;
+  ComPtr<JsonMap> fields;
+  boolean replaced = false;
+  if (!name.Set(L"tag") || FAILED(local.exit->GetNamedValue(name.value, tag.GetAddressOf())) ||
+      FAILED(remote.exit.As(&fields)) || FAILED(fields->Insert(name.value, tag.Get(), &replaced)) ||
+      FAILED(remote.exit.As(&replacement)) || FAILED(local.rows->SetAt(local.exit_index, replacement.Get()))) return {};
+  if (local.bridge && FAILED(local.rows->RemoveAt(local.bridge_index))) return {};
+  if (remote.bridge) {
+    const auto bridge = String(remote.bridge.Get(), L"tag");
+    if (Tagged(Rows(Array(config.Get(), L"outbounds").Get()), bridge)) return {};
+    ComPtr<IJsonValue> value;
+    if (FAILED(remote.bridge.As(&value)) || FAILED(local.rows->Append(value.Get()))) return {};
+  }
+  return Encode(config.Get());
+}
+
+std::uint64_t ProfileExpiry(IJsonObject* access, std::uint64_t ceiling) {
+  HString key;
+  ComPtr<IJsonValue> value;
+  JsonValueType type{};
+  if (!key.Set(L"expiry_at") || FAILED(access->GetNamedValue(key.value, value.GetAddressOf())) ||
+      FAILED(value->get_ValueType(&type))) return 0;
+  if (type == JsonValueType_Null) return ceiling;
+  auto stamp = String(access, L"expiry_at");
+  if (stamp.size() >= 6 && stamp.compare(stamp.size() - 6, 6, "+00:00") == 0) stamp.resize(stamp.size() - 6);
+  else if (!stamp.empty() && stamp.back() == 'Z') stamp.pop_back();
+  if (stamp.size() > 19 && stamp[19] == '.' && stamp.size() > 20 &&
+      stamp.find_first_not_of("0123456789", 20) == std::string::npos) stamp.resize(19);
+  const auto ticks = Expiry(stamp + "Z");
+  constexpr std::uint64_t epoch = 116444736000000000ULL;
+  return ticks > epoch ? (std::min)(ceiling, (ticks - epoch) / 10000) : 0;
+}
+}  // namespace
+
+RecoveryUpdate ReadRecoveryUpdate(const RecoveryAccess& grant, const std::string& base,
+                                  const std::string& response, std::uint64_t now) {
+  JsonApartment apartment;
+  if (!apartment.Ready() || now >= grant.until_ms) return {};
+  const auto root = ParseObject(response);
+  if (!root) return {};
+  const auto access = Object(root.Get(), L"access");
+  if (!access) return {};
+  const auto state = String(access.Get(), L"access_state");
+  if (state == "expired_or_blocked") return {{}, 0, true};
+  if (state != grant.access_state) return {{}, 30, false};
+  const auto until = ProfileExpiry(access.Get(), (std::min)(grant.until_ms, now + 86400000));
+  if (!until) return {};
+  if (until <= now) return {{}, 0, true};
+  const auto catalog = Object(root.Get(), L"transport_catalog");
+  if (!catalog) return {};
+  const auto candidates = Rows(Array(catalog.Get(), L"candidates").Get());
+  std::set<std::string> refs;
+  for (const auto& candidate : candidates) {
+    const auto ref = String(candidate.Get(), L"candidate_ref");
+    if (ref.empty() || !refs.insert(ref).second) return {};
+  }
+  RecoveryUpdate update;
+  const auto materials = Rows(Array(root.Get(), L"candidate_materials").Get());
+  if (materials.size() > 6) return {};
+  for (const auto& material : materials) {
+    const auto ref = String(material.Get(), L"candidate_ref");
+    const auto found = std::find_if(candidates.begin(), candidates.end(),
+        [&](const auto& row) { return String(row.Get(), L"candidate_ref") == ref; });
+    if (found == candidates.end() || String(material.Get(), L"config_format") != "singbox-json") continue;
+    auto* row = found->Get();
+    const auto node = String(row, L"node_code");
+    const auto transport = String(row, L"transport");
+    if (node.empty() || (!grant.node.empty() && node != grant.node) || HasField(row, L"warp_mode") ||
+        (!grant.country.empty() && String(row, L"country_code") != grant.country) ||
+        (transport != "tcp" && transport != "udp" && transport != "grpc" && transport != "xhttp")) continue;
+    auto config = UpdatedExit(base, Object(material.Get(), L"config_payload").Get(), row);
+    if (!config.empty() && std::none_of(update.routes.begin(), update.routes.end(),
+        [&](const auto& existing) { return existing.body == config; }))
+      update.routes.push_back({until, std::move(config)});
+  }
+  return update;
+}
+
 bool SuccessfulWindowsCandidateProbe(const std::string& encoded) {
   if (encoded.size() > kMaxCandidateProbeResultBodySize) return false;
   JsonApartment apartment;

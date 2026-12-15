@@ -2,6 +2,7 @@
 #define POKROV_SERVICE_LOCAL_DPI_JSON_H_
 
 #include "service_local_dpi.h"
+#include "service_protocol.h"
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -65,6 +66,13 @@ bool UsesWindowsOwnedDns(const std::string& profile);
 bool IsWindowsFirstProviderQaRuntimeControl(const std::string& config);
 // Override only cancellation status; retain the trusted Core's completed stages.
 // Invalid JSON has no diagnostic to preserve.
+struct RecoveryUpdate {
+  std::vector<RecoveryProfile> routes;
+  unsigned retry_seconds = 0;
+  bool denied = false;
+};
+RecoveryUpdate ReadRecoveryUpdate(const RecoveryAccess& grant, const std::string& base,
+                                  const std::string& response, std::uint64_t now);
 bool SuccessfulWindowsCandidateProbe(const std::string& encoded);
 std::string CancelWindowsCandidateProbeResult(const std::string& encoded,
     bool network_changed);
