@@ -1841,6 +1841,9 @@ void main() {
     await secrets.writeSessionToken(hostPlatform: hostPlatform,
       installId: 'network-fixture-install', sessionToken: sessionToken(DateTime.now().millisecondsSinceEpoch ~/ 1000 + 900));
     await bootstrapper.refreshNetworkContext(hostPlatform: hostPlatform);
+    expect(calls, 0, reason: 'a live session alone does not permit network observation');
+    await bootstrapper.connectionDiagnostics.setEnabled(hostPlatform, true);
+    await bootstrapper.refreshNetworkContext(hostPlatform: hostPlatform);
     expect(await File('${directory.path}/runtime-stats-outbox-${hostPlatform.name}.json').exists(), isFalse,
       reason: 'resource suppression is not a failed availability observation');
     status = 'unavailable';
@@ -1944,6 +1947,7 @@ void main() {
       },
       maxRequestAttempts: 1, delayScheduler: (_) async {},
     );
+    await bootstrapper.connectionDiagnostics.setEnabled(HostPlatform.windows, true);
     expect(await bootstrapper.reportRuntimeStats(hostPlatform: HostPlatform.windows,
         runtimePhase: RuntimePhase.initialized.name, connected: false,
         onDeliveryReceipt: (receipt) => receipts.add(receipt)), isFalse,
@@ -4821,6 +4825,7 @@ void main() {
     await refreshStarted.future;
     await pumpEventQueue();
     expect(refreshes, 1);
+    await bootstrapper.connectionDiagnostics.setEnabled(platform, true);
     final stats = bootstrapper.reportRuntimeStats(hostPlatform: platform,
         runtimePhase: 'failed', connected: false);
     final cancelProfile = Completer<void>();

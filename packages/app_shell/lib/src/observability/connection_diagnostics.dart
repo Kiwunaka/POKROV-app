@@ -274,6 +274,8 @@ final class AppFirstConnectionDiagnostics {
   final AppFirstRuntimeBootstrapper _owner;
   static const _native = MethodChannel('space.pokrov/runtime_engine');
   bool? _enabled;
+  bool get collecting => _enabled == true;
+  ReleaseHealthMirrorWriter? _releaseHealth;
   int _preferenceRevision = 0;
   int _checkpointRevision = 0;
   Future<void>? _starting;
@@ -288,6 +290,11 @@ final class AppFirstConnectionDiagnostics {
       '${(await _owner._supportDirectoryResolver()).path}${Platform.pathSeparator}'
       'connection-diagnostics-$name-${platform.name}.json');
 
+  Future<void> attachReleaseHealth(HostPlatform platform, ReleaseHealthMirrorWriter writer) async {
+    _releaseHealth = writer;
+    if (await enabled(platform)) writer.setCollectionStart(DateTime.now().toUtc());
+  }
+
   Future<bool> enabled(HostPlatform platform) async {
     if (!supports(platform)) return false;
     if (_enabled case final value?) return value;
@@ -297,9 +304,10 @@ final class AppFirstConnectionDiagnostics {
         final backup = File('${file.path}.bak');
         if (!await file.exists() && await backup.exists())
           await backup.rename(file.path);
-        if (!await file.exists()) return true;
+        if (!await file.exists()) return false;
         final stored = jsonDecode(await file.readAsString());
-        return stored is Map && stored['enabled'] == true;
+        // The previous setting covered detailed connection steps only.
+        return stored is Map && stored['version'] == 2 && stored['enabled'] == true;
       });
       return _enabled ??= value;
     } on Object {
@@ -308,26 +316,37 @@ final class AppFirstConnectionDiagnostics {
   }
 
   Future<void> setEnabled(HostPlatform platform, bool enabled) async {
-    _preferenceRevision++;
-    if (!enabled) {
-      _enabled = false;
-      _retry?.cancel();
-      _retry = null;
-      _run = null;
-      _runBinding = null;
-    }
+    if (!supports(platform) || (enabled && _enabled == true)) return;
+    final revision = ++_preferenceRevision;
+    _enabled = false;
+    _retry?.cancel();
+    _retry = null;
+    _run = null;
+    _runBinding = null;
+    _owner._runtimeProbeReports.clear();
+    _owner._lastNetworkContextAt = null;
+    _releaseHealth?.setCollectionStart(null);
     final setting = await _file(platform, 'setting');
-    await _withAppFirstStateFileLock(
-        setting,
-        () =>
-            _owner._stateFileWriter(setting, jsonEncode({'enabled': enabled})));
-    _enabled = enabled;
-    if (!enabled) {
+    await _withAppFirstStateFileLock(setting, () async {
+      if (revision != _preferenceRevision) return;
+      Future<void> save() => _owner._stateFileWriter(
+          setting, jsonEncode({'version': 2, 'enabled': enabled}));
+      // Revoke first. On opt-in discard any legacy, unconsented queue before granting.
+      if (!enabled) await save();
       final file = await _file(platform, 'run');
-      await _withAppFirstStateFileLock(
-          file, () => _owner._stateFileWriter(file, '{}'));
+      await _withAppFirstStateFileLock(file, () async {
+        if (await file.exists() || await File('${file.path}.bak').exists()) {
+          await _owner._stateFileWriter(file, '{}');
+        }
+      });
       await _owner._runtimeStatsOutbox.clearDiagnostics(platform);
-    }
+      if (enabled && revision == _preferenceRevision) {
+        await save();
+        if (revision != _preferenceRevision) return;
+        _enabled = true;
+        _releaseHealth?.setCollectionStart(DateTime.now().toUtc());
+      }
+    });
   }
 
   ConnectionDiagnosticAttempt? beginAttempt(HostPlatform platform, int number) {

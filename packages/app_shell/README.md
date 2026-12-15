@@ -20,6 +20,11 @@ Entrypoints and behavior:
 - `PokrovClientObservability`, the Android/Windows bootstrap, reducer-timeline,
   crash-marker and identity-free release-health adapter. It uses the existing
   app-first client for authenticated delivery without creating a session.
+- The welcome screen and profile share one opt-in for automatic connection
+  diagnostics on Android and Windows. An absent setting or the previous
+  detailed-only setting leaves reporting disabled. Revocation clears pending
+  runtime and release-health reports. Local connection checks and manual
+  support exports remain available.
 - an authenticated, existing-session-only release-health baseline reader for
   the exact current build. Diagnostics keeps the response in memory, accepts
   only closed weekly sample/failure bands, hides comparison below the privacy
@@ -48,7 +53,7 @@ replace the profile DNS; Rules explains that fallback until the user corrects
 the URL or chooses another preset. Host, port and resolver paths remain
 supported. Managed SmartDNS policy and its signed resolver scope are unchanged.
 
-Android access-network diagnostics uses the existing authenticated flow and an hourly app-lifecycle timer, sharing a persisted 60-minute due check with open/connect/resume. Roaming, low or unknown battery, power-save and missing/expired sessions skip it; analytics neither renews auth nor wakes a force-quit app. One owned, physically bound POST has a body up to 1 KiB, 2.5-second connect/read timeouts and a six-second disconnect timer; response bodies are not read. These are configured limits, not a measured hard DNS-settlement or total-wire-byte guarantee. A failed check queues a small unknown-network observation for ordinary D8 delivery without changing VPN state; resource skips queue nothing. No new UI, Android permission or service is introduced. Windows physical geography remains unknown, and the profile cache keeps its six-hour interval.
+With diagnostics enabled, Android checks the physical network through an authenticated request. The hourly timer and open, connect and resume events share a persisted 60-minute interval. The check skips roaming, low or unknown battery, power saving and missing or expired sessions. It cannot renew credentials or wake a force-quit app. One request sends up to 1 KiB with 2.5-second connect and read timeouts and a six-second disconnect timer. The client ignores the response body. A failed check queues an unknown-network observation without changing VPN state. Resource skips queue nothing. Windows physical geography remains unknown, and the profile cache keeps its six-hour interval.
 
 Cold Android Connect keeps the ordinary probe policy for both initial profile preparation and cached candidates; a cached profile does not imply a warm Core instance. Recovery and Windows retain their separate budgets, as described in the [bootstrap workflow](../../docs/architecture/bootstrap-workflow.md). Cancellation still joins native work before staging or connecting. Diagnostics keeps an initialized Core in the Core phase until a profile is staged, so initialization cannot appear as a completed system tunnel.
 

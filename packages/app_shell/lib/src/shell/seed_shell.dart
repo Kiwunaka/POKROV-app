@@ -4083,38 +4083,20 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
   Future<void> _openConnectionDiagnosticsSettings() async {
     final diagnostics = _detailedConnectionDiagnostics;
     if (diagnostics == null) return;
-    final platform = widget.appContext.hostPlatform;
-    var enabled = await diagnostics.enabled(platform);
-    if (!mounted) return;
-    var saving = false;
-    var failed = false;
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, update) => SafeArea(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            SwitchListTile(
-              title: const Text('Отправлять подробную диагностику'),
-              subtitle: const Text('POKROV получает этапы подключения и причины сбоев, чтобы помочь тебе.'),
-              value: enabled,
-              onChanged: saving ? null : (value) async {
-                update(() { saving = true; failed = false; });
-                try {
-                  await diagnostics.setEnabled(platform, value);
-                  if (value) unawaited(_resumeConnectionDiagnostics());
-                } on Object {
-                  failed = true;
-                }
-                enabled = await diagnostics.enabled(platform);
-                if (sheetContext.mounted) update(() => saving = false);
-              },
-            ),
-            if (failed) const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text('Не удалось сохранить настройку. Попробуй ещё раз.'),
-            ),
-          ]),
+      builder: (_) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: _ConnectionDiagnosticsChoice(
+            service: diagnostics,
+            platform: widget.appContext.hostPlatform,
+            onChanged: (enabled) {
+              _connectionManager._candidateProbeReports.clear();
+              if (enabled) unawaited(_resumeConnectionDiagnostics());
+            },
+          ),
         ),
       ),
     );
@@ -5040,6 +5022,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                                 : _firstLaunchStep != _FirstLaunchStep.ready
                                 ? _FirstLaunchGate(
                                     appContext: widget.appContext,
+                                    diagnostics: _detailedConnectionDiagnostics,
                                     step: _firstLaunchStep,
                                     acquisitionState: _firstSessionCoordinator
                                         .acquisitionState,

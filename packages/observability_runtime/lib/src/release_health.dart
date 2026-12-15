@@ -34,19 +34,28 @@ final class ReleaseHealthMirrorWriter implements OperationalEventWriter {
   final OperationalEventWriter localWriter;
   final ReleaseHealthBatchTransport transport;
   final int maximumBatchEvents;
-  final BoundedOperationalEventQueue _pending = BoundedOperationalEventQueue();
+  BoundedOperationalEventQueue _pending = BoundedOperationalEventQueue();
   // A dequeued batch stays here until ACK; replay never writes it locally again.
   ({Map<String, Object?> body, String correlationId})? _unacknowledgedBatch;
   Future<void> _delivery = Future<void>.value();
   int _projected = 0;
   int _acceptedBatches = 0;
   int _rejectedBatches = 0;
+  DateTime? _collectionStart;
+
+  void setCollectionStart(DateTime? start) {
+    _collectionStart = start;
+    _unacknowledgedBatch = null;
+    _pending = BoundedOperationalEventQueue();
+  }
 
   @override
   Future<void> appendBatch(List<SerializedOperationalEvent> records) async {
     await localWriter.appendBatch(records);
+    final start = _collectionStart;
+    if (start == null) return;
     for (final record in records) {
-      if (_isAggregateEligible(record.event)) {
+      if (!record.event.occurredAtUtc.isBefore(start) && _isAggregateEligible(record.event)) {
         _pending.tryAdd(record);
       }
     }

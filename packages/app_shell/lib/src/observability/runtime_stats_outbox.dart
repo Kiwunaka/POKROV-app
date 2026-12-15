@@ -281,13 +281,14 @@ final class _RuntimeStatsOutbox {
 
   Future<bool> enqueue(
       HostPlatform platform, _RuntimeStatsRecord record) async {
+    final revision = owner.connectionDiagnostics._preferenceRevision;
     final file = await _file(platform);
     _RuntimeStatsRecord.fromJson(record.toJson());
     if (utf8.encode(jsonEncode(record.toJson())).length > maximumRecordBytes)
       return false;
     return _withAppFirstStateFileLock(file, () async {
-      if (_isRuntimeDiagnosticPhase(record.body['runtime_phase']) &&
-          !await owner.connectionDiagnostics.enabled(platform)) return false;
+      if (!await owner.connectionDiagnostics.enabled(platform) ||
+          revision != owner.connectionDiagnostics._preferenceRevision) return false;
       final records = await _read(file);
       records.removeWhere((item) => item.occurredAt
           .isBefore(DateTime.now().toUtc().subtract(maximumAge)));
@@ -307,11 +308,8 @@ final class _RuntimeStatsOutbox {
   Future<void> clearDiagnostics(HostPlatform platform) async {
     final file = await _file(platform);
     await _withAppFirstStateFileLock(file, () async {
-      final records = await _read(file);
-      final retained = records.where((record) =>
-          !_isRuntimeDiagnosticPhase(record.body['runtime_phase'])).toList();
-      if (retained.length != records.length) {
-        await owner._stateFileWriter(file, _encode(retained));
+      if (await file.exists() || await File('${file.path}.bak').exists()) {
+        await owner._stateFileWriter(file, _encode([]));
       }
     });
   }
@@ -385,8 +383,8 @@ final class _RuntimeStatsOutbox {
               owner.smartConnectTelemetryDeadline - elapsed.elapsed;
           if (remaining <= Duration.zero) return accepted;
           try {
-            if (diagnostic && (!await owner.connectionDiagnostics.enabled(platform) ||
-                diagnosticRevision != owner.connectionDiagnostics._preferenceRevision)) break;
+            if (!await owner.connectionDiagnostics.enabled(platform) ||
+                diagnosticRevision != owner.connectionDiagnostics._preferenceRevision) return accepted;
             requestStarted = true;
             final response = await owner
                 ._requestClientJsonWithSession(

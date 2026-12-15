@@ -3319,8 +3319,11 @@ class AppFirstRuntimeBootstrapper
     required String correlationId,
   }) async {
     try {
+      final revision = connectionDiagnostics._preferenceRevision;
+      if (!await connectionDiagnostics.enabled(hostPlatform)) return false;
       final state = await _loadState(hostPlatform);
-      if (state == null || !state.hasSession || invitationNetworkDeferred) return false;
+      if (state == null || !state.hasSession || invitationNetworkDeferred ||
+          revision != connectionDiagnostics._preferenceRevision) return false;
       await PortalCorrelationScope.run(
         correlationId,
         () => _requestClientJsonWithSession(
@@ -4893,6 +4896,13 @@ class AppFirstRuntimeBootstrapper
   }) async {
     final occurredAt = DateTime.now().toUtc();
     final binding = _runtimeStatsBindings[hostPlatform];
+    final revision = connectionDiagnostics._preferenceRevision;
+    if (!await connectionDiagnostics.enabled(hostPlatform) ||
+        revision != connectionDiagnostics._preferenceRevision) {
+      // The first cold caller must still restore the offline invitation guard.
+      if (_invitationReceiver != null && binding == null) await _loadState(hostPlatform);
+      return false;
+    }
     final phase = runtimePhase.trim().toLowerCase();
     final catalogErrorCode = errorCode.trim().toUpperCase();
     final safeErrorCode = KnownOperationalErrorCodes.contains(catalogErrorCode)
@@ -5063,6 +5073,7 @@ class AppFirstRuntimeBootstrapper
     try {
       try {
         state = await _loadState(hostPlatform);
+        if (revision != connectionDiagnostics._preferenceRevision) return false;
         if (record != null && binding!.matches(state)) {
           stored = await _runtimeStatsOutbox.enqueue(hostPlatform, record);
           enqueued = stored;
@@ -5128,6 +5139,8 @@ class AppFirstRuntimeBootstrapper
     if (_networkContextInFlight || invitationNetworkDeferred) return;
     _networkContextInFlight = true;
     try {
+      final revision = connectionDiagnostics._preferenceRevision;
+      if (!await connectionDiagnostics.enabled(hostPlatform)) return;
       final state = loadedState ?? await _loadState(hostPlatform);
       if (state == null || !state.hasSession || state.accountId.isEmpty) return;
       final now = DateTime.now();
@@ -5152,6 +5165,7 @@ class AppFirstRuntimeBootstrapper
       }
       if (_lastNetworkContextAccount == state.accountId && _lastNetworkContextAt != null &&
           now.difference(_lastNetworkContextAt!) < const Duration(hours: 1)) return;
+      if (revision != connectionDiagnostics._preferenceRevision) return;
       _lastNetworkContextAccount = state.accountId;
       _lastNetworkContextAt = now;
       final result = await _appFirstRuntimeEngineChannel.invokeMapMethod<String, dynamic>(
@@ -5164,6 +5178,7 @@ class AppFirstRuntimeBootstrapper
       ).timeout(const Duration(seconds: 6), onTimeout: () => {'status': 'unavailable', 'network_class': 'unknown'});
       // An ACK confirms delivery, not an ASN/region readback. A failed bound
       // request remains unknown; never infer the physical network from VPN egress.
+      if (revision != connectionDiagnostics._preferenceRevision) return;
       if (result?['status'] == 'skipped') _lastNetworkContextAt = null;
       if (result?['status'] == 'unavailable') {
         final network = _readText(result?['network_class']);
@@ -5195,6 +5210,7 @@ class AppFirstRuntimeBootstrapper
     String errorCode = '',
     bool? retryable,
   }) async {
+    if (!await connectionDiagnostics.enabled(hostPlatform)) return;
     const allowedEvents = <String>{
       'app_first_open',
       'acquisition_handoff_received',

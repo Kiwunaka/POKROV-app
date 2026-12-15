@@ -286,7 +286,7 @@ final class PokrovClientObservability {
     if (releaseHealthService == null) {
       writer = localStore;
     } else {
-      writer = ReleaseHealthMirrorWriter(
+      final mirror = ReleaseHealthMirrorWriter(
         localWriter: localStore,
         transport: (batch, correlationId) =>
             releaseHealthService.submitReleaseHealthBatch(
@@ -295,6 +295,10 @@ final class PokrovClientObservability {
           correlationId: correlationId,
         ),
       );
+      writer = mirror;
+      if (releaseHealthService is AppFirstRuntimeBootstrapper) {
+        await releaseHealthService.connectionDiagnostics.attachReleaseHealth(hostPlatform, mirror);
+      }
     }
     final dispatcher = OperationalEventDispatcher(
       writer: writer,

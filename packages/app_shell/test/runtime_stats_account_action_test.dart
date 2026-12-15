@@ -53,8 +53,18 @@ void main() {
       sessionSecretStore: secrets,
       delayScheduler: (_) async {},
     );
+    await File('${directory.path}/connection-diagnostics-setting-windows.json')
+        .writeAsString('{"enabled":true}');
     final original = restart();
     await original.redeemCode(hostPlatform: platform, code: 'fixture-code');
+    expect(await original.connectionDiagnostics.enabled(platform), isFalse,
+        reason: 'the old detailed-only preference cannot grant the wider consent');
+    accepts = true;
+    expect(await original.reportRuntimeStats(hostPlatform: platform,
+        runtimePhase: 'failed', connected: false), isFalse);
+    expect(reports, isEmpty);
+    accepts = false;
+    await original.connectionDiagnostics.setEnabled(platform, true);
     await original.connectionDiagnostics.start(platform, null);
     final attempt = original.connectionDiagnostics.beginAttempt(platform, 1)!;
     final outbox = File('${directory.path}/runtime-stats-outbox-windows.json');
@@ -101,11 +111,22 @@ void main() {
     await second.finish('failed', errorCode: 'API-002');
     expect(pendingDiagnostic()['attempt_number'], 2);
     expect(pending().any((record) => record['runtime_phase'] == 'connect_trace'), isTrue);
+    await recovering.reportRuntimeStats(hostPlatform: platform, runtimePhase: 'failed', connected: false);
+    expect(pending().any((record) => record['runtime_phase'] == 'failed'), isTrue);
     await recovering.connectionDiagnostics.setEnabled(platform, false);
-    final disabled = restart().connectionDiagnostics;
+    final fresh = restart();
+    final disabled = fresh.connectionDiagnostics;
     expect(await disabled.enabled(platform), isFalse);
     expect(disabled.beginAttempt(platform, 3), isNull);
     expect((jsonDecode(outbox.readAsStringSync()) as Map)['records'], isEmpty);
+    reports.clear();
+    accepts = true;
+    await fresh.reportRuntimeStats(hostPlatform: platform, runtimePhase: 'app_opened', connected: false);
+    expect(reports, isEmpty);
+    await disabled.setEnabled(platform, true);
+    await disabled.start(platform, null);
+    await fresh.reportRuntimeStats(hostPlatform: platform, runtimePhase: 'app_opened', connected: false);
+    expect(reports.map((report) => report['runtime_phase']), ['app_opened']);
   });
 
   test('account-action diagnostics survive the real runtime stats outbox', () async {
@@ -154,6 +175,7 @@ void main() {
       sessionSecretStore: MemoryAppFirstSessionSecretStore(),
     );
     await bootstrapper.redeemCode(hostPlatform: HostPlatform.windows, code: 'fixture-code');
+    await bootstrapper.connectionDiagnostics.setEnabled(HostPlatform.windows, true);
     expect(await bootstrapper.reportRuntimeStats(
       hostPlatform: HostPlatform.windows, runtimePhase: 'failed', connected: false,
       errorCode: 'pairing_claim_failed', failureKind: 'request_timeout',

@@ -3503,6 +3503,8 @@ class ConnectionManager extends ChangeNotifier {
     if (_connectionCoordinator.actionInFlight) {
       _connectionDiagnostic?.recordCandidate(candidate.nodeCode, transport, result);
     }
+    final bootstrapper = _bootstrapper;
+    if (bootstrapper is AppFirstRuntimeBootstrapper && !bootstrapper.connectionDiagnostics.collecting) return;
     if (_candidateProbeReports.length >= 16) return;
     _candidateProbeReports.add({
       'candidate_ref': candidate.candidateRef,

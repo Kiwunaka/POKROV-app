@@ -236,6 +236,7 @@ Future<bool> _showVpnPermissionExplainer(
 class _FirstLaunchGate extends StatelessWidget {
   const _FirstLaunchGate({
     required this.appContext,
+    required this.diagnostics,
     required this.step,
     required this.acquisitionState,
     required this.restoreCodeController,
@@ -254,6 +255,7 @@ class _FirstLaunchGate extends StatelessWidget {
   });
 
   final SeedAppContext appContext;
+  final AppFirstConnectionDiagnostics? diagnostics;
   final _FirstLaunchStep step;
   final FirstSessionAcquisitionState acquisitionState;
   final TextEditingController restoreCodeController;
@@ -277,6 +279,7 @@ class _FirstLaunchGate extends StatelessWidget {
     if (step == _FirstLaunchStep.choice) {
       return _FirstLaunchChoiceScreen(
         appContext: appContext,
+        diagnostics: diagnostics,
         acquisitionState: acquisitionState,
         onNewUser: onNewUser,
         onReturningUser: onReturningUser,
@@ -371,12 +374,14 @@ class _FirstLaunchGate extends StatelessWidget {
 class _FirstLaunchChoiceScreen extends StatelessWidget {
   const _FirstLaunchChoiceScreen({
     required this.appContext,
+    required this.diagnostics,
     required this.acquisitionState,
     required this.onNewUser,
     required this.onReturningUser,
   });
 
   final SeedAppContext appContext;
+  final AppFirstConnectionDiagnostics? diagnostics;
   final FirstSessionAcquisitionState acquisitionState;
   final VoidCallback onNewUser;
   final VoidCallback onReturningUser;
@@ -387,10 +392,76 @@ class _FirstLaunchChoiceScreen extends StatelessWidget {
     onStart: onNewUser, onHaveCode: onReturningUser,
     offer: '${ruDays(appContext.runtimeProfile.trialDays)} без карты и регистрации.\n'
         'Разреши подключение VPN по запросу системы. Сервер выберем сами.',
-    showPrivacyNotice: appContext.hostPlatform == HostPlatform.android,
-    notice: acquisitionState == FirstSessionAcquisitionState.idle ? null
-        : _FirstLaunchAcquisitionNotice(state: acquisitionState),
+    showPrivacyNotice: diagnostics == null && appContext.hostPlatform == HostPlatform.android,
+    notice: Column(mainAxisSize: MainAxisSize.min, children: [
+      if (acquisitionState != FirstSessionAcquisitionState.idle)
+        _FirstLaunchAcquisitionNotice(state: acquisitionState),
+      if (diagnostics case final service?)
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: _ConnectionDiagnosticsChoice(service: service, platform: appContext.hostPlatform),
+        ),
+    ]),
   );
+}
+
+class _ConnectionDiagnosticsChoice extends StatefulWidget {
+  const _ConnectionDiagnosticsChoice({required this.service, required this.platform, this.onChanged});
+
+  final AppFirstConnectionDiagnostics service;
+  final HostPlatform platform;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  State<_ConnectionDiagnosticsChoice> createState() => _ConnectionDiagnosticsChoiceState();
+}
+
+class _ConnectionDiagnosticsChoiceState extends State<_ConnectionDiagnosticsChoice> {
+  bool? _enabled;
+  bool _saving = false;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.service.enabled(widget.platform).then((value) {
+      if (mounted) setState(() => _enabled = value);
+    });
+  }
+
+  Future<void> _change(bool value) async {
+    setState(() { _saving = true; _failed = false; });
+    try {
+      await widget.service.setEnabled(widget.platform, value);
+      widget.onChanged?.call(value);
+    } on Object {
+      _failed = true;
+    }
+    final enabled = await widget.service.enabled(widget.platform);
+    if (mounted) setState(() { _enabled = enabled; _saving = false; });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = ui.pokrovColor(context, ui.PokrovColors.muted);
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SwitchListTile.adaptive(
+        key: const ValueKey('connection-diagnostics-consent'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Помогать улучшать соединение',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+        value: _enabled ?? false,
+        onChanged: _enabled == null || _saving ? null : _change,
+      ),
+      Text(
+        'Отправлять версию приложения, тип сети, этапы подключения и ошибки. '
+        'После входа привязываем отчёты к аккаунту и устройству. По IP определяем оператора и примерный город. '
+        'Историю сайтов не собираем.',
+        style: TextStyle(fontSize: 13, height: 1.4, color: color),
+      ),
+      if (_failed) const Text('Не удалось сохранить настройку. Попробуй ещё раз.'),
+    ]);
+  }
 }
 
 class _FirstLaunchAcquisitionNotice extends StatelessWidget {

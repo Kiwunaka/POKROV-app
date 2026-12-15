@@ -4,7 +4,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pokrov_observability_contracts/observability_contracts.dart';
 import 'package:pokrov_observability_runtime/observability_runtime.dart';
 
+class _LocalEvents implements OperationalEventWriter {
+  int count = 0;
+  @override
+  Future<void> appendBatch(List<SerializedOperationalEvent> records) async {
+    count += records.length;
+  }
+}
+
 void main() {
+  test('release health drops unacknowledged and delayed events across opt-out', () async {
+    final local = _LocalEvents();
+    final sent = <String>[];
+    final writer = ReleaseHealthMirrorWriter(localWriter: local, transport: (batch, _) async {
+      for (final event in (batch['events'] as List).cast<Map>()) {
+        sent.add(event['event_id'] as String);
+      }
+      return false;
+    });
+    final records = [for (var i = 1; i <= 4; i++) const OperationalEventSerializer().serialize(_event(i))];
+    await writer.appendBatch([records.first]);
+    writer.setCollectionStart(records[1].event.occurredAtUtc);
+    await writer.appendBatch([records[1]]);
+    writer.setCollectionStart(null);
+    writer.setCollectionStart(records[3].event.occurredAtUtc);
+    await writer.appendBatch(records.sublist(2));
+    expect(sent, [records[1].event.eventId, records[3].event.eventId]);
+    expect(local.count, 4);
+  });
+
   test('closed connection failures retain specific operational codes', () {
     expect(OperationalFailureMapper.connection('connect_deadline'), 'CONN-008');
     expect(OperationalFailureMapper.connection('deadline_exceeded'), 'CONN-008');

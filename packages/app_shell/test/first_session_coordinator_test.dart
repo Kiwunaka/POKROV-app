@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -230,6 +231,55 @@ void main() {
     });
   });
   tearDown(() => messenger.setMockMethodCallHandler(runtimeChannel, null));
+
+  for (final platform in [HostPlatform.android, HostPlatform.windows]) {
+    testWidgets('${platform.name} welcome offers optional connection diagnostics', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = platform == HostPlatform.android ? const Size(360, 740) : const Size(960, 680);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final directory = Directory.systemTemp.createTempSync('pokrov-welcome-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final bootstrapper = AppFirstRuntimeBootstrapper(supportDirectoryResolver: () async => directory);
+      final service = bootstrapper.connectionDiagnostics;
+      await tester.runAsync(() async {
+        for (final family in ['Onest', 'Unbounded']) {
+          final loader = FontLoader('packages/pokrov_app_ui/$family');
+          loader.addFont(rootBundle.load('packages/pokrov_app_ui/assets/fonts/$family-Bold.ttf'));
+          if (family == 'Onest') {
+            loader.addFont(rootBundle.load('packages/pokrov_app_ui/assets/fonts/Onest-Regular.ttf'));
+          }
+          await loader.load();
+        }
+      });
+      expect(await tester.runAsync(() => service.enabled(platform)), isFalse);
+      await tester.pumpWidget(PokrovSeedApp(
+        appContext: buildSeedAppContext(hostPlatform: platform),
+        bootstrapper: bootstrapper,
+        firstLaunchStore: _MemoryFirstLaunchStore(),
+        clientExperienceStore: _MemoryExperience(),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final consent = find.byKey(const ValueKey('connection-diagnostics-consent'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(tester.widget<SwitchListTile>(consent).onChanged, isNotNull);
+      expect(tester.widget<SwitchListTile>(consent).value, isFalse);
+      expect(find.text('Подключиться бесплатно').hitTestable(), findsOneWidget);
+      expect(find.text('У меня уже есть доступ').hitTestable(), findsOneWidget);
+      expect(find.textContaining('После входа'), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(consent);
+        final deadline = DateTime.now().add(const Duration(seconds: 3));
+        while (!await service.enabled(platform) && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+        }
+      });
+      await tester.pump();
+      expect(tester.widget<SwitchListTile>(consent).value, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, skip: pokrovPrivateClient);
+  }
 
   testWidgets('private client opens ready with connection country and help only', (tester) async {
     await tester.pumpWidget(PokrovSeedApp(
