@@ -23,6 +23,7 @@ class HomeScreen extends StatelessWidget {
     this.onTip,
     this.onHelp,
     this.onRepair,
+    this.routeAlternative,
     this.trialReminder,
     this.desktop = false,
     this.dnsOnly = false,
@@ -61,6 +62,7 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback? onTip;
   final VoidCallback? onHelp;
   final VoidCallback? onRepair;
+  final ({String label, VoidCallback onTap})? routeAlternative;
   final Widget? trialReminder;
   final Widget? connectionPath;
   final Widget? noticeBanner;
@@ -102,7 +104,10 @@ class HomeScreen extends StatelessWidget {
           if (_autoBypass case final toggle?) toggle,
           if (trialReminder case final reminder?) reminder,
           if (pendingChanges != null) pendingChanges!,
-          if (error && showErrorCard) _HomeProblem(home: this),
+          if (error && showErrorCard) ...[
+            _HomeProblem(home: this),
+            const SizedBox(height: 12),
+          ],
           if (statistics != null) statistics!,
           if (noticeBanner case final banner?) ...[const SizedBox(height: 8), banner],
           if (data.tiles.isNotEmpty || onEditTiles != null) _QuickActions(home: this),

@@ -2435,6 +2435,15 @@ void main() {
     await online.resolveManagedProfile(hostPlatform: pinnedInputs.hostPlatform, routeMode: pinnedInputs.routeMode,
         preferredCandidateRef: realityRef, selectedCandidateRef: realityRef, selectCandidate: false,
         runtimeFeatures: {...features}..remove(RuntimeTransportFeature.youtubeFailover));
+    const temporary = ManagedProfileCacheInputs(hostPlatform: HostPlatform.windows,
+        routeMode: RouteMode.fullTunnel, preferredCountryCode: 'DE', temporary: true);
+    final alternate = await online.resolveManagedProfile(hostPlatform: temporary.hostPlatform,
+        routeMode: temporary.routeMode, preferredCountryCode: 'DE', runtimeFeatures: features,
+        selectCandidate: false, cacheResult: false);
+    await online.cacheResolvedManagedProfile(temporary, alternate);
+    expect(await restarted.loadCachedManagedProfile(temporary, runtimeFeatures: features), isNotNull);
+    expect(await restarted.loadCachedManagedProfile(inputs, runtimeFeatures: features), isNull,
+        reason: 'a temporary choice must not become the next default');
     final backups = await create(offline: true).loadCachedManagedCandidateProfiles(pinnedInputs,
         candidateRefs: {otherNodeRef, xhttpRef}, runtimeFeatures: features);
     expect(backups.keys, [otherNodeRef], reason: 'restore the other German exit but keep the pinned protocol');

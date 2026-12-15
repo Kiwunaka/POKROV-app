@@ -375,6 +375,7 @@ extension ConnectionChanges on ConnectionManager {
         _preferredNodeCode = next.profile.preferredNodeCode;
         _preferredVariantId = next.profile.preferredVariantId;
         if (!previous.sameLocation(next)) {
+          _clearRouteAlternative();
           _stagedNodeCode = '';
           _stagedVariantId = 'direct';
           if (!wasConnected && next.profile.preferredCountryCode != previous.profile.preferredCountryCode) {

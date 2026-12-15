@@ -106,6 +106,7 @@ class _ProtectionCenterSheet extends StatefulWidget {
     required this.connectionSpeed,
     required this.onConnect,
     required this.onChooseCountry,
+    this.countryActionLabel,
     required this.onDisconnect,
     required this.initialData,
     required this.onRefresh,
@@ -128,6 +129,7 @@ class _ProtectionCenterSheet extends StatefulWidget {
   final _ConnectionSpeedController connectionSpeed;
   final VoidCallback onConnect;
   final VoidCallback onChooseCountry;
+  final String? countryActionLabel;
   final Future<void> Function() onDisconnect;
   final Future<_ProtectionCenterData> Function() onRefresh;
   final Future<_ProtectionCenterData> Function(
@@ -544,7 +546,9 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
       ]),
       onPrimary: progress != null ? null : stale ? _controller.refresh : stopped ? widget.onConnect
           : healthy ? _controller.refresh : _confirmRepair,
-      onChooseCountry: stale || stopped || data.dnsOnly || progress != null ? null : widget.onChooseCountry,
+      countryActionLabel: widget.countryActionLabel,
+      onChooseCountry: stale || (stopped && widget.countryActionLabel == null) ||
+          data.dnsOnly || progress != null ? null : widget.onChooseCountry,
       onDetails: widget.onDetails,
       onDisconnect: widget.retainsProtection() && !_disconnecting ? _disconnect : null,
     ));

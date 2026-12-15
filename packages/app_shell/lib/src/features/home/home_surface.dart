@@ -21,6 +21,7 @@ class _QuickConnectSection extends StatelessWidget {
     required this.retainsProtection,
     required this.onHelp,
     required this.onRepair,
+    required this.routeAlternative,
     required this.firstTrial,
     this.trialReminder,
     required this.appContext,
@@ -61,6 +62,7 @@ class _QuickConnectSection extends StatelessWidget {
   final bool retainsProtection;
   final Future<void> Function() onHelp;
   final VoidCallback onRepair;
+  final ({String label, Future<void> Function() connect})? routeAlternative;
   final bool firstTrial;
   final Widget? trialReminder;
   final FreeProfileAccess? freeProfileAccess;
@@ -110,6 +112,11 @@ class _QuickConnectSection extends StatelessWidget {
       dnsOnly: dnsOnly,
       statistics: statistics,
       trialReminder: trialReminder,
+      routeAlternative: switch (routeAlternative) {
+        final offer? when actionRequired && !needsPermission && !guardFailed && !loginRecoveryRequired =>
+          (label: offer.label, onTap: () => unawaited(offer.connect())),
+        _ => null,
+      },
       onRepair: needsPermission || guardFailed || loginRecoveryRequired ||
               subscriptionInfo?.lane == 'expiredOrBlocked' ? null : onRepair,
       pendingChanges: pendingChanges ?? (protectionState.slowConnectionVisible &&

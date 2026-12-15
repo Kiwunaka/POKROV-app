@@ -57,6 +57,7 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
   List<TransportCandidate> candidates = _candidates;
   Duration exactProfileDelay = Duration.zero;
   Object? exactProfileFailure;
+  String? rebootingCountry;
   String accessNetworkAsn = '';
   String? materialConfigPayload;
   FreeProfileAccess? profileAccess;
@@ -116,6 +117,10 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
     lastProfileTimeout = timeout;
     profileTimeouts.add(timeout);
     requestedCountries.add(preferredCountryCode);
+    if (rebootingCountry == preferredCountryCode) {
+      throw const BootstrapFailure('Scheduled reboot', code: 'country_exit_reboot',
+          statusCode: 409, operation: 'GET /api/client/profile/managed');
+    }
     resolutions.add((selected: selectedCandidateRef, select: selectCandidate, cache: cacheResult));
     if (!entered.isCompleted) entered.complete();
     unawaited(cancelled?.then((_) => this.cancelled = true));
@@ -4727,6 +4732,117 @@ void main() {
     flow: '', minimumClientRelease: '1.5.0', minimumCoreRelease: null,
     platforms: {HostPlatform.android, HostPlatform.windows}, requiredFeatures: const {});
 
+  for (final reboot in [false, true]) {
+    test('temporary country change needs a tap unless the sole exit is rebooting ($reboot)', () async {
+      final original = germanRoute('es', 0, country: 'ES');
+      final other = germanRoute('nl', 1, country: 'NL');
+      final service = _Bootstrapper(catalog: true, bundle: true)
+        ..candidates = [original, other]
+        ..rebootingCountry = reboot ? 'ES' : null;
+      final runtime = _Runtime()..supportsCandidates = true..failedProbeProfiles.add(original.candidateRef);
+      final preferences = _ExperienceStore()..saved =
+          const PokrovClientExperienceState.empty().copyWith(preferredCountryCode: 'ES');
+      final manager = _manager(runtime, service, experienceStore: preferences);
+      addTearDown(manager.dispose);
+      manager.restoreConnectionPreferences(preferences.saved, const {});
+      manager.updateLocationsCatalog(ClientLocationsCatalog.fromJson({
+        'countries': [
+          {'code': 'DE', 'cities': [{'code': 'de', 'latencyMs': 10}]},
+          {'code': 'NL', 'cities': [{'code': 'nl', 'latencyMs': 40}]},
+        ],
+        'serverStatuses': [{'code': 'de', 'status': 'maintenance', 'selectable': false}],
+      }));
+      await manager.connect();
+      if (!reboot) {
+        expect(manager.status.phase, ConnectionPhase.actionRequired);
+        expect(runtime.probedPayloads.map((row) => row.profileName), [original.candidateRef]);
+        final offer = manager.routeAlternative!;
+        expect(offer.label, 'Подключиться через Нидерланды');
+        await offer.connect();
+        await offer.connect(); // A second tap on the stale card does nothing.
+      }
+      expect(manager.status.phase, ConnectionPhase.connected);
+      expect(runtime.connectCalls, 1);
+      expect(service.requestedCountries, ['ES', 'NL']);
+      expect(runtime.stagedProfile, other.candidateRef);
+      expect(manager.routeAlternative, isNull);
+      service.rebootingCountry = null;
+      runtime.failedProbeProfiles.clear();
+      await manager.reconnect();
+      expect(service.requestedCountries.last, 'NL');
+      expect(runtime.stagedProfile, other.candidateRef);
+      expect(preferences.saved.preferredCountryCode, 'ES');
+      await manager.disconnect();
+      await manager.connect();
+      expect(service.requestedCountries.last, 'ES');
+      expect(runtime.stagedProfile, original.candidateRef);
+      await manager.disconnect();
+    });
+  }
+
+  test('failed temporary switch before opening locations returns to the saved country', () async {
+    final original = germanRoute('es', 0, country: 'ES');
+    final other = germanRoute('de', 1);
+    final service = _RecoveringAccount()
+      ..candidates = [original, other]
+      ..rebootingCountry = 'ES';
+    service.initialCountries.complete(ClientLocationsCatalog.fromJson({'countries': [
+      {'code': 'DE', 'cities': [{'code': 'de'}]},
+    ]}));
+    final runtime = _Runtime()..supportsCandidates = true..failedProbeProfiles.add(other.candidateRef);
+    final preferences = _ExperienceStore()..saved =
+        const PokrovClientExperienceState.empty().copyWith(preferredCountryCode: 'ES');
+    final manager = _manager(runtime, service, experienceStore: preferences);
+    addTearDown(manager.dispose);
+    manager.restoreConnectionPreferences(preferences.saved, const {});
+    await manager.connect();
+    expect(service.countryReads, 1);
+    expect(service.requestedCountries.take(2), ['ES', 'DE']);
+    expect(manager.status.phase, ConnectionPhase.actionRequired);
+    service.rebootingCountry = null;
+    await manager.connect();
+    expect(service.requestedCountries.last, 'ES');
+    expect(manager.status.phase, ConnectionPhase.connected);
+    await manager.disconnect();
+  });
+
+  test('temporary protocol change stays in the same country and preserves the pin', () async {
+    final original = germanRoute('de', 0);
+    final alternative = _CachedBootstrapper.alternatives.last;
+    final service = _Bootstrapper(catalog: true, bundle: true)
+      ..candidates = [original, alternative];
+    final runtime = _Runtime()..supportsCandidates = true..failedProbeProfiles.add(original.candidateRef);
+    final preferences = _ExperienceStore()..saved = const PokrovClientExperienceState.empty().copyWith(
+        interfaceMode: PokrovInterfaceMode.advanced, preferredCandidateRef: original.candidateRef);
+    final manager = _manager(runtime, service, experienceStore: preferences);
+    addTearDown(manager.dispose);
+    manager.restoreConnectionPreferences(preferences.saved, const {});
+    await manager.connect();
+    expect(runtime.probedPayloads.map((row) => row.profileName), [original.candidateRef]);
+    final offer = manager.routeAlternative!;
+    expect(offer.label, 'Подключиться через Hysteria2');
+    await offer.connect();
+    expect(runtime.stagedProfile, alternative.candidateRef);
+    expect(service.requestedCountries.last, 'DE');
+    expect(preferences.saved.preferredCandidateRef, original.candidateRef);
+    await manager.disconnect();
+    runtime.failedProbeProfiles.clear();
+    await manager.connect();
+    expect(runtime.stagedProfile, original.candidateRef);
+    await manager.disconnect();
+
+    // A retired pin is absent from the fresh catalog after the API returns 409.
+    service.candidates = [alternative];
+    service.exactProfileFailure = const BootstrapFailure('Transport candidate unavailable',
+        statusCode: 409, operation: 'GET /api/client/profile/managed');
+    await manager.connect();
+    expect(manager.routeAlternative?.label, 'Подключиться через Hysteria2');
+    service.exactProfileFailure = null;
+    await manager.routeAlternative!.connect();
+    expect(runtime.stagedProfile, alternative.candidateRef);
+    await manager.disconnect();
+  });
+
   for (final offline in [false, true]) {
     test('manual German bridge recovers through Boost and resets after stop offline=$offline', () async {
       final primary = germanRoute('de', 5, bridge: 'lampa');
@@ -5555,6 +5671,10 @@ void main() {
     cold.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
         preferredCountryCode: 'ES', firstRouteScopeConfirmed: true, firstRouteScopeMode: mode), const {});
     await cold.connect();
+    expect(coldRuntime.connectCalls, 0);
+    expect(coldRuntime.probedPayloads.map((profile) => profile.materialCandidate!.countryCode), everyElement('ES'));
+    expect(cold.routeAlternative?.label, 'Подключиться через Германию', reason: cold.headline);
+    await cold.routeAlternative!.connect();
     expect(coldRuntime.probedPayloads.map((profile) => profile.materialCandidate!.profileRef),
         containsAll([mts.$2, dns.$2]), reason: cold.headline);
     expect(coldRuntime.stagedPayloads.single.materialCandidate?.candidateRef, ref(dns));

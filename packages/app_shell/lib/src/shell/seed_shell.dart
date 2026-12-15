@@ -3413,6 +3413,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       _runtimeSnapshot?.effectiveProfileDigest == _connectionManager._smartAccessRouteProfile?.digest;
 
   void _openProtectionCenter({bool technical = false, bool startRepair = false}) {
+    final offer = _connectionManager.routeAlternative;
     PokrovHaptics.tap();
     showModalBottomSheet<void>(
       context: context,
@@ -3448,9 +3449,14 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
                   )
                 : '',
         onDisconnect: _connectionManager.disconnect,
+        countryActionLabel: offer?.label,
         onChooseCountry: () {
           Navigator.of(context).pop();
-          _selectTab(SeedTab.locations);
+          if (offer == null) {
+            _selectTab(SeedTab.locations);
+          } else {
+            unawaited(offer.connect());
+          }
         },
         initialData: _ProtectionCenterData(
           snapshot: _runtimeSnapshot,
@@ -4697,6 +4703,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             usingWhitelistTransport: _connectionManager.usingWhitelistTransport,
             actionRequired: _connectionManager._activePhase == ConnectionPhase.actionRequired,
             connectionFailureMessage: _connectionManager._connectionFailureMessage,
+            routeAlternative: _connectionManager.routeAlternative,
             retainsProtection: _connectionManager.retainsProtection,
             onHelp: _showSupportHub,
             onRepair: () => _openProtectionCenter(startRepair: true),

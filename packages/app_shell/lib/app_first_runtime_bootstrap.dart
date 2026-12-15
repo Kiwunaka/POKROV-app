@@ -238,8 +238,10 @@ class ManagedProfileCacheInputs {
     this.preferredVariantId = 'direct',
     this.preferredCountryCode = '',
     this.preferredCandidateRef = '',
+    this.temporary = false,
   });
 
+  final bool temporary;
   final HostPlatform hostPlatform;
   final RouteMode routeMode;
   final List<String> selectedApps;
@@ -249,6 +251,8 @@ class ManagedProfileCacheInputs {
   final String preferredCandidateRef;
 
   String get whitelist => whitelistProfile(preferredCandidateRef);
+  // Keep the original proven profile intact while the temporary route is active.
+  String get cacheSlot => temporary ? 'temporary_route' : whitelist;
 
   /// Use the admitted catalog to interpret a manual selection. An opaque ref
   /// alone cannot establish the country, transport or type of ingress.
@@ -3538,7 +3542,7 @@ class AppFirstRuntimeBootstrapper
     return _managedProfileCache.successfulCandidateRef(
       platform: inputs.hostPlatform.name,
       binding: inputs.storageBinding(state.accountId, state.installId),
-      whitelist: inputs.whitelist,
+      whitelist: inputs.cacheSlot,
       networkSelectionKey: networkSelectionKey,
     );
   }
@@ -3585,7 +3589,7 @@ class AppFirstRuntimeBootstrapper
       final values = await _managedProfileCache.readProfiles(
         platform: inputs.hostPlatform.name,
         binding: inputs.storageBinding(state.accountId, state.installId),
-        whitelist: inputs.whitelist,
+        whitelist: inputs.cacheSlot,
         legacyBinding: inputs.whitelist.isEmpty ? null : inputs.binding(state.accountId, state.installId),
         preferProven: preferProven,
         selectedCandidateRefs: candidateRefs,
@@ -3782,7 +3786,7 @@ class AppFirstRuntimeBootstrapper
       await _managedProfileCache.saveDownloaded(
         platform: inputs.hostPlatform.name,
         binding: inputs.storageBinding(current.accountId, current.installId),
-        whitelist: inputs.whitelist,
+        whitelist: inputs.cacheSlot,
         revision: selected.revision, verifiedAt: selected.verifiedAt,
         expectedGeneration: generation,
         candidateOnly: candidateOnly,
@@ -3862,7 +3866,7 @@ class AppFirstRuntimeBootstrapper
     }
     if (refs.isEmpty) return;
     final fresh = await _managedProfileCache.readProfiles(platform: inputs.hostPlatform.name,
-        binding: inputs.storageBinding(state.accountId, state.installId), whitelist: inputs.whitelist,
+        binding: inputs.storageBinding(state.accountId, state.installId), whitelist: inputs.cacheSlot,
         selectedCandidateRefs: refs, requireFresh: true);
     await requireCurrent();
     Future<ManagedProfilePayload> resolveCurrent(String ref) async {
@@ -3968,7 +3972,7 @@ class AppFirstRuntimeBootstrapper
       final cached = await _managedProfileCache.readResult(
         platform: inputs.hostPlatform.name,
         binding: inputs.storageBinding(state.accountId, state.installId),
-        whitelist: inputs.whitelist,
+        whitelist: inputs.cacheSlot,
       );
       if (cached.accessEnded) return ManagedProfileOfflineState.accessEnded;
     }
@@ -3988,7 +3992,7 @@ class AppFirstRuntimeBootstrapper
       await _managedProfileCache.markProven(
         platform: inputs.hostPlatform.name,
         binding: inputs.storageBinding(state.accountId, state.installId),
-        whitelist: inputs.whitelist,
+        whitelist: inputs.cacheSlot,
         entryId: entryId,
         networkSelectionKey: networkSelectionKey,
         offlineNetworkSelectionKey: offlineNetworkSelectionKey,

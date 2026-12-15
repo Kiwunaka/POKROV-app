@@ -180,6 +180,8 @@ class _HomeProblem extends StatelessWidget {
       title: home.data.errorTitle,
       body: home.data.errorMessage ?? 'Проверь интернет или выбери другую страну.',
       actions: [
+        if (home.routeAlternative case final offer?)
+          FilledButton(onPressed: offer.onTap, child: Text(offer.label, textAlign: TextAlign.center)),
         if (home.onRepair != null) _SmallButton(label: 'Проверить и восстановить', onTap: home.onRepair),
         if (home.onHelp != null) _SmallButton(label: 'Помощь', onTap: home.onHelp),
       ],

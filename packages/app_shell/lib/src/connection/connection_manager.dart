@@ -120,6 +120,14 @@ class ConnectionManager extends ChangeNotifier {
   bool _restoringSettings = false;
   int _settingsOwner = 0;
   ClientLocationsCatalog? _locationsCatalog;
+  _RouteAlternative? _temporaryRoute;
+  _RouteAlternative? _routeOffer;
+
+  ({String label, Future<void> Function() connect})? get routeAlternative {
+    final offer = _routeOffer;
+    if (offer == null || !_canOfferRoute || _runtimeBusy || _activePhase != ConnectionPhase.actionRequired) return null;
+    return (label: offer.label, connect: () => _acceptAlternative(offer));
+  }
   bool _nodePreferenceBusy = false;
   AppFirstNodePreferenceService? get _nodePreferenceService =>
       _bootstrapper is AppFirstNodePreferenceService
@@ -136,6 +144,7 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   Future<void> invalidateAccountSession() async {
+    _clearRouteAlternative();
     _clearSettings();
     trafficSession.stop();
     _connectionDiagnostic = null;
@@ -212,6 +221,7 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   Future<void> denyAccess() {
+    _clearRouteAlternative();
     _cachedProfileFallbackGate.markAuthorizationDenied();
     _managedProfileDirty = true;
     _accessDenialPending = true;
@@ -579,6 +589,7 @@ class ConnectionManager extends ChangeNotifier {
       trafficSession.started ??= DateTime.now();
     } else if (value != null && _runtimeStopConfirmed(value)) {
       if (value.lastStopReason == 'user_requested' && !_runtimeBusy) {
+        if (_temporaryRoute != null) _clearRouteAlternative();
         trafficSession.stop();
       } else {
         trafficSession.pause(DateTime.now());
@@ -879,6 +890,7 @@ class ConnectionManager extends ChangeNotifier {
     if (!_runtimeBusy && retainsProtection && !_canResumeWindowsGuard && !reconnectAfterDisconnect)
       return disconnect();
     if (_runtimeSnapshot?.phase == RuntimePhase.running && !reconnectAfterDisconnect) {
+      _clearRouteAlternative();
       _suppressAutomaticAndroidNetwork();
     } else {
       _clearAutomaticAndroidStop();
@@ -958,6 +970,7 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   Future<void> _disconnect({bool forceStop = false}) {
+    _clearRouteAlternative();
     _settingsFailed = false;
     _verifiedPreviousDigest = null;
     _settingsCommand++;
@@ -1104,7 +1117,9 @@ class ConnectionManager extends ChangeNotifier {
   }
   Future<void> cancel() {
     _suppressAutomaticAndroidNetwork();
-    return _replaceCommand(() async {});
+    return _replaceCommand(() async {
+      if (!retainsProtection && _runtimeSnapshot?.phase != RuntimePhase.running) _clearRouteAlternative();
+    });
   }
   Future<void> repair(
           {ValueChanged<_ProtectionRepairStep>? onStep,
@@ -3210,7 +3225,7 @@ class ConnectionManager extends ChangeNotifier {
     final cancelled = _connectionCoordinator.actionInFlight
         ? _connectionCoordinator.whenOperationEnds(generation)
         : _connectionCoordinator.whenOperationChanges(generation);
-    final inputs = cacheInputs ?? _managedProfileCacheInputs;
+    var inputs = cacheInputs ?? _managedProfileCacheInputs;
     smartAccessVpnFallback = smartAccessVpnFallback ||
         _isCurrentSmartAccessVpnFallback(_runtimeSnapshot);
     if (_pendingFirstProviderQaAdmissionId == null && _localSmartAccessSelected && !smartAccessVpnFallback) {
@@ -3320,16 +3335,26 @@ class ConnectionManager extends ChangeNotifier {
       if (!useCandidateProbes || !error.isUnavailableManagedCandidate || error.sessionRejected ||
           invitation != null || _tcpFallbackFromRevision.isNotEmpty) rethrow;
       requireCurrent();
-      final previous = previousProfile?.transportCatalog ?? _transportCatalog;
-      if (previous == null) rethrow;
-      replacementFor = inputs.manualRoute(previous,
-          proven: previousProfile?.resumeProven == true ? previousProfile?.materialCandidate : null);
-      if (replacementFor == null) rethrow;
+      if (error.code == 'country_exit_reboot' && _temporaryRoute == null && _canOfferRoute &&
+          inputs.preferredCountryCode.isNotEmpty && pinnedCandidate.isEmpty && inputs.preferredNodeCode.isEmpty) {
+        final next = await _countryAlternative(inputs.preferredCountryCode);
+        requireCurrent();
+        if (next == null) rethrow;
+        _temporaryRoute = next;
+        inputs = _managedProfileCacheInputs;
+        _notify('Сервер перезагружается. До отключения VPN подключаемся через ${next.target}.');
+      } else {
+        final previous = previousProfile?.transportCatalog ?? _transportCatalog;
+        if (previous == null) rethrow;
+        replacementFor = inputs.manualRoute(previous,
+            proven: previousProfile?.resumeProven == true ? previousProfile?.materialCandidate : null);
+        if (replacementFor == null) rethrow;
+      }
       payload = await resolve(select: false, cache: false);
     }
     requireCurrent();
     final catalog = payload.transportCatalog;
-    if (replacementFor != null && catalog == null) {
+    if ((replacementFor != null || inputs.temporary) && catalog == null) {
       throw const BootstrapFailure('Нет подходящего сервера в выбранной стране.',
           code: 'candidate_selection_exhausted', operationalCode: 'CONN-008');
     }
@@ -3541,6 +3566,9 @@ class ConnectionManager extends ChangeNotifier {
               recoveryCandidateRef: recoveryCandidateRef, excludedCandidateRefs: excludedCandidateRefs,
               smartAccessVpnFallback: smartAccessVpnFallback, onMaterialOrigin: onMaterialOrigin,
               retryCatalogConflict: false);
+        }
+        if (apiFailure == null && manualRoute != null && inputs.preferredCandidateRef.isNotEmpty) {
+          throw _ManualRouteExhausted(manualRoute, catalog);
         }
         throw apiFailure ?? const BootstrapFailure('Рабочее подключение не найдено. Проверь сеть и попробуй ещё раз.',
             code: 'candidate_selection_exhausted', operationalCode: 'CONN-008');
@@ -3792,7 +3820,8 @@ class ConnectionManager extends ChangeNotifier {
       }
       try {
         final cachedCandidates = automaticWhitelist
-            ? available.values.map((payload) => payload.materialCandidate!).toList()
+            ? available.values.map((payload) => payload.materialCandidate!).where((candidate) =>
+                inputs.preferredCountryCode.isEmpty || candidate.countryCode == inputs.preferredCountryCode).toList()
             : catalog.candidates.where((candidate) =>
                 candidateRefs.contains(candidate.candidateRef) && available.containsKey(candidate.candidateRef)).toList();
         final warpCandidates = cachedCandidates.where((candidate) =>
@@ -3884,6 +3913,14 @@ class ConnectionManager extends ChangeNotifier {
             // Try the next eligible group in the same order as an online connection.
           }
         }
+        if (!found && automaticWhitelist && inputs.preferredCountryCode.isNotEmpty && !inputs.temporary) {
+          for (final profile in available.values) {
+            final code = profile.materialCandidate!.countryCode;
+            if (code != inputs.preferredCountryCode && code != 'ZZ' && RegExp(r'^[A-Z]{2}$').hasMatch(code)) {
+              throw _CachedCountryUnavailable(code);
+            }
+          }
+        }
         if (!found) throw const SmartConnectSelectionExhausted();
       } on SmartConnectSelectionExhausted {
         throw const BootstrapFailure('Рабочее подключение не найдено. Проверь сеть и попробуй ещё раз.',
@@ -3924,7 +3961,8 @@ class ConnectionManager extends ChangeNotifier {
 
   bool _canUseAutomaticWhitelist(ManagedProfileCacheInputs inputs) {
     final service = _bootstrapper;
-    return _clientExperience.autoWhitelistEnabled && inputs.preferredCandidateRef.isEmpty &&
+    return inputs.temporary == (_temporaryRoute != null) &&
+        _clientExperience.autoWhitelistEnabled && inputs.preferredCandidateRef.isEmpty &&
         inputs.preferredNodeCode.isEmpty && const {HostPlatform.android, HostPlatform.windows}.contains(inputs.hostPlatform) &&
         service is AppFirstRuntimeBootstrapper && !service.transportManifestEnabled &&
         _runtimeEngine is RuntimeCandidateProbing &&
@@ -4013,11 +4051,15 @@ class ConnectionManager extends ChangeNotifier {
                 _selectedRouteMode == RouteMode.excludedApps
             ? List<String>.of(_selectedAppIds)
             : const <String>[],
-        preferredNodeCode: _clientExperience.interfaceMode == PokrovInterfaceMode.advanced ? _preferredNodeCode : '',
-        preferredVariantId: _clientExperience.interfaceMode == PokrovInterfaceMode.advanced ? _preferredVariantId : 'direct',
-        preferredCountryCode: _clientExperience.preferredCountryCode,
-        preferredCandidateRef: !automaticCandidate && _clientExperience.interfaceMode == PokrovInterfaceMode.advanced
-            ? _clientExperience.preferredCandidateRef : '',
+        temporary: _temporaryRoute != null,
+        preferredNodeCode: _temporaryRoute == null && _clientExperience.interfaceMode == PokrovInterfaceMode.advanced
+            ? _preferredNodeCode : '',
+        preferredVariantId: _temporaryRoute == null && _clientExperience.interfaceMode == PokrovInterfaceMode.advanced
+            ? _preferredVariantId : 'direct',
+        preferredCountryCode: _temporaryRoute?.country ?? _clientExperience.preferredCountryCode,
+        preferredCandidateRef: _temporaryRoute?.candidate ??
+            (!automaticCandidate && _clientExperience.interfaceMode == PokrovInterfaceMode.advanced
+                ? _clientExperience.preferredCandidateRef : ''),
       );
 
   static const _whitelistRollbackMessage =
@@ -4132,7 +4174,7 @@ class ConnectionManager extends ChangeNotifier {
           mode: helperWarpPolicy.transport == WarpRuntimeTransport.psiphon
               ? 'proxy_over_warp' : selectedWarpMode ?? displayWarpPolicy.mode,
           userConsented: warpRuntimeAttemptEnabled),
-      quickSettingsEligible: _appContext.hostPlatform == HostPlatform.android &&
+      quickSettingsEligible: _temporaryRoute == null && _appContext.hostPlatform == HostPlatform.android &&
            (payload.materialCandidate?.usesWhitelistTransport != true || connectionPreference.whitelist.isNotEmpty) &&
           localSmartAccessState == null &&
           _clientExperience.firstRouteScopeConfirmed &&
@@ -4492,7 +4534,7 @@ class ConnectionManager extends ChangeNotifier {
         if (localSmartAccessState == null) _freeProfileAccess = payload.freeProfileAccess;
         _warpRuntimeConsent = warpConsentStillValid;
         _smartConnectProfile = payload.smartConnect;
-        _preferredNodeCode = requestedPreferred;
+        if (_temporaryRoute == null) _preferredNodeCode = requestedPreferred;
         _resolvedProfileNodeCode = payload.transportCatalog != null ? resolvedAutomatic
             : requestedPreferred.isNotEmpty ? requestedPreferred : resolvedAutomatic;
         _resolvedProfileVariantId =
@@ -4908,6 +4950,7 @@ class ConnectionManager extends ChangeNotifier {
         : ConnectionTransitionIntent.connect;
     _update(() {
       _connectionFailureMessage = null;
+      _routeOffer = null;
       _handoffIssue = null;
       _activePhase = actionIntent == ConnectionTransitionIntent.reconnect
           ? ConnectionPhase.recovering
@@ -5274,13 +5317,15 @@ class ConnectionManager extends ChangeNotifier {
                   ? _cachedProfileRefreshDeadline
                   : initialProfilePreparation ? _initialProfilePreparationTimeout : _actionTimeout,
             );
+            if (_temporaryRoute != null) selectedCacheInputs = _managedProfileCacheInputs;
           } on Object catch (error) {
             refreshClock.stop();
             if (error is BootstrapFailure && !error.sessionRejected &&
                 (error.statusCode == 401 || error.statusCode == 403)) {
               _cachedProfileFallbackGate.markAuthorizationDenied();
             }
-            if (!(error is TimeoutException || error is BootstrapFailure && _isTransientProfileFailure(error)) ||
+            if (cacheInputs.temporary != (_temporaryRoute != null) ||
+                !(error is TimeoutException || error is BootstrapFailure && _isTransientProfileFailure(error)) ||
                 !mayReuseCachedProfile || _cachedProfileFallbackGate.authorizationDenied) rethrow;
             // Startup may still be restoring the protected state when the
             // first lookup completes. Check the current authorization on reuse.
@@ -5760,7 +5805,10 @@ class ConnectionManager extends ChangeNotifier {
           error.operationalErrorCode != 'API-011' && _isTransientProfileFailure(error)
           ? await _classifyOfflineFailure(generation) : null;
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
-      final message = offlineMessage ?? _bootstrapFailureMessage(error, preparingProfile: preparingProfile);
+      final offer = preparingProfile ? await _alternativeFor(error) : null;
+      if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
+      _routeOffer = offer;
+      final message = _routeOffer?.message ?? offlineMessage ?? _bootstrapFailureMessage(error, preparingProfile: preparingProfile);
       _update(() {
         _activePhase = ConnectionPhase.actionRequired;
         _runtimeHeadline = _connectionFailureMessage = message;
@@ -5839,6 +5887,8 @@ class ConnectionManager extends ChangeNotifier {
       if (!_disposed && _connectionCoordinator.ownsOperation(generation)) {
         _update(() {
           if (_activePhase != ConnectionPhase.actionRequired) _activePhase = null;
+          if (_temporaryRoute != null && !retainsProtection && !_candidateRecoveryPending &&
+              _runtimeSnapshot?.phase != RuntimePhase.running) _clearRouteAlternative();
           _connectionCoordinator.finishAction();
         });
       }
@@ -6820,7 +6870,9 @@ class ConnectionManager extends ChangeNotifier {
             cacheInputs: cacheInputs,
             smartAccessVpnFallback: smartAccessVpnFallback,
             recoveryCandidateRef: currentRef, excludedCandidateRefs: failedActivations, deadline: _actionTimeout);
+        if (_temporaryRoute != null) cacheInputs = _managedProfileCacheInputs;
       } on Object catch (error) {
+        if (cacheInputs.temporary != (_temporaryRoute != null)) rethrow;
         if (error is BootstrapFailure && _unavailablePinnedCandidate(error) &&
             rollbackWhitelistSelection()) {
           _connectionDiagnostic?.complete('failed', errorCode: error.operationalErrorCode);
@@ -7061,9 +7113,12 @@ class ConnectionManager extends ChangeNotifier {
           tone: PokrovProtectionEventTone.error,
         );
       }
+      final offer = await _alternativeFor(error);
+      if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
       _update(() {
         _activePhase = ConnectionPhase.actionRequired;
-        _runtimeHeadline = _connectionFailureMessage = offlineMessage ?? (error is BootstrapFailure ? _bootstrapFailureMessage(error)
+        _routeOffer = offer;
+        _runtimeHeadline = _connectionFailureMessage = _routeOffer?.message ?? offlineMessage ?? (error is BootstrapFailure ? _bootstrapFailureMessage(error)
             : 'Не удалось восстановить подключение. Попробуй ещё раз или отключи POKROV.');
       });
     } finally {
@@ -7552,6 +7607,7 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   Future<void> _saveConnectionPreference(PokrovClientExperienceState next) async {
+    _clearRouteAlternative();
     final previousBinding = _managedProfileCacheInputs.binding('', '');
     final countryChanged = next.preferredCountryCode != _clientExperience.preferredCountryCode;
     final wasConnected = _runtimeSnapshot?.phase == RuntimePhase.running;
@@ -7734,6 +7790,7 @@ class ConnectionManager extends ChangeNotifier {
         ..._clientExperience.recentNodeCodes.where((item) => item != confirmed),
       ].take(12).toList(growable: false);
       _update(() {
+        _clearRouteAlternative();
         _preferredNodeCode = confirmed;
         _preferredVariantId = confirmedVariant;
         _stagedNodeCode = '';
@@ -7941,6 +7998,7 @@ class ConnectionManager extends ChangeNotifier {
     _cancelAutomaticFailover();
     final wasConnected = _runtimeSnapshot?.phase == RuntimePhase.running;
     _update(() {
+      _clearRouteAlternative();
       if (!wasConnected) _transportCatalog = null;
       _preferredNodeCode = '';
       _preferredVariantId = 'direct';

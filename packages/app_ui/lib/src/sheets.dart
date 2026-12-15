@@ -131,7 +131,7 @@ class _ChoiceCard extends StatelessWidget {
 /// [onDetails] (the diagnostics screen).
 class StatusSheet extends StatelessWidget {
   const StatusSheet({super.key, required this.data, required this.onPrimary, required this.onDetails,
-    this.onDisconnect, this.onChooseCountry, this.connectionPath, this.actionLabel});
+    this.onDisconnect, this.onChooseCountry, this.countryActionLabel, this.connectionPath, this.actionLabel});
 
   final StatusViewData data;
   final String? actionLabel;
@@ -139,6 +139,7 @@ class StatusSheet extends StatelessWidget {
   final VoidCallback onDetails;
   final VoidCallback? onDisconnect;
   final VoidCallback? onChooseCountry;
+  final String? countryActionLabel;
   final Widget? connectionPath;
 
   @override
@@ -193,7 +194,7 @@ class StatusSheet extends StatelessWidget {
       on
           ? SecondaryButton(label: actionLabel ?? 'Проверить снова', onPressed: onPrimary, filled: true)
           : PrimaryButton(label: actionLabel ?? 'Проверить и восстановить', onPressed: onPrimary, height: 54),
-      if (onChooseCountry != null) LinkButton(label: 'Выбрать страну', onPressed: onChooseCountry),
+      if (onChooseCountry != null) LinkButton(label: countryActionLabel ?? 'Выбрать страну', onPressed: onChooseCountry),
       if (onDisconnect != null) LinkButton(label: 'Отключить защиту сети', onPressed: onDisconnect),
     ]);
     final path = connectionPath;

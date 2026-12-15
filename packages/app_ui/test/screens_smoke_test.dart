@@ -97,6 +97,31 @@ void main() {
     expect(find.text('Отключить'), findsOneWidget);
   });
 
+  for (final desktop in [false, true]) {
+    testWidgets('temporary country action on the home screen desktop=$desktop', (tester) async {
+      tester.view.physicalSize = desktop ? const Size(1120, 790) : const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const label = 'Подключиться через Нидерланды';
+      var accepted = 0;
+      final home = HomeScreen(
+        desktop: desktop,
+        data: HomeViewData(phase: ConnectionPhase.error, tiles: _tiles(),
+          errorTitle: 'Подключение не установлено',
+          errorMessage: 'Не удалось подключиться через Испанию. Можно сменить страну до отключения VPN.'),
+        routeAlternative: (label: label, onTap: () => accepted++),
+        onToggle: _noop, onOpenStatus: _noop, onOpenAccess: _noop, onRepair: _noop, onHelp: _noop,
+      );
+      await tester.pumpWidget(MaterialApp(theme: pokrovUiTheme(), home: Scaffold(body: home)));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.ensureVisible(find.text(label));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text(label));
+      expect(accepted, 1);
+    });
+  }
+
   testWidgets('home shows the observed failure and the available action', (tester) async {
     var actions = 0;
     await _pump(tester, HomeScreen(
