@@ -181,6 +181,10 @@ gradle.taskGraph.whenReady { graph ->
         )
     }
 
+    if (releaseArtifactTaskRequested && !pokrovPrivateClient && !project.file("google-services.json").isFile()) {
+        throw new GradleException("Public Android releases require android/app/google-services.json for Firebase notifications.")
+    }
+
     if (releaseArtifactTaskRequested && hasAnyProductionReleaseSigning && !hasProductionReleaseSigning) {
         throw new GradleException(
             "Android production signing inputs are incomplete. Configure all four canonical ANDROID_SIGNING_* inputs."

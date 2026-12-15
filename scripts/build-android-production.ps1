@@ -109,6 +109,16 @@ if ($SyncRuntime -or $CoreArtifactDirectory) {
 }
 & (Join-Path $PSScriptRoot "check-client-version-parity.ps1") @versionParityArguments
 $androidRoot = Join-Path $repoRoot "apps\android_shell"
+if (-not $PrivateClientDefinesFile) {
+  $googleServices = Join-Path $androidRoot 'android\app\google-services.json'
+  if (-not (Test-Path -LiteralPath $googleServices -PathType Leaf)) {
+    $firebaseSource = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) 'POKROV\push\firebase\google-services.json'
+    if (-not (Test-Path -LiteralPath $firebaseSource -PathType Leaf)) {
+      throw "Public builds require the Android Firebase configuration in the protected POKROV push folder."
+    }
+    [IO.File]::Copy($firebaseSource, $googleServices, $false)
+  }
+}
 $pubspecPath = Join-Path $androidRoot "pubspec.yaml"
 $pubspecText = Get-Content -Raw -LiteralPath $pubspecPath
 $versionMatch = [regex]::Match($pubspecText, "(?m)^version:\s*([^\s]+)\s*$")
@@ -205,6 +215,9 @@ try {
 $apksigner = Resolve-AndroidBuildTool -FileName "apksigner.bat"
 $expectedFingerprint = ([string]$metadata.certificate_sha256).Replace(":", "").ToUpperInvariant()
 $aapt = Resolve-AndroidBuildTool -FileName "aapt.exe"
+if (-not $PrivateClientDefinesFile) {
+  $aapt2 = Resolve-AndroidBuildTool -FileName "aapt2.exe"
+}
 $artifacts = @(
   [ordered]@{
     path = Join-Path $outputDirectory "app-direct-release.apk"
@@ -234,6 +247,13 @@ foreach ($artifact in $artifacts) {
     throw "An expected production APK was not produced."
   }
 
+  if (-not $PrivateClientDefinesFile) {
+    $resources = @(& $aapt2 dump resources $apkPath 2>&1 | Select-String -Pattern 'string/(google_app_id|gcm_defaultSenderId|google_api_key|project_id)\b' |
+      ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
+    if ($LASTEXITCODE -ne 0 -or $resources.Count -ne 4) {
+      throw "The Android package is missing Firebase resources. Do not distribute this APK."
+    }
+  }
   $archive = [IO.Compression.ZipFile]::OpenRead($apkPath)
   try {
     $modelEntry = $archive.GetEntry('assets/flutter_assets/packages/pokrov_app_shell/assets/models/candidate-ranker-v1.bin')
