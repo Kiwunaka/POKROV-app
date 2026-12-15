@@ -2429,6 +2429,18 @@ void main() {
     expect(waits.where((waiting) => waiting), hasLength(19));
     expect(waits.last, isFalse);
     expect(ready.candidateMaterials, contains(otherNodeRef));
+
+    const pinnedInputs = ManagedProfileCacheInputs(hostPlatform: HostPlatform.windows,
+        routeMode: RouteMode.fullTunnel, preferredCandidateRef: realityRef);
+    await online.resolveManagedProfile(hostPlatform: pinnedInputs.hostPlatform, routeMode: pinnedInputs.routeMode,
+        preferredCandidateRef: realityRef, selectedCandidateRef: realityRef, selectCandidate: false,
+        runtimeFeatures: {...features}..remove(RuntimeTransportFeature.youtubeFailover));
+    final backups = await create(offline: true).loadCachedManagedCandidateProfiles(pinnedInputs,
+        candidateRefs: {otherNodeRef, xhttpRef}, runtimeFeatures: features);
+    expect(backups.keys, [otherNodeRef], reason: 'restore the other German exit but keep the pinned protocol');
+    await online.resolveManagedProfile(hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode,
+        preferredNodeCode: 'de', selectCandidate: false, cacheResult: false, runtimeFeatures: features);
+    expect(queries.last['selected_ingress'], 'direct');
   });
 
   test('Manually enabled Premium DNSTT retains its VLESS boundary online and in the protected cache', () async {

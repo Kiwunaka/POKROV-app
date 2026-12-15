@@ -3175,6 +3175,7 @@ class ConnectionManager extends ChangeNotifier {
   Future<ManagedProfilePayload> _resolveManagedProfile({
     Duration? deadline,
     ManagedProfileCacheInputs? cacheInputs,
+    ManagedProfilePayload? previousProfile,
     bool initialProfilePreparation = false,
     bool awaitActivation = false,
     bool coldConnect = false,
@@ -3270,6 +3271,7 @@ class ConnectionManager extends ChangeNotifier {
     final engine = _runtimeEngine;
     final discoverCandidates = !signedTransport && engine is RuntimeCandidateProbing && features.isNotEmpty;
     final useCandidateProbes = discoverCandidates && _connectionCoordinator.actionInFlight;
+    domain.TransportCandidate? replacementFor;
     Future<ManagedProfilePayload> resolve({String candidateRef = '', bool select = true,
         bool cache = true, Future<void>? stop, Duration? preparationTimeout}) => _bootstrapper.resolveManagedProfile(
       timeout: _connectDeadline?.command == _commandNumber
@@ -3282,9 +3284,9 @@ class ConnectionManager extends ChangeNotifier {
       runtimeFeatures: features,
       coreRelease: _runtimeSnapshot?.coreVersion,
       selectedApps: inputs.selectedApps,
-      preferredNodeCode: inputs.preferredNodeCode,
+      preferredNodeCode: replacementFor == null ? inputs.preferredNodeCode : '',
       preferredVariantId: inputs.preferredNodeCode.trim().isEmpty ? 'direct' : inputs.preferredVariantId,
-      preferredCountryCode: inputs.preferredCountryCode,
+      preferredCountryCode: replacementFor?.countryCode ?? inputs.preferredCountryCode,
       preferredCandidateRef: inputs.preferredCandidateRef,
       excludedNodeCodes: inputs.preferredNodeCode.trim().isEmpty ? _activeAutomaticNodeExclusions() : const <String>{},
       onAccessWaiting: awaitActivation && preparationTimeout == null
@@ -3308,10 +3310,29 @@ class ConnectionManager extends ChangeNotifier {
     _invitationAuthorityGeneration = invitation == null ? null : generation;
     final pinnedCandidate = pinnedCandidatePreference(inputs.preferredCandidateRef);
     final manualWhitelistProfile = whitelistProfile(inputs.preferredCandidateRef);
-    var payload = invitation?.payload ?? await resolve(candidateRef: pinnedCandidate,
-        select: !discoverCandidates, cache: !useCandidateProbes);
+    ManagedProfilePayload payload;
+    try {
+      payload = invitation?.payload ?? await resolve(candidateRef: pinnedCandidate,
+          select: !discoverCandidates, cache: !useCandidateProbes);
+    } on BootstrapFailure catch (error) {
+      // A retired selection can return 409 before a new catalog is delivered.
+      // Use the previous choice only as a constraint on freshly admitted routes.
+      if (!useCandidateProbes || !error.isUnavailableManagedCandidate || error.sessionRejected ||
+          invitation != null || _tcpFallbackFromRevision.isNotEmpty) rethrow;
+      requireCurrent();
+      final previous = previousProfile?.transportCatalog ?? _transportCatalog;
+      if (previous == null) rethrow;
+      replacementFor = inputs.manualRoute(previous,
+          proven: previousProfile?.resumeProven == true ? previousProfile?.materialCandidate : null);
+      if (replacementFor == null) rethrow;
+      payload = await resolve(select: false, cache: false);
+    }
     requireCurrent();
     final catalog = payload.transportCatalog;
+    if (replacementFor != null && catalog == null) {
+      throw const BootstrapFailure('Нет подходящего сервера в выбранной стране.',
+          code: 'candidate_selection_exhausted', operationalCode: 'CONN-008');
+    }
     if (!useCandidateProbes && catalog != null &&
         !usesSelectedWhitelistProfile(payload.materialCandidate ?? catalog.selected, inputs.preferredCandidateRef)) {
       throw const BootstrapFailure('Рабочее подключение не найдено. Проверь сеть и попробуй ещё раз.',
@@ -3367,8 +3388,8 @@ class ConnectionManager extends ChangeNotifier {
         requireCurrent();
         if (remembered != null) _candidateSelector.restoreSuccess(key, remembered);
       }
-      var country = inputs.preferredCountryCode;
-      if (inputs.preferredNodeCode.isNotEmpty) {
+      var country = replacementFor?.countryCode ?? inputs.preferredCountryCode;
+      if (replacementFor == null && inputs.preferredNodeCode.isNotEmpty) {
         for (final candidate in catalog.candidates) {
           if (candidate.nodeCode == inputs.preferredNodeCode) { country = candidate.nodeCountryCode(catalog.candidates); break; }
         }
@@ -3383,11 +3404,10 @@ class ConnectionManager extends ChangeNotifier {
         if (bundled.isEmpty) catalog.selectedCandidateRef: initial,
         ...bundled,
       };
+      final manualRoute = replacementFor ?? inputs.manualRoute(catalog);
       final eligibleCandidates = catalog.candidates.where((candidate) =>
           (candidate.warpMode == 'warp_direct' || country.isEmpty || candidate.nodeCountryCode(catalog.candidates) == country) &&
-          usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef) &&
-          (pinnedCandidate.isEmpty || candidate.candidateRef == pinnedCandidate) &&
-          (candidate.warpMode == 'warp_direct' || inputs.preferredNodeCode.isEmpty || candidate.nodeCode == inputs.preferredNodeCode)).toList();
+          inputs.matchesRoute(candidate, manualRoute)).toList();
       final warpCandidates = eligibleCandidates.where((candidate) =>
           candidate.warpMode != null && candidate.warpMode != 'warp_direct' &&
           (candidateWarpPolicy.transport != WarpRuntimeTransport.psiphon ||
@@ -3440,6 +3460,7 @@ class ConnectionManager extends ChangeNotifier {
             // Country was checked against the full catalog before grouping.
             cancelled: cancelled,
             recoveryCandidateRef: recoveryCandidateRef,
+            manualCandidateRef: manualRoute?.candidateRef ?? '',
             excludedCandidateRefs: excludedCandidateRefs,
             diversifyFailedHandoffs: _isWindowsAutoRoute(inputs) && identical(group, ordinaryCandidates),
             probeTimeout: alternateHelper || manualWhitelistProfile.isNotEmpty
@@ -3537,11 +3558,9 @@ class ConnectionManager extends ChangeNotifier {
         try {
           await (cache as CachedManagedProfileBootstrapper).cacheResolvedManagedProfile(inputs, payload, cancelled: cancelled);
           final selected = payload.materialCandidate!;
-          final alternatives = SmartConnectCandidateSelector.cacheAlternatives(selected,
-              eligibleCandidates.where((candidate) => materialized.containsKey(candidate.candidateRef)),
-              countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog);
+          final alternatives = inputs.reserves(selected,
+              eligibleCandidates.where((candidate) => materialized.containsKey(candidate.candidateRef)), catalog);
           for (final candidate in alternatives) {
-            if (pinnedCandidate.isNotEmpty) break;
             final alternate = materialized[candidate.candidateRef]!;
             await (cache as CachedManagedProfileBootstrapper).cacheResolvedManagedProfile(
                 inputs, alternate, cancelled: cancelled, candidateOnly: true);
@@ -3651,7 +3670,8 @@ class ConnectionManager extends ChangeNotifier {
 
   // A downloaded profile still needs candidate selection. Only a previous
   // protected connection with a current access window may start immediately.
-  bool _canResumeProven(ManagedProfileCacheInputs inputs, ManagedProfilePayload profile) {
+  bool _canResumeProven(ManagedProfileCacheInputs inputs, ManagedProfilePayload profile,
+      {bool activeSession = false}) {
     final candidate = profile.materialCandidate;
     final access = profile.freeProfileAccess;
     final service = _bootstrapper;
@@ -3662,12 +3682,11 @@ class ConnectionManager extends ChangeNotifier {
         _subscriptionInfo?.lane == 'expiredOrBlocked' ||
         _invitationAuthority != null || service is AppFirstRuntimeBootstrapper && service.invitationNetworkDeferred ||
         _runtimeEngine is! RuntimeCandidateProbing || _warpRuntimeRetryPending) return false;
-    final pinned = pinnedCandidatePreference(inputs.preferredCandidateRef);
-    return usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef) &&
-        (pinned.isEmpty || candidate.candidateRef == pinned) &&
-        (inputs.preferredNodeCode.isEmpty
-            ? !_activeAutomaticNodeExclusions().contains(candidate.nodeCode)
-            : candidate.nodeCode == inputs.preferredNodeCode) &&
+    // A cold start must try the original preference again. A running service
+    // can keep the verified replacement until the user disconnects.
+    final manual = activeSession ? inputs.manualRoute(profile.transportCatalog!, proven: candidate) : null;
+    return inputs.matchesRoute(candidate, manual) &&
+        (candidate.nodeCode == inputs.preferredNodeCode || !_activeAutomaticNodeExclusions().contains(candidate.nodeCode)) &&
         (inputs.preferredCountryCode.isEmpty ||
             candidate.nodeCountryCode(profile.transportCatalog!.candidates) == inputs.preferredCountryCode) &&
         (candidate.warpMode == null || _explicitWarpRuntimeConsent == true &&
@@ -3730,15 +3749,14 @@ class ConnectionManager extends ChangeNotifier {
       final service = cache as CachedManagedProfileBootstrapper;
       final cachedWarpAllowed = _explicitWarpRuntimeConsent == true;
       final manualWhitelistProfile = whitelistProfile(inputs.preferredCandidateRef);
-      final pinnedCandidate = pinnedCandidatePreference(inputs.preferredCandidateRef);
+      final manualRoute = inputs.manualRoute(catalog,
+          proven: cached.resumeProven ? cached.materialCandidate : null);
       final helperTransport = _clientExperience.routingPreferences.connectionHelper;
       final features = _runtimeSnapshot?.availableTransportFeatures ?? const <RuntimeTransportFeature>{};
       final candidateRefs = catalog.candidates.where((candidate) =>
-          usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef) &&
-          (pinnedCandidate.isEmpty || candidate.candidateRef == pinnedCandidate) &&
+          inputs.matchesRoute(candidate, manualRoute) &&
           (candidate.warpMode == 'warp_direct' || inputs.preferredCountryCode.isEmpty ||
               candidate.nodeCountryCode(catalog.candidates) == inputs.preferredCountryCode) &&
-          (candidate.warpMode == 'warp_direct' || inputs.preferredNodeCode.isEmpty || candidate.nodeCode == inputs.preferredNodeCode) &&
           (candidate.warpMode == null || cachedWarpAllowed &&
             (helperTransport != WarpRuntimeTransport.psiphon ||
                 candidate.warpMode == 'proxy_over_warp' && candidate.network == 'tcp')))
@@ -3811,6 +3829,7 @@ class ConnectionManager extends ChangeNotifier {
               contextGeneration: context,
               cancelled: _connectionCoordinator.whenOperationEnds(generation),
               recoveryCandidateRef: recoveryCandidateRef, excludedCandidateRefs: excludedCandidateRefs,
+              manualCandidateRef: manualRoute?.candidateRef ?? '',
               diversifyFailedHandoffs: _isWindowsAutoRoute(inputs) && identical(group, ordinaryCandidates),
               selectionTimeout: _withinConnectBudget(automaticWhitelist ? _dnsCandidateSelectionTimeout * 2
                   : alternateHelper ? helperTimeout : manualWhitelistProfile.isNotEmpty
@@ -3906,7 +3925,7 @@ class ConnectionManager extends ChangeNotifier {
   bool _canUseAutomaticWhitelist(ManagedProfileCacheInputs inputs) {
     final service = _bootstrapper;
     return _clientExperience.autoWhitelistEnabled && inputs.preferredCandidateRef.isEmpty &&
-        const {HostPlatform.android, HostPlatform.windows}.contains(inputs.hostPlatform) &&
+        inputs.preferredNodeCode.isEmpty && const {HostPlatform.android, HostPlatform.windows}.contains(inputs.hostPlatform) &&
         service is AppFirstRuntimeBootstrapper && !service.transportManifestEnabled &&
         _runtimeEngine is RuntimeCandidateProbing &&
         _invitationAuthority == null && !service.invitationNetworkDeferred &&
@@ -5245,7 +5264,7 @@ class ConnectionManager extends ChangeNotifier {
               if (resumed != null) materialOrigin = 'cached_fallback';
             }
             managedProfile = resumed ?? await _resolveManagedProfile(
-              ownerGeneration: generation,
+              ownerGeneration: generation, previousProfile: cachedPayload,
               onMaterialOrigin: (origin) => materialOrigin = origin,
               initialProfilePreparation: initialProfilePreparation,
               awaitActivation: firstActivation && savedBypass?.isNotEmpty != true,
@@ -6071,7 +6090,7 @@ class ConnectionManager extends ChangeNotifier {
         cache is! CachedManagedProfileBootstrapper || inputs == null || snapshot == null ||
         digest == null || selected == null || _activeCandidateRef != selected.candidateRef ||
         selected.usesWhitelistTransport || selected.warpMode != null || _stagedProfileUsesWarp ||
-        inputs.preferredCandidateRef.isNotEmpty || inputs.routeMode == RouteMode.selectiveServices ||
+        inputs.routeMode == RouteMode.selectiveServices ||
         _activeFirstProviderQa != null || _invitationAuthority != null || _smartAccessRouteProfile != null ||
         snapshot.transportLeaseActive == true || snapshot.transportProofPending == true) return;
     final serial = ++_recoveryPublication;
@@ -6094,7 +6113,7 @@ class ConnectionManager extends ChangeNotifier {
       final now = DateTime.now().toUtc();
       if (primary == null || primary.freeProfileAccess == null || !primary.resumeProven ||
           primary.cacheEntryId != _stagedProfileCacheEntryId ||
-          primary.recoveryUntil?.isAfter(now) != true || !_canResumeProven(inputs, primary) ||
+          primary.recoveryUntil?.isAfter(now) != true || !_canResumeProven(inputs, primary, activeSession: true) ||
           primary.freeProfileAccess?.accessState != _freeProfileAccess?.accessState) {
         await (engine as RuntimeRecoveryProfiles).configureRecoveryProfiles(digest, const [], null);
         return;
@@ -6103,9 +6122,8 @@ class ConnectionManager extends ChangeNotifier {
           candidateRefs: allowed.map((candidate) => candidate.candidateRef).toSet(),
           runtimeFeatures: snapshot.availableTransportFeatures, coreRelease: snapshot.coreVersion);
       if (!current()) return;
-      final alternatives = SmartConnectCandidateSelector.cacheAlternatives(selected,
-          allowed.where((candidate) => materials.containsKey(candidate.candidateRef)),
-          countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog);
+      final alternatives = inputs.reserves(selected,
+          allowed.where((candidate) => materials.containsKey(candidate.candidateRef)), catalog, proven: selected);
       for (final candidate in alternatives) {
         final row = materials[candidate.candidateRef]!;
         if (row.recoveryUntil?.isAfter(now) != true ||
@@ -6137,13 +6155,13 @@ class ConnectionManager extends ChangeNotifier {
       domain.TransportCandidate selected, TransportCandidateCatalog catalog,
       RuntimeCandidateNetwork? network) {
     final excluded = _activeAutomaticNodeExclusions();
+    final manual = inputs.manualRoute(catalog, proven: selected);
     return catalog.candidates.where((candidate) =>
-        candidate.candidateRef != selected.candidateRef && candidate.warpMode == null &&
+        candidate.candidateRef != selected.candidateRef && inputs.matchesRoute(candidate, manual) && candidate.warpMode == null &&
         !candidate.usesWhitelistTransport && (network?.ipv6Available != false || candidate.family != 'ipv6') &&
         (inputs.preferredCountryCode.isEmpty ||
             candidate.nodeCountryCode(catalog.candidates) == inputs.preferredCountryCode) &&
-        (inputs.preferredNodeCode.isEmpty
-            ? !excluded.contains(candidate.nodeCode) : candidate.nodeCode == inputs.preferredNodeCode));
+        (candidate.nodeCode == inputs.preferredNodeCode || !excluded.contains(candidate.nodeCode)));
   }
 
   void _finalizeProvenConnection(RuntimeSnapshot snapshot) {

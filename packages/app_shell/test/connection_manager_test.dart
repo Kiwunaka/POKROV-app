@@ -4719,6 +4719,100 @@ void main() {
     expect(policies, [true, false]);
   });
 
+  TransportCandidate germanRoute(String node, int priority, {String? bridge, String country = 'DE',
+      String profile = 'legacy_reality_fallback'}) => TransportCandidate(
+    candidateRef: '$node:$profile${bridge == null ? '' : ':bridge_$bridge'}',
+    profileRef: profile, nodeCode: node, countryCode: country, bridgeId: bridge,
+    protocol: 'vless', transport: 'tcp', protection: 'reality', priority: priority, network: 'tcp',
+    flow: '', minimumClientRelease: '1.5.0', minimumCoreRelease: null,
+    platforms: {HostPlatform.android, HostPlatform.windows}, requiredFeatures: const {});
+
+  for (final offline in [false, true]) {
+    test('manual German bridge recovers through Boost and resets after stop offline=$offline', () async {
+      final primary = germanRoute('de', 5, bridge: 'lampa');
+      final second = germanRoute('de2', 3, bridge: 'rf2');
+      final boost = germanRoute('xb', 4, bridge: 'mini');
+      final routes = [
+        germanRoute('nl', 0, country: 'NL', bridge: 'mini'), germanRoute('de2', 1),
+        germanRoute('xb', 2, bridge: 'mini', profile: 'other'), second, boost, primary,
+      ];
+      final cache = _CachedBootstrapper(bundle: true)
+        ..candidates = routes
+        ..cachedCatalog = TransportCandidateCatalog(revision: 'cached',
+            selectedCandidateRef: primary.candidateRef, candidates: routes)
+        ..cacheAvailable = offline;
+      if (offline) cache.failure = TimeoutException('offline');
+      final runtime = _Runtime(hostPlatform: offline ? HostPlatform.windows : HostPlatform.android)
+        ..supportsCandidates = true
+        ..failedProbeProfiles.addAll([primary.candidateRef, second.candidateRef]);
+      final preferences = _ExperienceStore()..saved = const PokrovClientExperienceState.empty().copyWith(
+          interfaceMode: PokrovInterfaceMode.advanced, preferredCandidateRef: primary.candidateRef);
+      final manager = _manager(runtime, cache, experienceStore: preferences,
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+      addTearDown(manager.dispose);
+      manager.restoreConnectionPreferences(preferences.saved, const {});
+      await manager.connect();
+      expect(manager.status.phase, ConnectionPhase.connected);
+      expect(runtime.probedPayloads.first.profileName, primary.candidateRef);
+      expect(runtime.probedPayloads.map((row) => row.profileName),
+          everyElement(isIn([primary.candidateRef, second.candidateRef, boost.candidateRef])));
+      expect(runtime.stagedProfile, boost.candidateRef);
+      expect(preferences.saved.preferredCandidateRef, primary.candidateRef);
+      await manager.disconnect();
+      runtime.failedProbeProfiles.clear();
+      runtime.probedPayloads.clear();
+      await manager.connect();
+      expect(runtime.stagedProfile, primary.candidateRef);
+      expect(runtime.probedPayloads.map((row) => row.profileName), [primary.candidateRef]);
+      await manager.disconnect();
+
+      if (!offline) {
+        // The API now lists only the backup. The old catalog describes the
+        // manual choice, but no retired material may be probed.
+        cache.cacheAvailable = true;
+        cache.candidates = [routes[1], routes[2], boost];
+        cache.exactProfileFailure = const BootstrapFailure('Transport candidate unavailable',
+            statusCode: 409, operation: 'GET /api/client/profile/managed');
+        runtime.probedPayloads.clear();
+        await manager.connect();
+        expect(manager.status.phase, ConnectionPhase.connected);
+        expect(runtime.probedPayloads.map((row) => row.profileName), [boost.candidateRef]);
+        expect(cache.requestedCountries.last, 'DE');
+        expect(preferences.saved.preferredCandidateRef, primary.candidateRef);
+        await manager.disconnect();
+
+        cache.cachedCatalog = TransportCandidateCatalog(revision: 'cached',
+            selectedCandidateRef: boost.candidateRef, candidates: cache.candidates);
+        cache.alreadyProven = true;
+        cache.failure = TimeoutException('offline');
+        runtime.probedPayloads.clear();
+        await manager.connect();
+        expect(manager.status.phase, ConnectionPhase.connected);
+        expect(runtime.probedPayloads.map((row) => row.profileName), [boost.candidateRef]);
+        expect(preferences.saved.preferredCandidateRef, primary.candidateRef);
+        await manager.disconnect();
+      }
+    });
+  }
+
+  test('manual exit replaces only the server and never silently switches to a bridge', () async {
+    final original = germanRoute('xb', 2);
+    final replacement = germanRoute('de2', 1);
+    final bootstrap = _Bootstrapper(catalog: true, bundle: true)
+      ..candidates = [germanRoute('de', 0, bridge: 'mini'), replacement, original];
+    final runtime = _Runtime()..supportsCandidates = true..failedProbeProfiles.add(original.candidateRef);
+    final preferences = _ExperienceStore()..saved = const PokrovClientExperienceState.empty().copyWith(
+        interfaceMode: PokrovInterfaceMode.advanced, preferredNodeCode: original.nodeCode);
+    final manager = _manager(runtime, bootstrap, experienceStore: preferences);
+    addTearDown(manager.dispose);
+    manager.restoreConnectionPreferences(preferences.saved, const {});
+    await manager.connect();
+    expect(runtime.probedPayloads.map((row) => row.profileName), [original.candidateRef, replacement.candidateRef]);
+    expect(runtime.stagedProfile, replacement.candidateRef);
+    expect(preferences.saved.preferredNodeCode, original.nodeCode);
+    await manager.disconnect();
+  });
+
   test('restore migrates legacy node pins while Advanced candidate pins survive restart', () async {
     final runtime = _Runtime()..supportsCandidates = true;
     final bridge = TransportCandidate(candidateRef: 'de:bridge', profileRef: 'bridge', nodeCode: 'de',

@@ -166,6 +166,7 @@ class SmartConnectCandidateSelector {
     Future<void> Function(TransportCandidate candidate, Future<void> cancelled)? prepare,
     String preferredCountryCode = '',
     String recoveryCandidateRef = '',
+    String manualCandidateRef = '',
     bool? ipv6Available,
     String? networkClass,
     String? contextGeneration,
@@ -189,7 +190,7 @@ class SmartConnectCandidateSelector {
     final now = _now();
     _failedUntil.removeWhere((_, expires) => !expires.isAfter(now));
     final preferred = recoveryCandidateRef.isNotEmpty
-        ? recoveryCandidateRef : _successful[network];
+        ? recoveryCandidateRef : manualCandidateRef.isNotEmpty ? manualCandidateRef : _successful[network];
     final ordered = List<TransportCandidate>.of(catalog.candidates)
       ..sort((a, b) => a.priority.compareTo(b.priority));
     // Server priority separates healthy bridges, direct routes and loaded
@@ -198,6 +199,10 @@ class SmartConnectCandidateSelector {
     var group = 0;
     bool? previousBridge;
     for (final candidate in ordered) {
+      if (manualCandidateRef.isNotEmpty) {
+        priorityGroups[candidate.candidateRef] = candidate.candidateRef == preferred ? 0 : 1;
+        continue;
+      }
       final bridge = candidate.bridgeId != null;
       if (previousBridge != null && previousBridge != bridge) group++;
       priorityGroups[candidate.candidateRef] = group;
@@ -210,6 +215,7 @@ class SmartConnectCandidateSelector {
           candidate.nodeCountryCode(catalog.candidates) == preferredCountryCode)).toList();
     final remembered = eligible.where((candidate) =>
       candidate.candidateRef == recoveryCandidateRef ||
+      recoveryCandidateRef.isEmpty && candidate.candidateRef == manualCandidateRef ||
       !_failedUntil.containsKey((network, candidate.candidateRef))).toList();
     final candidates = remembered.isEmpty ? eligible : remembered;
     candidates.sort((a, b) {

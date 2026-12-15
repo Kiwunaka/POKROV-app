@@ -83,8 +83,7 @@ class _ResumeReserve {
   Future<void> _probe() async {
     try {
       final selected = primary.materialCandidate!;
-      if (selected.warpMode != null || selected.usesWhitelistTransport ||
-          inputs.preferredCandidateRef.isNotEmpty || !_usable(network)) return;
+      if (selected.warpMode != null || selected.usesWhitelistTransport || !_usable(network)) return;
       final tried = <String, String>{};
       for (var pass = 0; current && pass < 2; pass++) {
         if (pass == 1 && !await Future.any([refresh, _stop.future.then((_) => false)])) return;
@@ -98,9 +97,8 @@ class _ResumeReserve {
                 runtimeFeatures: owner._runtimeSnapshot?.availableTransportFeatures,
                 coreRelease: owner._runtimeSnapshot?.coreVersion);
         if (!current) return;
-        final alternatives = SmartConnectCandidateSelector.cacheAlternatives(selected,
-            catalog.candidates.where((c) => profiles.containsKey(c.candidateRef)),
-            countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog);
+        final alternatives = inputs.reserves(selected,
+            catalog.candidates.where((c) => profiles.containsKey(c.candidateRef)), catalog);
         for (final candidate in alternatives) {
           final payload = profiles[candidate.candidateRef]!;
           if (payload.cacheEntryId.isEmpty || tried[candidate.candidateRef] == payload.configPayload) continue;

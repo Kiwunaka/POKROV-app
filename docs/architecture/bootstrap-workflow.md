@@ -13,7 +13,9 @@ The shell restores [persisted state](persisted-state-contract.md), reads the ins
 
 The runtime package verifies and materializes a managed profile for the selected route mode. The profile can come from the authenticated backend or from the protected cache while ordinary access remains valid. Reevaluate entitlement, policy and catalog restrictions at reuse. Cached location display data cannot restore a connection. Service restrictions or revocation must settle on the affected runtime before another route can use it.
 
-For a bridge connection, the protected cache prioritizes an independent physical bridge and an ordinary direct VPN route when available. Recovery keeps a direct VPN option within its three probes if the first two options both require bridges. Manual country and protocol restrictions still apply.
+For an automatic bridge connection, the protected cache prioritizes an independent physical bridge and an ordinary direct VPN route when available. Recovery keeps a direct VPN option within its three probes if the first two options both require bridges.
+
+For a manual ordinary server or bridge, try the saved selection first. An equivalent route keeps the country, transport profile, protocol, protection and direct or bridge ingress, including the bridge transport. A confirmed unavailable selection can trigger a fresh country catalog lookup using the last known choice as a constraint. Only currently admitted material is eligible. A proven replacement can recover from the protected cache while the API is unreachable. The replacement leaves preferences unchanged, so the next connection after a user stop starts with the original choice.
 
 The native host accepts the prepared identity and owns the VPN service or installed privileged helper. Start, cancel, restart, stop and proof results are scoped to that identity. A stale callback or completed previous operation does not settle the current attempt. If route intent or uplink changes while connecting, invalidate the affected work. See the [host runtime contract](platform-privilege-runtime-contract.md).
 

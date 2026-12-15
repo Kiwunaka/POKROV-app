@@ -250,6 +250,58 @@ class ManagedProfileCacheInputs {
 
   String get whitelist => whitelistProfile(preferredCandidateRef);
 
+  /// Use the admitted catalog to interpret a manual selection. An opaque ref
+  /// alone cannot establish the country, transport or type of ingress.
+  TransportCandidate? manualRoute(TransportCandidateCatalog catalog, {TransportCandidate? proven}) {
+    if (whitelist.isNotEmpty || preferredVariantId != 'direct') return null;
+    final ref = preferredCandidateRef;
+    if (ref.isEmpty && preferredNodeCode.isEmpty) return null;
+    final original = ref.isNotEmpty
+        ? catalog.candidates.where((row) => row.candidateRef == ref).firstOrNull
+        : catalog.candidates.where((row) => row.nodeCode == preferredNodeCode &&
+            row.bridgeId == null && row.warpMode == null && !row.usesWhitelistTransport).firstOrNull;
+    // The latest authorized catalog may omit the retired route. Only a proven
+    // profile bound to this exact account, device and preference can stand in.
+    final selected = original ?? proven;
+    if (selected == null || selected.warpMode != null || selected.usesWhitelistTransport ||
+        selected.bridgeId == 'rf2-awg-de2') return null;
+    return selected;
+  }
+
+  bool matchesRoute(TransportCandidate row, TransportCandidate? manual) {
+    if (!usesSelectedWhitelistProfile(row, preferredCandidateRef)) return false;
+    if (manual != null) {
+      if (row.candidateRef == manual.candidateRef) return true;
+      return row.warpMode == null && row.countryCode == manual.countryCode &&
+          row.profileRef == manual.profileRef && row.protocol == manual.protocol &&
+          row.transport == manual.transport && row.protection == manual.protection &&
+          row.flow == manual.flow && row.network == manual.network &&
+          (row.bridgeId == null) == (manual.bridgeId == null) && row.bridgeId != 'rf2-awg-de2' &&
+          row.requiredFeatures.contains(RuntimeTransportFeature.xhttp) ==
+              manual.requiredFeatures.contains(RuntimeTransportFeature.xhttp);
+    }
+    final pin = pinnedCandidatePreference(preferredCandidateRef);
+    return (pin.isEmpty || row.candidateRef == pin) &&
+        (preferredNodeCode.isEmpty || row.nodeCode == preferredNodeCode || row.warpMode == 'warp_direct');
+  }
+
+  List<TransportCandidate> reserves(TransportCandidate selected,
+      Iterable<TransportCandidate> candidates, TransportCandidateCatalog catalog,
+      {TransportCandidate? proven}) {
+    final manual = manualRoute(catalog, proven: proven);
+    final allowed = candidates.where((row) =>
+        row.candidateRef != selected.candidateRef && matchesRoute(row, manual));
+    if (manual == null) {
+      return SmartConnectCandidateSelector.cacheAlternatives(selected, allowed,
+          countryOnly: preferredCountryCode.isNotEmpty, catalog: catalog);
+    }
+    final rows = allowed.toList()..sort((a, b) => a.priority.compareTo(b.priority));
+    final ingress = SmartConnectCandidateSelector._independentIngress(selected, rows);
+    final seen = {selected.nodeCode, if (ingress != null) ingress.nodeCode};
+    return [if (ingress != null) ingress, ...rows.where((row) => seen.add(row.nodeCode)),
+        ...rows.where((row) => row != ingress && row.nodeCode == selected.nodeCode)].take(2).toList();
+  }
+
   ManagedProfileCacheInputs forWhitelist(String profile) => ManagedProfileCacheInputs(
     hostPlatform: hostPlatform, routeMode: routeMode, selectedApps: selectedApps,
     preferredCandidateRef: automaticWhitelistPreference(profile),
@@ -3711,14 +3763,10 @@ class AppFirstRuntimeBootstrapper
         final catalog = payload.transportCatalog!;
         final eligible = catalog.candidates.where((candidate) =>
             bundled.containsKey(candidate.candidateRef) &&
-            usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef) &&
-            (inputs.preferredNodeCode.isEmpty || candidate.nodeCode == inputs.preferredNodeCode));
+            usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef));
         final alternatives = inputs.whitelist.isNotEmpty
             ? eligible.where((candidate) => candidate.candidateRef != payload.materialCandidate!.candidateRef)
-            : pinnedCandidatePreference(inputs.preferredCandidateRef).isEmpty
-                ? SmartConnectCandidateSelector.cacheAlternatives(payload.materialCandidate!, eligible,
-                    countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog)
-                : const <TransportCandidate>[];
+            : inputs.reserves(payload.materialCandidate!, eligible, catalog);
         for (final candidate in alternatives) {
           bundledCandidates.add(download(bundled[candidate.candidateRef]!));
         }
@@ -3799,14 +3847,11 @@ class AppFirstRuntimeBootstrapper
     await cacheResolvedManagedProfile(inputs, selected, cancelled: cancelled);
     final catalog = selected.transportCatalog;
     if (catalog == null) return;
-    if (pinnedCandidate.isNotEmpty) return;
+    if (pinnedCandidate.isNotEmpty && inputs.manualRoute(catalog) == null) return;
     final bundled = selected.candidateMaterials;
-    final alternatives = SmartConnectCandidateSelector.cacheAlternatives(selected.materialCandidate!,
-        catalog.candidates.where((candidate) =>
-            usesSelectedWhitelistProfile(candidate, inputs.preferredCandidateRef) &&
-            (bundled.isEmpty || bundled.containsKey(candidate.candidateRef)) &&
-            (inputs.preferredNodeCode.isEmpty || candidate.nodeCode == inputs.preferredNodeCode)),
-        countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog);
+    final alternatives = inputs.reserves(selected.materialCandidate!,
+        catalog.candidates.where((candidate) => bundled.isEmpty || bundled.containsKey(candidate.candidateRef)),
+        catalog);
     final refs = <String>{};
     for (final (index, candidate) in alternatives.indexed) {
       // The extra network-family reserve must not add an exact-profile request.
@@ -4136,7 +4181,8 @@ class AppFirstRuntimeBootstrapper
             waitForVpnNode: waitForVpnNode,
             includeReserves: includeCandidateReserves || preferredCandidateRef.isNotEmpty &&
                 preferredCandidateRef == selectedCandidateRef &&
-                runtimeFeatures.contains(RuntimeTransportFeature.youtubeFailover),
+                (whitelistProfile(preferredCandidateRef).isEmpty ||
+                    runtimeFeatures.contains(RuntimeTransportFeature.youtubeFailover)),
             tcpFallbackFromRevision: tcpFallbackFromRevision,
             state: state,
             hostPlatform: hostPlatform,
@@ -8056,6 +8102,8 @@ class AppFirstRuntimeBootstrapper
             .map((feature) => feature.wireName).toList()..sort()).join(','),
         if (coreRelease != null && coreRelease.isNotEmpty) 'core_release': coreRelease,
         if (selectedCandidateRef.isNotEmpty) 'selected_candidate_ref': selectedCandidateRef,
+        if (preferredNodeCode.isNotEmpty && selectedCandidateRef.isEmpty && manualWhitelistProfile.isEmpty)
+          'selected_ingress': 'direct',
         'whitelist_profile': manualWhitelistProfile.isEmpty ? 'none' : manualWhitelistProfile,
       };
       requestPath += '${requestPath.contains('?') ? '&' : '?'}${Uri(queryParameters: query).query}';
