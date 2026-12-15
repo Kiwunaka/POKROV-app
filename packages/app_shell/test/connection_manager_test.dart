@@ -71,6 +71,7 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
   StackTrace? failureStack;
   String? lastCoreRelease;
   bool lastAutoProbe = false;
+  void Function(bool)? signalAccessWait;
   Set<RuntimeTransportFeature> lastRuntimeFeatures = const {};
   Duration? lastProfileTimeout;
   final profileTimeouts = <Duration?>[];
@@ -100,6 +101,8 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
     String? coreRelease,
     bool selectCandidate = true,
     bool autoProbe = false,
+    void Function(Map<String, int>)? onFirstConnect,
+    void Function(bool)? onAccessWaiting,
     String selectedCandidateRef = '',
     bool cacheResult = true,
     bool waitForVpnNode = false,
@@ -108,6 +111,7 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
   }) async {
     lastCoreRelease = coreRelease;
     lastAutoProbe = autoProbe;
+    signalAccessWait = onAccessWaiting;
     lastRuntimeFeatures = runtimeFeatures;
     lastProfileTimeout = timeout;
     profileTimeouts.add(timeout);
@@ -440,6 +444,8 @@ class _QaProfileFailureBootstrapper extends AppFirstRuntimeBootstrapper {
     String preferredCandidateRef = '', Set<String> excludedNodeCodes = const {},
     String tcpFallbackFromRevision = '', Set<RuntimeTransportFeature> runtimeFeatures = const {},
     String? coreRelease, bool selectCandidate = true, bool autoProbe = false, String selectedCandidateRef = '',
+    void Function(Map<String, int>)? onFirstConnect,
+    void Function(bool)? onAccessWaiting,
     bool cacheResult = true, bool waitForVpnNode = false, bool whitelistPrefetch = false,
     bool includeCandidateReserves = false,
     Duration? timeout, Future<void>? cancelled,
@@ -9734,19 +9740,21 @@ void main() {
     expect(report['failure_kind'], 'catalog_clock_rollback');
   });
 
-  test('new command cancels profile work and ignores its late result',
-      () async {
+  testWidgets('pending first access keeps the command cancellable and ignores its late result', (tester) async {
     final runtime = _Runtime()..supportsCandidates = true;
     final bootstrapper = _CachedBootstrapper()
       ..cacheAvailable = false
       ..gate = Completer<void>();
     final manager = _manager(runtime, bootstrapper);
-    addTearDown(manager.dispose);
     final first = manager.connect();
     await bootstrapper.entered.future;
     expect(bootstrapper.lastProfileTimeout, const Duration(seconds: 40));
+    bootstrapper.signalAccessWait!(true);
+    await tester.pump(const Duration(minutes: 5));
+    expect(manager.canCancel, isTrue);
+    expect(runtime.connectCalls, 0);
     final disconnect = manager.disconnect();
-    await Future<void>.delayed(Duration.zero);
+    await tester.pump();
     expect(bootstrapper.cancelled, isTrue);
     bootstrapper.gate!.complete();
     await Future.wait([first, disconnect]);
@@ -9769,6 +9777,7 @@ void main() {
     expect(bootstrapper.lastProfileTimeout, const Duration(seconds: 3));
     expect(manager.status.phase, ConnectionPhase.connected);
     expect(runtime.connectCalls, 1);
+    manager.dispose();
   });
 
   testWidgets('replacement joins initialize and keeps one native owner', (tester) async {

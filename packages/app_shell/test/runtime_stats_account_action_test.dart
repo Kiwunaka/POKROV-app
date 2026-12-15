@@ -244,11 +244,15 @@ void main() {
             const SmartConnectCandidateProbeResult.failure('timeout', duration: Duration(milliseconds: 20)));
         attempt.enter(ConnectionDiagnosticStage.routeSwitch);
       }
+      attempt.recordFirstConnect({'rights_ms': 950, 'profile_ms': 1110, 'reserve_wait_ms': 100,
+        'ready_exits': 2, 'ready_bridges': 1});
       attempt.enter(ConnectionDiagnosticStage.core);
+      attempt.recordTunnelStart(83);
       await attempt.finish('verified', node: 'nl', egressDurationMs: 120);
       final rows = pending().where((row) => row['attempt_number'] == number);
       final result = rows.singleWhere((row) => row['runtime_phase'] == 'connect_diagnostic');
       final steps = result['connection_diagnostic']['steps'] as List;
+      expect(result['connection_diagnostic']['first_connect'], containsPair('tunnel_start_ms', 83));
       expect(steps.last, containsPair('stage', 'egress'));
       expect(result['selected_node_code'], 'nl');
       final points = rows.where((row) => row['runtime_phase'] == 'connect_trace')

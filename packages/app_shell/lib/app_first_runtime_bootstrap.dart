@@ -147,6 +147,8 @@ abstract interface class ManagedProfileBootstrapper {
     String? coreRelease,
     bool selectCandidate = true,
     bool autoProbe = false,
+    void Function(Map<String, int>)? onFirstConnect,
+    void Function(bool)? onAccessWaiting,
     String selectedCandidateRef = '',
     bool cacheResult = true,
     bool waitForVpnNode = false,
@@ -3996,6 +3998,8 @@ class AppFirstRuntimeBootstrapper
     String? coreRelease,
     bool selectCandidate = true,
     bool autoProbe = false,
+    void Function(Map<String, int>)? onFirstConnect,
+    void Function(bool)? onAccessWaiting,
     String selectedCandidateRef = '',
     bool cacheResult = true,
     bool waitForVpnNode = false,
@@ -4118,6 +4122,7 @@ class AppFirstRuntimeBootstrapper
           currentOperation = 'managed_fetch';
           preparationHttpStatus = null;
           var manifest = await _fetchManagedManifest(
+            onFirstConnect: onFirstConnect,
             autoProbe: autoProbe && !selectCandidate && !cacheResult && !whitelistPrefetch &&
                 preferredCandidateRef.isEmpty && selectedCandidateRef.isEmpty && preferredNodeCode.isEmpty &&
                 preferredCountryCode.isEmpty && tcpFallbackFromRevision.isEmpty && preferredVariantId == 'direct',
@@ -4141,8 +4146,21 @@ class AppFirstRuntimeBootstrapper
             profileTimeout: timeout,
             waitForRetry: waitForRetry,
             onAccessPreparing: () => accessPreparing = true,
+            onActivationPending: onAccessWaiting == null ? null : () {
+              requests.requireActive();
+              if (timedOut) throw ManagedProfileTimeout(deadlineOperation, preparation: deadlinePreparation);
+              onAccessWaiting(true);
+              if (timeout != null) {
+                timer?.cancel();
+                timer = Timer(timeout, expireProfile);
+              }
+            },
             onProgress: progress,
-            onMaterialize: () { currentOperation = 'materialize'; progress('materialize', null); },
+            onMaterialize: () {
+              if (accessPreparing) onAccessWaiting?.call(false);
+              currentOperation = 'materialize';
+              progress('materialize', null);
+            },
           );
           currentOperation = null;
           accessPreparing = false;
@@ -4389,6 +4407,7 @@ class AppFirstRuntimeBootstrapper
       rethrow;
     } finally {
       timer?.cancel();
+      onAccessWaiting?.call(false);
       preparationClock.stop();
       requests.close(client);
     }
@@ -7863,8 +7882,74 @@ class AppFirstRuntimeBootstrapper
     );
   }
 
+  Future<Map<String, dynamic>> _waitForSecondExit(
+    Map<String, dynamic> profile, {
+    required HostPlatform platform,
+    required _ManagedProfileRequests owner,
+    required Future<Map<String, dynamic>> Function(HttpClient) refresh,
+    required Future<void> Function(Duration) delay,
+    required Stopwatch profileClock,
+    required int requestMs,
+    required void Function(Map<String, int>) record,
+  }) async {
+    final initial = _readMap(_readMap(profile['provisioning'])['first_connect']);
+    if (initial.isEmpty) return profile;
+    final wait = Stopwatch()..start();
+    int remaining(Map<String, dynamic> info) {
+      final ms = info['reserve_remaining_ms'];
+      if (info['ready_exits'] != 1 || ms is! int) return 0;
+      return ms.clamp(0, 4000);
+    }
+
+    // Subtract the network part of the first round trip. A response from a
+    // different API may shorten this deadline, never start another window.
+    final serverMs = initial['server_ms'];
+    var budget = remaining(initial) - (serverMs is int ? max<int>(0, requestMs - serverMs) : 0);
+    var info = initial;
+    HttpClient? reserve;
+    try {
+      while (budget - wait.elapsedMilliseconds > 100) {
+        await delay(Duration(milliseconds: min(500, budget - wait.elapsedMilliseconds - 100)));
+        owner.requireActive();
+        final left = budget - wait.elapsedMilliseconds;
+        if (left <= 0) break;
+        reserve ??= owner.attach(_createHttpClient(platform));
+        final next = await owner.wait(refresh(reserve).timeout(Duration(milliseconds: left)));
+        owner.requireActive();
+        if (next['status'] == 'access_preparing') return next;
+        final updated = _readMap(_readMap(next['provisioning'])['first_connect']);
+        if (updated.isEmpty) break;
+        profile = next;
+        info = updated;
+        budget = min(budget, wait.elapsedMilliseconds + remaining(info));
+      }
+    } on TimeoutException {
+      owner.requireActive();
+    } on BootstrapFailure catch (error) {
+      owner.requireActive();
+      final status = error.observedHttpStatus ?? error.statusCode;
+      if (error.sessionRejected || status == 401 || status == 403 ||
+          !((status != null && status >= 500) || const {
+            'request_socket', 'request_timeout', 'origin_socket', 'origin_timeout',
+          }.contains(error.apiFailureKind))) rethrow;
+    } finally {
+      if (reserve != null) owner.close(reserve);
+    }
+    owner.requireActive();
+    record({
+      for (final field in const ['rights_ms', 'first_ack_age_ms', 'reserve_ready_ms', 'ready_exits', 'ready_bridges'])
+        if (info[field] case final int value when value >= 0 &&
+            value <= (field.startsWith('ready_') ? 10000 : 86400000)) field: value,
+      'profile_ms': profileClock.elapsedMilliseconds.clamp(0, 3600000),
+      'reserve_wait_ms': wait.elapsedMilliseconds.clamp(0, 3600000),
+    });
+    return profile;
+  }
+
   Future<_ManagedManifestEnvelope> _fetchManagedManifest({
+    void Function()? onActivationPending,
     bool autoProbe = false,
+    void Function(Map<String, int>)? onFirstConnect,
     required _StoredBootstrapState state,
     required HostPlatform hostPlatform,
     required RouteMode routeMode,
@@ -7940,15 +8025,17 @@ class AppFirstRuntimeBootstrapper
     Map<String, dynamic> response;
     int? responseStatus;
     String? responseRequestId;
-    for (var attempt = 0; ; attempt += 1) {
-      response = await _requestJson(
+    final profileClock = Stopwatch()..start();
+    Future<Map<String, dynamic>> pull(HttpClient transport) => _requestJson(
         method: 'GET',
         path: requestPath,
-        client: client,
+        client: transport,
+        allowRetries: identical(transport, client),
         bearerToken: state.sessionToken,
         hostPlatform: hostPlatform,
         headers: {'X-POKROV-Access-Preparing': '1',
           if (autoProbe) 'X-POKROV-Auto-Probe': '1',
+          if (onFirstConnect != null) 'X-POKROV-First-Connect': '1',
           if (carrierHeader != null) 'X-Portal-Carrier': carrierHeader},
         onProgress: onProgress,
         onResponse: (status, requestId) {
@@ -7957,13 +8044,29 @@ class AppFirstRuntimeBootstrapper
         },
         waitForRetry: waitForRetry,
       );
+    var checkedReserve = false;
+    for (var attempt = 0; ; attempt += 1) {
+      final started = profileClock.elapsedMilliseconds;
+      response = await pull(client);
+      if (onFirstConnect != null && !checkedReserve && response['status'] != 'access_preparing') {
+        final owner = _managedRequestOwners[client]!;
+        if (_readMap(_readMap(response['provisioning'])['first_connect'])['ready_exits'] == 1) {
+          checkedReserve = true;
+        }
+        response = await _waitForSecondExit(response, platform: hostPlatform, owner: owner,
+            refresh: pull, delay: waitForRetry ?? _delayScheduler, profileClock: profileClock,
+            requestMs: profileClock.elapsedMilliseconds - started, record: onFirstConnect);
+      }
       final onlyLocalWarp = waitForVpnNode && switch (response['transport_catalog']) {
         {'candidates': [{'candidate_ref': pokrovDirectWarpCandidateRef}]} => true,
         _ => false,
       };
       if (response['status'] != 'access_preparing' && !onlyLocalWarp) break;
       onAccessPreparing?.call();
-      if (attempt >= preparingPullLimit - 1) {
+      if (onActivationPending != null && (onlyLocalWarp ||
+          responseStatus == HttpStatus.accepted && response['status'] == 'access_preparing')) {
+        onActivationPending();
+      } else if (attempt >= preparingPullLimit - 1) {
         throw BootstrapFailure(
           'Доступ ещё готовится. Нажми «Подключить», чтобы повторить попытку.',
           code: 'access_preparing', operationalCode: 'API-011',

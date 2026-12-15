@@ -89,6 +89,18 @@ final class ConnectionDiagnosticAttempt {
     _stage = null;
   }
 
+  Map<String, int>? _firstConnect;
+
+  void recordFirstConnect(Map<String, int> timing) {
+    if (_canTrace && !_finished && timing.containsKey('ready_exits') && timing.containsKey('ready_bridges')) {
+      _firstConnect = timing;
+    }
+  }
+
+  void recordTunnelStart(int elapsedMs) {
+    _firstConnect?.putIfAbsent('tunnel_start_ms', () => elapsedMs.clamp(0, 3600000));
+  }
+
   void recordCandidate(
       String node, String transport, SmartConnectCandidateProbeResult result) {
     if (_finished || !RegExp(r'^[a-z][a-z0-9_]{0,31}$').hasMatch(transport))
@@ -262,7 +274,11 @@ final class ConnectionDiagnosticAttempt {
       _binding,
       phase: 'connect_diagnostic',
       detail: {
-        'connection_diagnostic': {'outcome': outcome, 'steps': brief ? [_steps.last] : _steps}
+        'connection_diagnostic': {
+          'outcome': outcome,
+          'steps': brief ? [_steps.last] : _steps,
+          if (_firstConnect != null) 'first_connect': _firstConnect,
+        }
       },
       attempt: number,
       network: network,

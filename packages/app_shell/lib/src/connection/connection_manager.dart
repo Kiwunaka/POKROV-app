@@ -481,7 +481,7 @@ class ConnectionManager extends ChangeNotifier {
     return const Duration(seconds: 4);
   }
   ({int command, Stopwatch clock, Duration timeout, Completer<void> expired,
-    void Function() expire, void Function() close})? _connectDeadline;
+    void Function() expire, void Function() close, void Function(bool) waitForAccess})? _connectDeadline;
 
   static const _automaticNodeQuarantineTtl = Duration(minutes: 15);
   static const _maxAutomaticNodeQuarantineEntries = 8;
@@ -1113,7 +1113,7 @@ class ConnectionManager extends ChangeNotifier {
         (phases > _nativeConnectSettlementTimeout ? phases : _nativeConnectSettlementTimeout);
     final expired = Completer<void>();
     final cleanup = Completer<void>();
-    late final Timer timer;
+    late Timer timer;
     void close() {
       timer.cancel();
       if (!expired.isCompleted) expired.complete();
@@ -1152,9 +1152,23 @@ class ConnectionManager extends ChangeNotifier {
         if (!cleanup.isCompleted) cleanup.complete();
       }());
     }
+    // Only an explicit preparation response pauses the connect budget.
+    // The profile request still owns a separate timeout and cancellation.
+    void waitForAccess(bool waiting) {
+      if (expired.isCompleted || clock.isRunning != waiting) return;
+      if (waiting) {
+        timer.cancel();
+        clock.stop();
+      } else {
+        clock.start();
+        timer = Timer(timeout - clock.elapsed, expire);
+      }
+      if (!_disposed && command == _commandNumber) _publish();
+    }
+    clock.start();
     timer = Timer(timeout - clock.elapsed, expire);
     final deadline = (command: command, clock: clock, timeout: timeout,
-        expired: expired, expire: expire, close: close);
+        expired: expired, expire: expire, close: close, waitForAccess: waitForAccess);
     _connectDeadline = deadline;
     try {
       if (clock.elapsed >= timeout) expire();
@@ -3095,6 +3109,7 @@ class ConnectionManager extends ChangeNotifier {
     Duration? deadline,
     ManagedProfileCacheInputs? cacheInputs,
     bool initialProfilePreparation = false,
+    bool awaitActivation = false,
     bool coldConnect = false,
     bool suppressWarpRuntime = false,
     int? ownerGeneration,
@@ -3205,6 +3220,11 @@ class ConnectionManager extends ChangeNotifier {
       preferredCountryCode: inputs.preferredCountryCode,
       preferredCandidateRef: inputs.preferredCandidateRef,
       excludedNodeCodes: inputs.preferredNodeCode.trim().isEmpty ? _activeAutomaticNodeExclusions() : const <String>{},
+      onAccessWaiting: awaitActivation && preparationTimeout == null
+          ? _connectDeadline?.waitForAccess : null,
+      onFirstConnect: initialProfilePreparation && useCandidateProbes && candidateRef.isEmpty
+          ? (timing) { requireCurrent(); _connectionDiagnostic?.recordFirstConnect(timing); }
+          : null,
       autoProbe: useCandidateProbes && candidateRef.isEmpty && inputs.preferredNodeCode.isEmpty &&
           inputs.preferredCountryCode.isEmpty && inputs.preferredCandidateRef.isEmpty,
       selectCandidate: select, selectedCandidateRef: candidateRef, cacheResult: cache,
@@ -3429,7 +3449,7 @@ class ConnectionManager extends ChangeNotifier {
           return _resolveManagedProfile(
               ownerGeneration: generation, deadline: deadline, coldConnect: coldConnect,
               cacheInputs: inputs,
-              initialProfilePreparation: initialProfilePreparation, suppressWarpRuntime: suppressWarpRuntime,
+              initialProfilePreparation: initialProfilePreparation, awaitActivation: awaitActivation, suppressWarpRuntime: suppressWarpRuntime,
               recoveryCandidateRef: recoveryCandidateRef, excludedCandidateRefs: excludedCandidateRefs,
               smartAccessVpnFallback: smartAccessVpnFallback, onMaterialOrigin: onMaterialOrigin,
               retryCatalogConflict: false);
@@ -5049,15 +5069,16 @@ class ConnectionManager extends ChangeNotifier {
       final cachedProfileFallbackAllowed = mayReuseCachedProfile &&
           _cachedProfileFallbackGate.canFallback(
             cachedProfileAvailable: cachedProfileAvailable, inputsVerified: cachedPayload != null);
-      final initialProfilePreparation = !cachedProfileAvailable &&
+      final firstActivation = !cachedProfileAvailable &&
           (current.stagedConfigPath?.trim().isEmpty ?? true) &&
-          cacheInputs.preferredNodeCode.trim().isEmpty &&
-          cacheInputs.preferredCandidateRef.trim().isEmpty &&
-          cacheInputs.preferredVariantId == 'direct' &&
           actionIntent == ConnectionTransitionIntent.connect &&
           !_automaticFailoverInFlight && _tcpFallbackFromRevision.isEmpty &&
           const {HostPlatform.android, HostPlatform.windows}
               .contains(_appContext.hostPlatform);
+      final initialProfilePreparation = firstActivation &&
+          cacheInputs.preferredNodeCode.trim().isEmpty &&
+          cacheInputs.preferredCandidateRef.trim().isEmpty &&
+          cacheInputs.preferredVariantId == 'direct';
       if (cacheService == null &&
           cachedProfileAvailable &&
           _appContext.hostPlatform == HostPlatform.android) {
@@ -5092,6 +5113,7 @@ class ConnectionManager extends ChangeNotifier {
               ownerGeneration: generation,
               onMaterialOrigin: (origin) => materialOrigin = origin,
               initialProfilePreparation: initialProfilePreparation,
+              awaitActivation: firstActivation && savedBypass?.isNotEmpty != true,
               coldConnect: actionIntent == ConnectionTransitionIntent.connect,
               smartAccessVpnFallback: smartAccessVpnFallback,
               deadline: cachedProfileFallbackAllowed || savedBypass?.isNotEmpty == true
@@ -5263,7 +5285,9 @@ class ConnectionManager extends ChangeNotifier {
         Future<RuntimeSnapshot> activate() async {
           failureOperation = 'core_connect';
           failureStage = ConnectionStage.coreStart;
+          final launch = Stopwatch()..start();
           final started = await runOwnedRuntimeAction('connect', connectAction);
+          diagnostic?.recordTunnelStart(launch.elapsedMilliseconds);
           failureOperation = 'tunnel_settle';
           failureStage = ConnectionStage.tunnel;
           return _settleRuntimeTransition(started,
@@ -5711,6 +5735,9 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   String? get _connectionDelay {
+    if (_runtimeBusy && _connectDeadline?.clock.isRunning == false && canCancel) {
+      return 'Готовим доступ. VPN пока не включён.';
+    }
     if (!_connectionCoordinator.slowStageVisible || !_runtimeBusy) return null;
     return switch (_connectionDiagnostic?.stage) {
       ConnectionDiagnosticStage.profile => 'Подбираем рабочий сервер. Это занимает дольше обычного.',

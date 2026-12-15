@@ -2227,6 +2227,10 @@ void main() {
     const awgRef = 'de:awg31_lab';
     var awgAcknowledged = false;
     final autoProbes = <String?>[];
+    var firstPulls = 0;
+    var pendingPulls = 0;
+    var failReserve = false;
+    var repeatSingle = false;
     Map<String, dynamic>? trialRequest;
     final queries = <Map<String, String>>[];
     Map<String, Object?> config(bool xhttp) => {
@@ -2262,6 +2266,22 @@ void main() {
         } else if (request.uri.path == '/api/client/profile/managed') {
           queries.add(request.uri.queryParameters);
           autoProbes.add(request.headers.value('X-POKROV-Auto-Probe'));
+          final initial = request.headers.value('X-POKROV-First-Connect') == '1';
+          if (initial && pendingPulls > 0) {
+            pendingPulls--;
+            request.response.statusCode = HttpStatus.accepted;
+            request.response.write('{"status":"access_preparing","retry_after_seconds":2}');
+            await request.response.close();
+            continue;
+          }
+          if (initial) firstPulls++;
+          final hasSecond = !initial || (!repeatSingle && firstPulls > 1);
+          if (initial && hasSecond && failReserve) {
+            request.response.statusCode = 503;
+            request.response.write('{}');
+            await request.response.close();
+            continue;
+          }
           final exact = request.uri.queryParameters['selected_candidate_ref'] == realityRef;
           request.response.write(jsonEncode({
             'profile_revision': 'transport-reserve', 'config_format': 'singbox-json',
@@ -2270,7 +2290,7 @@ void main() {
             'transport_catalog': {'schema_version': 'pokrov-transport-catalog-v1',
               'revision': 'transport-reserve', 'selected_candidate_ref': realityRef,
               'candidates': [candidate(false), candidate(true),
-                {...candidate(false), 'candidate_ref': otherNodeRef, 'node_code': 'de2', 'priority': 2},
+                if (hasSecond) {...candidate(false), 'candidate_ref': otherNodeRef, 'node_code': 'de2', 'priority': 2},
                 if (awgAcknowledged) {
                   ...candidate(false), 'candidate_ref': awgRef, 'profile_ref': 'awg31_lab',
                   'protocol': 'awg', 'transport': 'udp', 'protection': 'awg31', 'priority': 3,
@@ -2283,14 +2303,18 @@ void main() {
               'candidate_ref': xhttp ? xhttpRef : realityRef,
               'transport_kind': xhttp ? 'xhttp' : 'reality',
               'config_format': 'singbox-json', 'config_payload': config(xhttp),
-            }, {
+            }, if (hasSecond) {
               'candidate_ref': otherNodeRef, 'transport_kind': 'reality',
               'config_format': 'singbox-json', 'config_payload': config(false),
             }, if (awgAcknowledged) {
               'candidate_ref': awgRef, 'transport_kind': 'awg31',
               'config_format': 'singbox-json', 'config_payload': _fixtureAwgProfile(),
             }],
-            'provisioning': {'status': 'ready', 'sync_ok': true},
+            'provisioning': {'status': 'ready', 'sync_ok': true,
+              if (initial) 'first_connect': {
+                'ready_exits': hasSecond ? 2 : 1, 'ready_bridges': 0, 'rights_ms': 702,
+                'reserve_remaining_ms': hasSecond ? 0 : 4000, if (hasSecond) 'reserve_ready_ms': 390,
+              }},
             'access': {'access_state': 'paid_unlimited',
               'expiry_at': DateTime.now().toUtc().add(const Duration(days: 2)).toIso8601String()},
           }));
@@ -2300,9 +2324,9 @@ void main() {
         await request.response.close();
       }
     }());
-    AppFirstRuntimeBootstrapper create({bool offline = false}) => AppFirstRuntimeBootstrapper(
+    AppFirstRuntimeBootstrapper create({bool offline = false, Future<void> Function(Duration)? delay}) => AppFirstRuntimeBootstrapper(
       apiBaseUrl: 'http://127.0.0.1:${server.port}', supportDirectoryResolver: () async => directory,
-      maxRequestAttempts: 1,
+      delayScheduler: delay, maxRequestAttempts: 1,
       httpClientFactory: offline ? () => throw StateError('offline restore used HTTP') : null);
     const inputs = ManagedProfileCacheInputs(hostPlatform: HostPlatform.windows,
       routeMode: RouteMode.fullTunnel, preferredCountryCode: 'DE');
@@ -2367,6 +2391,44 @@ void main() {
     await online.resolveManagedProfile(hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode,
       runtimeFeatures: features, selectCandidate: false, cacheResult: false, autoProbe: true);
     expect(autoProbes.last, '1');
+    expect(firstPulls, 0);
+    late Map<String, int> timing;
+    Future<ManagedProfilePayload> initialProfile() => online.resolveManagedProfile(
+      hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode, runtimeFeatures: features,
+      selectCandidate: false, cacheResult: false, onFirstConnect: (value) => timing = value);
+    final pair = await initialProfile();
+    expect(firstPulls, 2);
+    expect(pair.candidateMaterials, contains(otherNodeRef));
+    expect(timing['rights_ms'], 702);
+    expect(timing['reserve_ready_ms'], 390);
+    expect(timing['reserve_wait_ms'], inInclusiveRange(450, 3999));
+    firstPulls = 0;
+    failReserve = true;
+    final single = await initialProfile();
+    expect(firstPulls, 2);
+    expect(single.candidateMaterials, isNot(contains(otherNodeRef)));
+    expect(timing['ready_exits'], 1);
+    expect(timing['reserve_ready_ms'], isNull);
+
+    // A second API returning the original budget cannot renew the deadline.
+    failReserve = false;
+    repeatSingle = true;
+    final retained = await initialProfile().timeout(const Duration(seconds: 6));
+    expect(retained.candidateMaterials, isNot(contains(otherNodeRef)));
+    expect(timing['reserve_wait_ms'], inInclusiveRange(3800, 4200));
+    repeatSingle = false;
+
+    // Repeated pending responses keep one activation alive past the old 16-pull cap.
+    pendingPulls = 19;
+    final waits = <bool>[];
+    final retrying = create(delay: (duration) async => expect(duration, const Duration(seconds: 2)));
+    final ready = await retrying.resolveManagedProfile(hostPlatform: inputs.hostPlatform,
+      routeMode: inputs.routeMode, runtimeFeatures: features, timeout: const Duration(seconds: 40),
+      selectCandidate: false, cacheResult: false, onFirstConnect: (value) => timing = value,
+      onAccessWaiting: waits.add);
+    expect(waits.where((waiting) => waiting), hasLength(19));
+    expect(waits.last, isFalse);
+    expect(ready.candidateMaterials, contains(otherNodeRef));
   });
 
   test('Manually enabled Premium DNSTT retains its VLESS boundary online and in the protected cache', () async {
