@@ -91,14 +91,7 @@ class _ResumeReserve {
         if (!current) return;
         final catalog = (pass == 0 ? primary.transportCatalog : owner._transportCatalog);
         if (catalog == null) return;
-        final excluded = owner._activeAutomaticNodeExclusions();
-        final refs = catalog.candidates.where((candidate) =>
-            candidate.candidateRef != selected.candidateRef && candidate.warpMode == null &&
-            !candidate.usesWhitelistTransport && (network.ipv6Available != false || candidate.family != 'ipv6') &&
-            (inputs.preferredCountryCode.isEmpty ||
-                candidate.nodeCountryCode(catalog.candidates) == inputs.preferredCountryCode) &&
-            (inputs.preferredNodeCode.isEmpty
-                ? !excluded.contains(candidate.nodeCode) : candidate.nodeCode == inputs.preferredNodeCode))
+        final refs = owner._eligibleResumeCandidates(inputs, selected, catalog, network)
             .map((candidate) => candidate.candidateRef).toSet();
         final profiles = refs.isEmpty ? const <String, ManagedProfilePayload>{} :
             await _cache.loadCachedManagedCandidateProfiles(inputs, candidateRefs: refs,

@@ -67,8 +67,9 @@ void main() {
     final expiry = now.add(const Duration(days: 10));
     await cache.saveDownloaded(platform: 'android', binding: 'account-A/install-A/route-A',
       revision: 'a', verifiedAt: now, payload: {
-        'cache_entry_id': 'a', 'access': {'expiry_at': expiry.toIso8601String()},
+        'cache_entry_id': 'a', 'access': {'expiry_at': expiry.toIso8601String(), 'access_state': 'paid_unlimited'},
       });
+    expect((await read())?['recovery_until'], now.add(const Duration(hours: 24)).toUtc().toIso8601String());
     final verifiedAt = (await read())?['cache_verified_at'];
     await cache.rebindInputs(platform: 'android', previousBinding: 'account-A/install-A/route-A',
       currentBinding: 'account-A/install-A/country-DE', entryIds: {'a'},
@@ -78,6 +79,7 @@ void main() {
     final migrated = await cache.read(platform: 'android', binding: 'account-A/install-A/country-DE');
     expect(migrated?['cache_entry_id'], 'a');
     expect(migrated?['cache_verified_at'], verifiedAt);
+    expect(migrated?['recovery_until'], isNull, reason: 'Grace does not authorize an unattended switch');
     expect(await read(), isNull);
     now = now.add(const Duration(seconds: 1));
     final expired = await cache.readResult(platform: 'android', binding: 'account-A/install-A/country-DE');

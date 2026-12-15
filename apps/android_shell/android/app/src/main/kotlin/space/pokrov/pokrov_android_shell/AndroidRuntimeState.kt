@@ -472,6 +472,12 @@ internal object AndroidRuntimeState {
     }
 
     @Synchronized
+    fun failedEgressFor(digest: String): Boolean =
+        phase == AndroidRuntimePhase.RUNNING && activeProfileDigest == digest &&
+            isStagedProfileCurrent(digest) && coreEgressValidated == false &&
+            (lastFailureKind?.startsWith("core_egress_") == true || lastFailureKind == "protected_handoff_failed")
+
+    @Synchronized
     fun hasProvenActiveProfile(digest: String): Boolean =
         phase == AndroidRuntimePhase.RUNNING && activeProfileDigest == digest && coreEgressValidated == true
 

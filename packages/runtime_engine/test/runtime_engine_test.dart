@@ -571,6 +571,44 @@ void main() {
     await expectLater(control.readSmartAccessLeases(profileDigest), throwsStateError);
   });
 
+  test('Android recovery channel sends only material for the acknowledged profile and route scope', () async {
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final digest = 'a' * 64;
+    final offers = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'runtimeEngine.stageManagedProfile') {
+        return {'phase': 'configStaged', 'stagedProfileDigest': digest, 'supportsLiveConnect': true,
+          'stagedConfigPath': '/host/runtime/managed.json', 'canConnect': true};
+      }
+      if (call.method == 'runtimeEngine.configureRecoveryProfiles') {
+        offers.add(call.arguments as Map);
+        return true;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final engine = MobileArtifactRuntimeEngine(hostPlatform: HostPlatform.android);
+    final until = DateTime.utc(2030);
+    final payload = ManagedProfilePayload(profileName: 'fixture', resolvedNodeCode: 'de',
+        configPayload: '{"inbounds":[{"type":"tun"}],"outbounds":[{"type":"socks","tag":"node"}],"route":{"final":"node"}}',
+        lanScopeVersion: 1, recoveryUntil: until, materializedForRuntime: true);
+    await engine.stageManagedProfile(payload);
+    await engine.configureRecoveryProfiles('b' * 64, [payload], until);
+    expect(offers, isEmpty);
+    await engine.configureRecoveryProfiles(digest, [
+      payload.copyWith(routeMode: RouteMode.selectedApps),
+      payload.copyWith(coreEgressProbeRequired: false),
+      payload.copyWith(resolvedNodeCode: 'de2'),
+    ], until);
+    final offer = offers.single;
+    expect(offer['digest'], digest);
+    final reserve = (offer['profiles'] as List).single as Map;
+    expect(reserve['node'], 'de2');
+    expect(reserve['until'], until.millisecondsSinceEpoch);
+    expect((jsonDecode(reserve['config'] as String) as Map)['route']['final'], 'node');
+  });
+
   test('mobile lane forwards materialized runtime configs without re-parsing',
       () async {
     const channel = MethodChannel('space.pokrov/runtime_engine');

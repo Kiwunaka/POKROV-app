@@ -347,6 +347,7 @@ class ConnectionManager extends ChangeNotifier {
         final catalog = refreshed?.transportCatalog;
         if (!current() || catalog == null) return false;
         _update(() => _transportCatalog = catalog);
+        if (!_runtimeBusy) unawaited(_publishRecoveryProfiles(generation));
         if (service is AppFirstRuntimeBootstrapper) {
           await service.prefetchWhitelistProfiles(inputs, catalog, runtimeFeatures: features,
               coreRelease: coreRelease, cancelled: cancelled);
@@ -3989,6 +3990,7 @@ class ConnectionManager extends ChangeNotifier {
     ManagedProfilePayload payload, {
     bool suppressWarpRuntime = false,
     bool offline = false,
+    bool recoveryOnly = false,
     int? ownerGeneration,
     String? localSmartAccessState,
     bool? physicalIpv6Available,
@@ -4430,6 +4432,7 @@ class ConnectionManager extends ChangeNotifier {
           code: error.code,
           operation: 'routing_catalog');
     }
+    if (recoveryOnly) return configuredPayload;
     if (!_disposed) {
       final resolvedAutomatic = configuredPayload.resolvedNodeCode.trim().toLowerCase();
       // Server stickiness is an automatic routing hint, not proof of a manual
@@ -6022,6 +6025,88 @@ class ConnectionManager extends ChangeNotifier {
         canResumeProtection: _canResumeWindowsGuard,
       );
 
+  int _recoveryPublication = 0;
+
+  // Stage nothing here. The service may use these exact, already assembled
+  // profiles only while it still owns the verified tunnel that requested them.
+  Future<void> _publishRecoveryProfiles(int generation) async {
+    final engine = _runtimeEngine;
+    final cache = _bootstrapper;
+    final inputs = _stagedCacheInputs;
+    final snapshot = _runtimeSnapshot;
+    final digest = snapshot?.effectiveProfileDigest;
+    final selected = materialCandidate;
+    if (_appContext.hostPlatform != HostPlatform.android || engine is! RuntimeRecoveryProfiles ||
+        cache is! CachedManagedProfileBootstrapper || inputs == null || snapshot == null ||
+        digest == null || selected == null || _activeCandidateRef != selected.candidateRef ||
+        selected.usesWhitelistTransport || selected.warpMode != null || _stagedProfileUsesWarp ||
+        inputs.preferredCandidateRef.isNotEmpty || inputs.routeMode == RouteMode.selectiveServices ||
+        _activeFirstProviderQa != null || _invitationAuthority != null || _smartAccessRouteProfile != null ||
+        snapshot.transportLeaseActive == true || snapshot.transportProofPending == true) return;
+    final serial = ++_recoveryPublication;
+    final revision = _managedProfileRevision;
+    bool current() => !_disposed && _recoveryPublication == serial && revision == _managedProfileRevision &&
+        _connectionCoordinator.ownsOperation(generation) && !_managedProfileDirty && !_accessDenialPending &&
+        !_cachedProfileFallbackGate.authorizationDenied && _runtimeSnapshot?.effectiveProfileDigest == digest &&
+        _runtimeSnapshot?.isCleanlyHealthy == true;
+    if (!current()) return;
+    final service = cache as CachedManagedProfileBootstrapper;
+    final profiles = <ManagedProfilePayload>[];
+    try {
+      final catalog = _transportCatalog;
+      if (catalog == null) return;
+      final allowed = _eligibleResumeCandidates(inputs, selected, catalog, _activePhysicalNetwork);
+      final primary = await service.loadCachedManagedProfile(inputs, preferProven: true,
+          selectedCandidateRef: selected.candidateRef, runtimeFeatures: snapshot.availableTransportFeatures,
+          coreRelease: snapshot.coreVersion);
+      if (!current()) return;
+      final now = DateTime.now().toUtc();
+      if (primary != null && primary.resumeProven && primary.cacheEntryId == _stagedProfileCacheEntryId &&
+          primary.recoveryUntil?.isAfter(now) == true && _canResumeProven(inputs, primary) &&
+          primary.freeProfileAccess?.accessState == _freeProfileAccess?.accessState) {
+        final materials = await service.loadCachedManagedCandidateProfiles(inputs,
+            candidateRefs: allowed.map((candidate) => candidate.candidateRef).toSet(),
+            runtimeFeatures: snapshot.availableTransportFeatures, coreRelease: snapshot.coreVersion);
+        if (!current()) return;
+        final alternatives = SmartConnectCandidateSelector.cacheAlternatives(selected,
+            allowed.where((candidate) => materials.containsKey(candidate.candidateRef)),
+            countryOnly: inputs.preferredCountryCode.isNotEmpty, catalog: catalog);
+        for (final candidate in alternatives) {
+          final row = materials[candidate.candidateRef]!;
+          if (row.recoveryUntil?.isAfter(now) != true ||
+              row.freeProfileAccess?.accessState != primary.freeProfileAccess?.accessState ||
+              row.transportCatalog?.revision != primary.transportCatalog?.revision) continue;
+          final prepared = await _prepareManagedProfile(row, offline: true, suppressWarpRuntime: true,
+              ownerGeneration: generation, recoveryOnly: true);
+          if (!current()) return;
+          if (_preparedCatalogPolicies[prepared] == null && _preparedSmartAccessGrants[prepared] == null &&
+              prepared.catalogAppSigners.isEmpty && prepared.coreEgressProbeRequired) {
+            profiles.add(prepared);
+          }
+        }
+      }
+      if (current()) {
+        await (engine as RuntimeRecoveryProfiles).configureRecoveryProfiles(
+            digest, profiles, primary?.recoveryUntil);
+      }
+    } on Object {
+      // A failure preparing optional alternatives must not replace the live tunnel.
+    }
+  }
+
+  Iterable<domain.TransportCandidate> _eligibleResumeCandidates(ManagedProfileCacheInputs inputs,
+      domain.TransportCandidate selected, TransportCandidateCatalog catalog,
+      RuntimeCandidateNetwork? network) {
+    final excluded = _activeAutomaticNodeExclusions();
+    return catalog.candidates.where((candidate) =>
+        candidate.candidateRef != selected.candidateRef && candidate.warpMode == null &&
+        !candidate.usesWhitelistTransport && (network?.ipv6Available != false || candidate.family != 'ipv6') &&
+        (inputs.preferredCountryCode.isEmpty ||
+            candidate.nodeCountryCode(catalog.candidates) == inputs.preferredCountryCode) &&
+        (inputs.preferredNodeCode.isEmpty
+            ? !excluded.contains(candidate.nodeCode) : candidate.nodeCode == inputs.preferredNodeCode));
+  }
+
   void _finalizeProvenConnection(RuntimeSnapshot snapshot) {
     if (_isConnectionProven(snapshot) && !_managedProfileDirty) {
       _workingSettings = _savedSettings;
@@ -6036,13 +6121,14 @@ class ConnectionManager extends ChangeNotifier {
     final directWarp = materialCandidate?.warpMode == 'warp_direct';
     final cacheService = _bootstrapper;
     final cacheInputs = _stagedCacheInputs;
+    Future<void>? savedProof;
     if (_isConnectionProven(snapshot) && !_accessDenialPending && !_cachedProfileFallbackGate.authorizationDenied &&
         _invitationAuthority == null && cacheService is CachedManagedProfileBootstrapper &&
         cacheInputs != null) {
-      unawaited((cacheService as CachedManagedProfileBootstrapper)
+      savedProof = (cacheService as CachedManagedProfileBootstrapper)
           .markManagedProfileProven(cacheInputs, _stagedProfileCacheEntryId,
               networkSelectionKey: directWarp ? null : _candidateNetworkKey,
-              offlineNetworkSelectionKey: directWarp ? null : _candidateOfflineNetworkKey));
+              offlineNetworkSelectionKey: directWarp ? null : _candidateOfflineNetworkKey);
     }
     if (_candidateNetworkKey != null && _candidateRef != null) {
       if (!directWarp) _candidateSelector.recordSuccess(_candidateNetworkKey!, _candidateRef!);
@@ -6064,6 +6150,9 @@ class ConnectionManager extends ChangeNotifier {
       final completion = _primaryConnectCompletion?.future ?? Future<void>.value();
       unawaited(completion.then((_) async {
         if (!_disposed && _connectionCoordinator.ownsOperation(generation) && _runtimeSnapshot?.isCleanlyHealthy == true) {
+          if (savedProof != null && _runtimeEngine is RuntimeRecoveryProfiles) {
+            unawaited(savedProof.then((_) => _publishRecoveryProfiles(generation)));
+          }
           if (_invitationAuthority == null && _resumeRefreshGeneration != generation) {
             await _refreshManagedProfileCache(alternativesOnly: true);
           }

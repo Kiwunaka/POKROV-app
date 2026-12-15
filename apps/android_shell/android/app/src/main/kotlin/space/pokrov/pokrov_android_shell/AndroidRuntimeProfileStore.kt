@@ -28,6 +28,7 @@ internal data class PersistedRuntimeProfile(
     val displayNodeCode: String = "",
     val displayRouteMode: String = "",
     val restartOnly: Boolean = false,
+    val recoveryUntil: Long = 0L,
 )
 
 private fun PersistedRuntimeProfile.eligibleForAutonomousStart(): Boolean =
@@ -123,6 +124,7 @@ internal fun runtimeProfileStorageValues(profile: PersistedRuntimeProfile): Map<
     "display_country" to profile.displayCountry,
     "display_node_code" to profile.displayNodeCode,
     "display_route_mode" to profile.displayRouteMode,
+    "recovery_until" to profile.recoveryUntil,
 )
 
 internal fun decodeRuntimeProfileStorage(
@@ -151,6 +153,7 @@ internal fun decodeRuntimeProfileStorage(
         displayNodeCode = (values["display_node_code"] as? String).orEmpty(),
         displayRouteMode = (values["display_route_mode"] as? String).orEmpty(),
         restartOnly = values["restart_only"] == true,
+        recoveryUntil = values["recovery_until"] as? Long ?: 0L,
     )
 }
 
@@ -198,6 +201,34 @@ internal object AndroidRuntimeProfileStore {
         }
     }
 
+    fun writePrivateConfig(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val next = File(target.parentFile, "${target.name}.next")
+        next.writeText(content)
+        next.setReadable(false, false)
+        next.setWritable(false, false)
+        next.setExecutable(false, false)
+        check(next.setReadable(true, true)) { "Could not restrict profile read access." }
+        check(next.setWritable(true, true)) { "Could not restrict profile write access." }
+        // POSIX rename replaces atomically; on failure the previous file remains.
+        android.system.Os.rename(next.absolutePath, target.absolutePath)
+    }
+
+    @Synchronized
+    fun stageRecovery(context: Context, digest: String, route: AndroidRecoveryRoute,
+                      eligible: () -> Boolean): PersistedRuntimeProfile? {
+        val previous = load(context) ?: return null
+        val next = route.profile
+        if (!previous.canResumeService(digest) || previous.routeMode != next.routeMode ||
+            previous.configPath != next.configPath || !eligible()) return null
+        save(context, next)
+        writePrivateConfig(File(next.configPath), route.config)
+        AndroidRuntimeState.markConnectionRequested()
+        AndroidRuntimeState.markProfileStaged(next.configPath, preserveConnectionPending = true,
+            profileDigest = next.configDigest)
+        return next
+    }
+
     @Synchronized
     fun save(context: Context, profile: PersistedRuntimeProfile) {
         AndroidVpnRecoveryAlarm.cancel(context)
@@ -209,6 +240,7 @@ internal object AndroidRuntimeProfileStore {
                 is String -> editor.putString(key, value)
                 is Boolean -> editor.putBoolean(key, value)
                 is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
             }
         }
         check(editor.commit()) { "profile_staging_failed" }
@@ -235,7 +267,8 @@ internal object AndroidRuntimeProfileStore {
         if (schemaRoute == RuntimeProfileSchemaRoute.LEGACY_V0) {
             if (runCatching { save(context, profile) }.isFailure) return null
         }
-        return profile.takeIf { allowRestartOnly || !it.restartOnly }
+        return profile.takeIf { (allowRestartOnly || !it.restartOnly) &&
+            (it.recoveryUntil == 0L || System.currentTimeMillis() < it.recoveryUntil) }
     }
 
     @Synchronized

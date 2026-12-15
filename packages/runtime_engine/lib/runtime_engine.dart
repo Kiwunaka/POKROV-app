@@ -1523,6 +1523,7 @@ class ManagedProfilePayload {
     this.transportCatalog,
     this.provenNetworkSelectionKey,
     this.resumeProven = false,
+    this.recoveryUntil,
     this.accessNetworkAsn = '',
     this.resolvedNodeCode = '',
     this.warpPolicy = WarpRuntimePolicy.disabled,
@@ -1573,6 +1574,8 @@ class ManagedProfilePayload {
   }
   final String? provenNetworkSelectionKey;
   final bool resumeProven;
+  /// Upper bound for service-initiated activation of this cached material.
+  final DateTime? recoveryUntil;
   /// Safe AS label observed while fetching this profile before the tunnel.
   final String accessNetworkAsn;
 
@@ -1628,6 +1631,7 @@ class ManagedProfilePayload {
       transportCatalog: transportCatalog,
       provenNetworkSelectionKey: provenNetworkSelectionKey,
       resumeProven: resumeProven,
+      recoveryUntil: recoveryUntil,
       accessNetworkAsn: accessNetworkAsn,
       resolvedNodeCode: resolvedNodeCode ?? this.resolvedNodeCode,
       warpPolicy: warpPolicy ?? this.warpPolicy,
@@ -1644,7 +1648,11 @@ class ManagedProfilePayload {
   }
 }
 
-/// Local cancellation of an exact connect invocation, not an unscoped stop.
+/// In-memory alternatives bound to the exact profile running on this device.
+abstract interface class RuntimeRecoveryProfiles {
+  Future<void> configureRecoveryProfiles(String digest, List<ManagedProfilePayload> profiles, DateTime? primaryUntil);
+}
+
 /// Replaces an ordinary profile while the host retains TUN/firewall protection.
 /// Failure keeps that protection until a successful retry or explicit disconnect.
 abstract interface class RuntimeProtectedHandoff {
@@ -3681,7 +3689,7 @@ void _mergeNativeWarpConfig(
     ..['peers'] = peers;
 }
 
-class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovRuntimeEngine, RuntimeProtectedHandoff, RuntimeConnectCancellation, RuntimeConnectSettlement, RuntimeConnectProgress, RuntimeCoreIdentityConnect, RuntimeCoreIdentityStage, RuntimeTransportLeaseHandoff, RuntimeTransportLeaseRevocation, RuntimeSmartAccessControl, RuntimeCatalogControl, RuntimeSmartAccessRenewalControl, RuntimeSmartAccessBackgroundControl, RuntimeBoundSmartAccessControl, RuntimeBootClock, RuntimeTransportNetworkContext {
+class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovRuntimeEngine, RuntimeRecoveryProfiles, RuntimeProtectedHandoff, RuntimeConnectCancellation, RuntimeConnectSettlement, RuntimeConnectProgress, RuntimeCoreIdentityConnect, RuntimeCoreIdentityStage, RuntimeTransportLeaseHandoff, RuntimeTransportLeaseRevocation, RuntimeSmartAccessControl, RuntimeCatalogControl, RuntimeSmartAccessRenewalControl, RuntimeSmartAccessBackgroundControl, RuntimeBoundSmartAccessControl, RuntimeBootClock, RuntimeTransportNetworkContext {
   MobileArtifactRuntimeEngine({
     required this.hostPlatform,
     this.assetRootOverride,
@@ -4171,6 +4179,34 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     _activeConnectRequestId = requestId;
     return _stageManagedProfile(payload, operationIsCurrent: operationIsCurrent,
         persistRestrictions: persistRestrictions, replacementRequestId: requestId);
+  }
+
+  @override
+  Future<void> configureRecoveryProfiles(String digest, List<ManagedProfilePayload> profiles,
+      DateTime? primaryUntil) async {
+    final staged = _stagedPayload;
+    if (hostPlatform != HostPlatform.android || staged == null || _stagedRequiresBoundConnect ||
+        digest != _acknowledgedProfileDigest || !staged.coreEgressProbeRequired ||
+        staged.catalogAppSigners.isNotEmpty || _profileRequiresRestrictions(jsonDecode(staged.configPayload) as Map)) {
+      return;
+    }
+    final rows = <Map<String, Object>>[];
+    if (primaryUntil != null) {
+      for (final profile in profiles) {
+        final until = profile.recoveryUntil;
+        if (until == null || !profile.materializedForRuntime || profile.routeMode != staged.routeMode ||
+            profile.lanScopeVersion != staged.lanScopeVersion || !profile.coreEgressProbeRequired ||
+            profile.catalogAppSigners.isNotEmpty || profile.warpPolicy.canEnableRuntime) continue;
+        final config = _materializePokrovCoreConfig(profile.configPayload, profile.warpPolicy,
+            preserveAndroidHostMetadata: true);
+        if (_profileRequiresRestrictions(jsonDecode(config) as Map)) continue;
+        rows.add({'config': config, 'node': profile.resolvedNodeCode,
+          'until': until.millisecondsSinceEpoch});
+      }
+    }
+    await _runtimeChannel.invokeMethod<bool>('runtimeEngine.configureRecoveryProfiles', {
+      'digest': digest, 'until': primaryUntil?.millisecondsSinceEpoch, 'profiles': rows,
+    });
   }
 
   Future<RuntimeSnapshot> _stageManagedProfile(ManagedProfilePayload payload, {

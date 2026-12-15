@@ -302,9 +302,11 @@ class ManagedProfileCache {
         // The latest authorized access window also bounds an older proven profile.
         final access = latestAccess is Map && latestAccess.containsKey('expiry_at')
             ? latestAccess : payload['access'];
-        var resume = slot == 'proven' && latestAccess is Map &&
-            latestAccess.containsKey('expiry_at') && payload['access'] is Map &&
+        final sameAccess = latestAccess is Map && latestAccess.containsKey('expiry_at') &&
+            latestAccess['access_state'] is String && payload['access'] is Map &&
             latestAccess['access_state'] == payload['access']['access_state'];
+        var resume = slot == 'proven' && sameAccess;
+        var recoveryUntil = verified.add(offlineWindow);
         if (access is Map && access.containsKey('expiry_at')) {
           final rawExpiry = access['expiry_at'];
           if (rawExpiry != null) {
@@ -314,6 +316,7 @@ class ManagedProfileCache {
                 ? rawExpiry : '${rawExpiry}Z');
             if (expiry == null) continue;
             if (!now.isBefore(expiry)) resume = false;
+            if (expiry.isBefore(recoveryUntil)) recoveryUntil = expiry;
             if (now.isAfter(expiry.add(offlineWindow))) {
               accessEnded = true;
               expired = true;
@@ -341,6 +344,7 @@ class ManagedProfileCache {
           if (catalog is Map) 'transport_catalog': catalog,
           'cache_verified_at': entry['verified_at'],
           'resume_proven': resume,
+          'recovery_until': sameAccess && now.isBefore(recoveryUntil) ? recoveryUntil.toUtc().toIso8601String() : null,
           if (slot == 'proven' && entry['network_selection_key'] is String)
             'proven_network_selection_key': entry['network_selection_key'],
         });

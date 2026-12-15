@@ -3600,6 +3600,7 @@ class AppFirstRuntimeBootstrapper
       disableMemoryLimit: inputs.hostPlatform == HostPlatform.windows,
       provenNetworkSelectionKey: value['proven_network_selection_key'] as String?,
       resumeProven: value['resume_proven'] == true,
+      recoveryUntil: DateTime.tryParse(_readText(value['recovery_until'])),
       profileName: _profileName(
         hostPlatform: inputs.hostPlatform, profileRevision: revision),
       configPayload: config,

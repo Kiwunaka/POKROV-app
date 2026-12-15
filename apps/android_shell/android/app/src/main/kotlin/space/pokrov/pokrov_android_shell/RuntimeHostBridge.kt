@@ -109,6 +109,7 @@ class RuntimeHostBridge(
     private val candidateProbeSequence = AtomicLong(0L)
 
     init {
+        PokrovRuntimeVpnService.attachUi()
         AndroidOperationalRuntime.start(activity)
         // The first initialization also needs the system roots. Load them in
         // parallel with Flutter startup. Initialization still waits for the
@@ -127,6 +128,7 @@ class RuntimeHostBridge(
             if (!AndroidConnectRequestOwner.bridgeClosing(network)) network.close()
         }
         hostTaskScope.close()
+        PokrovRuntimeVpnService.detachUi()
         runCatching { apiProxyOwner.close(this) { stopApiLoopbackProxy() } }
         if (catalogIdentityResolver.isInitialized()) catalogIdentityResolver.value.close()
         updateDownloadInProgress = false
@@ -221,6 +223,12 @@ class RuntimeHostBridge(
                     result.error("unavailable", "Runtime owner is closed.", null)
                 }
             }
+            "runtimeEngine.configureRecoveryProfiles" -> result.success(
+                PokrovRuntimeVpnService.configureRecoveryProfiles(
+                    call.argument<String>("digest").orEmpty(), call.argument<Long>("until"),
+                    call.argument<List<*>>("profiles").orEmpty(),
+                ),
+            )
             METHOD_STAGE_MANAGED_PROFILE -> result.success(stageManagedProfile(call))
             "runtimeEngine.replaceManagedProfile" -> replaceManagedProfile(call, result)
             METHOD_INVALIDATE_MANAGED_PROFILE -> result.success(invalidateManagedProfile())
@@ -692,7 +700,7 @@ class RuntimeHostBridge(
                     displayRouteMode = displayRouteMode,
                 ),
             )
-            writePrivateConfig(finalPath, configPayload)
+            AndroidRuntimeProfileStore.writePrivateConfig(finalPath, configPayload)
             AndroidRuntimeState.markProfileStaged(finalPath.absolutePath, profileDigest = profileDigest,
                 requiresBoundConnect = requiresBoundConnect)
             AndroidCatalogAppBinding.publish(catalogAppBinding)
@@ -1291,7 +1299,7 @@ class RuntimeHostBridge(
             val profileDigest = runtimeProfileDigest(
                 configPayload, existingProfile.routeMode, existingProfile.coreEgressProbeRequired,
             )
-            writePrivateConfig(File(stagedConfigPath), configPayload)
+            AndroidRuntimeProfileStore.writePrivateConfig(File(stagedConfigPath), configPayload)
             AndroidRuntimeProfileStore.save(
                 activity,
                 existingProfile.copy(configPath = stagedConfigPath, configDigest = profileDigest),
@@ -1311,19 +1319,6 @@ class RuntimeHostBridge(
                 "reason" to "config_apply_failed",
             )
         }
-    }
-
-    private fun writePrivateConfig(target: File, content: String) {
-        target.parentFile?.mkdirs()
-        val next = File(target.parentFile, "${target.name}.next")
-        next.writeText(content)
-        next.setReadable(false, false)
-        next.setWritable(false, false)
-        next.setExecutable(false, false)
-        check(next.setReadable(true, true)) { "Could not restrict profile read access." }
-        check(next.setWritable(true, true)) { "Could not restrict profile write access." }
-        // POSIX rename replaces atomically; on failure the previous file remains.
-        android.system.Os.rename(next.absolutePath, target.absolutePath)
     }
 
     private fun pushToken(): Map<String, Any?> {
@@ -1430,6 +1425,7 @@ class RuntimeHostBridge(
         // tunnel can still be stopped, but no old profile remains reusable.
         invalidatePendingConnect()
         AndroidRuntimeState.cancelPendingConnection()
+        PokrovRuntimeVpnService.clearRecoveryProfiles()
         AndroidRuntimeProfileStore.clear(activity)
         AndroidRuntimeState.invalidateStagedProfile()
         return AndroidRuntimeState.snapshot()

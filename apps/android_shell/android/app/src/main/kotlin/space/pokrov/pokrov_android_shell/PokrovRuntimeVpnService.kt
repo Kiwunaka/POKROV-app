@@ -45,6 +45,7 @@ import space.pokrov.core.libbox.SystemProxyStatus
 import space.pokrov.core.libbox.TunOptions
 import space.pokrov.core.libbox.WIFIState
 import space.pokrov.core.mobile.Mobile
+import space.pokrov.core.mobile.CandidateProbeCancellation
 import java.lang.reflect.InvocationTargetException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -67,6 +68,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     @Volatile private var activeCatalogAppRequired = false
     private var activeTun: ParcelFileDescriptor? = null
     private val protectedHandoff = AndroidProtectedHandoff()
+    private val recovery = AndroidServiceRecovery()
     private val dnsFailureTokenGate = AndroidDnsFailureTokenGate()
     private val runtimeExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val healthGeneration = AtomicLong(0L)
@@ -517,6 +519,8 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     }
 
     private fun cancelRuntimeSession() {
+        mainHandler.removeCallbacksAndMessages(recovery)
+        recovery.clear()
         val (scope, localDpi) = synchronized(serviceCommandLock) {
             val localDpi = activeLocalDpi.also { activeLocalDpi = null }
             activeRuntimeSession.also {
@@ -905,12 +909,80 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         }
     }
 
+    private fun retryRetainedTunnel() {
+        val session = activeRuntimeSession ?: return
+        val digest = activeStartupProfileDigest ?: return
+        if (!ownsRuntimeSession(session) || uiOwners.get() != 0L || activeCoreStartCompleted ||
+            !protectedHandoff.retainsTun || !AndroidRuntimeState.failedEgressFor(digest)) return
+        val delay = recovery.nextRetry(digest) ?: return
+        mainHandler.removeCallbacksAndMessages(recovery)
+        mainHandler.postAtTime({
+            AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
+                if (activeCoreStartCompleted) return@dispatch
+                runCatching { AndroidDefaultNetworkMonitor.ensureStarted(this) }
+                recoverWithoutUi()
+            }
+        }, recovery, android.os.SystemClock.uptimeMillis() + delay)
+    }
+
+    // The UI performs foreground selection. Once its engine detaches, the
+    // service can recover without a second owner or an account session.
+    private fun recoverWithoutUi() {
+        val session = activeRuntimeSession ?: return
+        val digest = activeStartupProfileDigest ?: return
+        if (uiOwners.get() != 0L || !ownsRuntimeSession(session) ||
+            (!activeCoreStartCompleted && !protectedHandoff.retainsTun) ||
+            !AndroidRuntimeState.failedEgressFor(digest)) return
+        val network = AndroidDefaultNetworkMonitor.contextGeneration() ?: return retryRetainedTunnel()
+        val uplink = AndroidDefaultNetworkMonitor.currentUplink() ?: return retryRetainedTunnel()
+        val window = uiGeneration.get()
+        val attempt = recovery.begin(digest, network) ?: return
+        fun eligible(route: AndroidRecoveryRoute): Boolean =
+            uiOwners.get() == 0L && uiGeneration.get() == window && ownsRuntimeSession(session) &&
+                AndroidRuntimeState.failedEgressFor(digest) && recovery.owns(attempt, route,
+                    activeStartupProfileDigest, AndroidDefaultNetworkMonitor.contextGeneration())
+        fun finish() {
+            recovery.finish(attempt)
+            retryRetainedTunnel()
+        }
+        if (!session.execute {
+            val winner = runCatching {
+                val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val links = manager.getLinkProperties(uplink) ?: return@runCatching null
+                attempt.routes.firstOrNull { route ->
+                    if (!eligible(route)) return@firstOrNull false
+                    val cancel = object : CandidateProbeCancellation {
+                        override fun isCancelled() = !eligible(route)
+                    }
+                    val result = Mobile.probeCandidate(route.config, "reserve_" + java.util.UUID.randomUUID(),
+                        8000, AndroidCandidateProbePlatform(uplink, links, cancel::isCancelled), cancel)
+                    JSONObject(result).opt("success") == true && eligible(route)
+                }
+            }.getOrNull()
+            if (winner == null || !eligible(winner)) {
+                finish()
+                return@execute
+            }
+            val request = java.util.UUID.randomUUID().toString().replace("-", "")
+            val accepted = AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
+                if (!eligible(winner) || !replaceProtectedProfile(request,
+                        prepare = {
+                            AndroidRuntimeProfileStore.stageRecovery(this, digest, winner) { eligible(winner) }
+                        },
+                        completion = ::finish,
+                        recoveryAllowed = { eligible(winner) })) finish()
+            }
+            if (!accepted) finish()
+        }) finish()
+    }
+
     private fun replaceProtectedProfile(request: String, prepare: () -> PersistedRuntimeProfile?,
-        completion: () -> Unit): Boolean {
+        completion: () -> Unit, recoveryAllowed: (() -> Boolean)? = null): Boolean {
         val session = activeRuntimeSession ?: return false
         val generation = activeServiceCommandGeneration
         synchronized(serviceCommandLock) {
-            if (!ownsRuntimeSession(session) || activeTun == null || commandServer == null ||
+            if (recoveryAllowed?.invoke() == false ||
+                !ownsRuntimeSession(session) || activeTun == null || commandServer == null ||
                 activeConnectDeadline != null || activePromotedUntilElapsed != null ||
                 activeCatalogAppRequired || (!activeCoreStartCompleted && !protectedHandoff.retainsTun) ||
                 AndroidConnectRequestOwner.blocksStart(request)) return false
@@ -923,7 +995,10 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         runtimeExecutor.execute {
             try {
                 if (!ownsServiceCommand(generation) || !protectedHandoff.owns(request)) return@execute
-                val profile = prepare() ?: error("protected profile staging failed")
+                if (recoveryAllowed?.invoke() == false) return@execute
+                if (recoveryAllowed == null) recovery.clear()
+                val profile = prepare() ?: if (recoveryAllowed != null) return@execute
+                    else error("protected profile staging failed")
                 check(!profile.requiresBoundConnect && !profile.catalogAppIdentityRequired)
                 val raw = File(profile.configPath).readText().removePrefix("\uFEFF")
                 check(runtimeProfileMatchesIntent(profile, profile.configDigest, profile.configPath, profile.routeMode, raw))
@@ -2118,6 +2193,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 message = AndroidRuntimeSafety.publicFailureMessage(failureKind),
             )
             updateRuntimeNotification()
+            recoverWithoutUi()
             return
         }
         if (!AndroidCoreEgressFailClosedPolicy.shouldStopRuntime(
@@ -2132,6 +2208,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                     probeResult == AndroidCoreEgressProbeResult.HEALTHY,
                 )
                 if (probeResult == AndroidCoreEgressProbeResult.HEALTHY) {
+                    recovery.resetRetry()
                     activeStartupProfileDigest?.let { AndroidRuntimeProfileStore.confirmServiceRestart(this, it) }
                     if (AndroidVpnRecoveryAlarm.supported) mainHandler.post { refreshRecoveryAlarm() }
                 }
@@ -2404,6 +2481,51 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     companion object {
         @Volatile private var runtimeOwner: PokrovRuntimeVpnService? = null
         private val speedTestRunning = AtomicBoolean(false)
+        private val uiOwners = AtomicLong()
+        private val uiGeneration = AtomicLong()
+
+        internal fun attachUi() {
+            uiOwners.incrementAndGet()
+            uiGeneration.incrementAndGet()
+        }
+
+        internal fun detachUi() {
+            if (uiOwners.decrementAndGet() != 0L) return
+            val owner = runtimeOwner ?: return
+            AndroidRuntimeDispatchPolicy.dispatch(owner.runtimeExecutor,
+                { runtimeOwner === owner && owner.lifecycleActive.get() }, owner::recoverWithoutUi)
+        }
+
+        internal fun clearRecoveryProfiles() { runtimeOwner?.recovery?.clear() }
+
+        internal fun configureRecoveryProfiles(digest: String, until: Long?, rows: List<*>): Boolean {
+            val owner = runtimeOwner ?: return false
+            val session = owner.activeRuntimeSession ?: return false
+            if (!owner.ownsRuntimeSession(session) || owner.activeStartupProfileDigest != digest ||
+                !AndroidRuntimeState.isStagedProfileCurrent(digest)) return false
+            owner.recovery.clear()
+            if (rows.isEmpty()) return true
+            if (until == null || rows.size > 4 || owner.activeLocalDpi != null ||
+                owner.activeCatalogAppRequired || owner.activeConnectDeadline != null ||
+                owner.activePromotedUntilElapsed != null || !AndroidRuntimeState.hasProvenActiveProfile(digest)) return false
+            val profile = AndroidRuntimeProfileStore.load(owner) ?: return false
+            val raw = owner.activeVariantConfigContent ?: return false
+            if (!profile.canResumeService(digest) ||
+                !runtimeProfileMatchesIntent(profile, digest, profile.configPath, profile.routeMode, raw)) return false
+            val alternatives = rows.mapNotNull { item ->
+                val row = item as? Map<*, *> ?: return@mapNotNull null
+                val config = row["config"] as? String ?: return@mapNotNull null
+                val node = row["node"] as? String ?: return@mapNotNull null
+                val end = row["until"] as? Long ?: return@mapNotNull null
+                if (!node.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}")) || config.isBlank()) return@mapNotNull null
+                val next = profile.copy(configDigest = runtimeProfileDigest(config, profile.routeMode, true),
+                    displayNodeCode = node, displayCountry = "", recoveryUntil = end)
+                AndroidRecoveryRoute(next, config, end)
+            }
+            if (!owner.ownsRuntimeSession(session) || owner.activeStartupProfileDigest != digest) return false
+            owner.recovery.install(AndroidRecoveryRoute(profile.copy(recoveryUntil = until), raw, until), alternatives)
+            return true
+        }
 
         internal fun connectionSpeedTest(profile: String, hostActive: () -> Boolean): String? {
             val owner = runtimeOwner ?: return null
