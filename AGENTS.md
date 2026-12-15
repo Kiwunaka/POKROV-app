@@ -35,7 +35,7 @@ Get the owner's approval for release publication, deleting data or folders, spen
 
 - Never print, commit or expose secrets, keys, tokens, signing material, raw profiles or customer data.
 - Work only on POKROV-owned repos, servers and devices. Third-party systems and accounts are out of scope.
-- Devices: VMs through the hypervisor API with the saved guest access; the phone through ADB. Do not take over the owner's desktop with computer use without asking.
+- Test Android only on the physical HONOR phone via ADB. Never start or use Android emulators on this computer, even when the phone is unavailable. Use VMs only for Windows. Access Windows guests through the hypervisor API with saved guest credentials. Do not take over the owner's desktop with computer use without asking.
 
 ## Report (up to 10 lines, plain language)
 
