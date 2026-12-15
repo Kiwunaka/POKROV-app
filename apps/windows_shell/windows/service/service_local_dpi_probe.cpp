@@ -423,7 +423,9 @@ RecoveryResponse FetchRecoveryProfile(const RecoveryAccess& access, bool backup,
   if (!access.core_release.empty()) request += "&core_release=" + release(access.core_release);
   if (!access.country.empty()) request += "&selected_country_code=" + access.country;
   if (!access.node.empty()) request += "&selected_node_code=" + access.node;
-  request += " HTTP/1.0\r\nHost: " + host + "\r\nAuthorization: Bearer " + access.capability +
+  request += " HTTP/1.0\r\nHost: " + host;
+  if (!access.review_source.empty()) request += "\r\nX-POKROV-Continuity-Exit: " + access.review_source;
+  request += "\r\nAuthorization: Bearer " + access.capability +
       "\r\nX-POKROV-Access-Preparing: 1\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
   RecoveryResponse reply;
   if (!BoundHttpExchange(host, bind_interface, request, interrupted, 6500, false, false,

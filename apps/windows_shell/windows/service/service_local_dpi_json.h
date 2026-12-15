@@ -70,6 +70,8 @@ struct RecoveryUpdate {
   std::vector<RecoveryProfile> routes;
   unsigned retry_seconds = 0;
   bool denied = false;
+  std::optional<unsigned> switch_after;
+  bool stable = false;
 };
 RecoveryUpdate ReadRecoveryUpdate(const RecoveryAccess& grant, const std::string& base,
                                   const std::string& response, std::uint64_t now);

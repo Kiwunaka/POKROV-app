@@ -373,7 +373,7 @@ bool ReadExitGraph(IJsonObject* config, ExitGraph* graph) {
   return graph->bridge ? via == String(graph->bridge.Get(), L"tag") : via.empty();
 }
 
-std::string UpdatedExit(const std::string& base, IJsonObject* source, IJsonObject* candidate) {
+std::string UpdatedExit(const std::string& base, IJsonObject* source, IJsonObject* candidate, bool review) {
   const auto config = ParseObject(base);
   ExitGraph local, remote;
   if (!ReadExitGraph(config.Get(), &local) || !ReadExitGraph(source, &remote)) return {};
@@ -381,6 +381,18 @@ std::string UpdatedExit(const std::string& base, IJsonObject* source, IJsonObjec
   const bool reality = Enabled(Object(tls.Get(), L"reality").Get(), L"enabled");
   if (String(remote.exit.Get(), L"type") != String(candidate, L"protocol") ||
       String(candidate, L"protection") != (reality ? "reality" : "tls")) return {};
+  if (review) {
+    const auto transport = [](IJsonObject* row) {
+      const auto options = Object(row, L"transport");
+      auto method = options ? String(options.Get(), L"type") : std::string{};
+      return method.empty() ? std::string("tcp") : method;
+    };
+    const auto local_tls = Object(local.exit.Get(), L"tls");
+    if (String(local.exit.Get(), L"type") != String(remote.exit.Get(), L"type") ||
+        transport(local.exit.Get()) != transport(remote.exit.Get()) ||
+        Enabled(Object(local_tls.Get(), L"reality").Get(), L"enabled") != reality ||
+        (local.bridge.Get() == nullptr) != (remote.bridge.Get() == nullptr)) return {};
+  }
   HString name;
   ComPtr<IJsonValue> tag, replacement;
   ComPtr<JsonMap> fields;
@@ -439,6 +451,19 @@ RecoveryUpdate ReadRecoveryUpdate(const RecoveryAccess& grant, const std::string
     if (ref.empty() || !refs.insert(ref).second) return {};
   }
   RecoveryUpdate update;
+  const bool review = !grant.review_source.empty();
+  if (review) {
+    const auto notice = Object(root.Get(), L"exit_continuity");
+    HString remaining, delay;
+    double left = -1, after = -1;
+    if (!notice || String(notice.Get(), L"source") != grant.review_source ||
+        !remaining.Set(L"remaining_seconds") || !delay.Set(L"switch_after_seconds") ||
+        FAILED(notice->GetNamedNumber(remaining.value, &left)) ||
+        FAILED(notice->GetNamedNumber(delay.value, &after)) ||
+        !(left >= 0 && left <= 1800 && after >= 0 && after <= left) ||
+        left != std::floor(left) || after != std::floor(after)) return {};
+    update.switch_after = static_cast<unsigned>(after);
+  }
   const auto materials = Rows(Array(root.Get(), L"candidate_materials").Get());
   if (materials.size() > 6) return {};
   for (const auto& material : materials) {
@@ -449,13 +474,14 @@ RecoveryUpdate ReadRecoveryUpdate(const RecoveryAccess& grant, const std::string
     auto* row = found->Get();
     const auto node = String(row, L"node_code");
     const auto transport = String(row, L"transport");
-    if (node.empty() || (!grant.node.empty() && node != grant.node) || HasField(row, L"warp_mode") ||
+    if (!IsRecoveryNode(node) || node == grant.review_source ||
+        (!grant.node.empty() && node != grant.node) || HasField(row, L"warp_mode") ||
         (!grant.country.empty() && String(row, L"country_code") != grant.country) ||
         (transport != "tcp" && transport != "udp" && transport != "grpc" && transport != "xhttp")) continue;
-    auto config = UpdatedExit(base, Object(material.Get(), L"config_payload").Get(), row);
+    auto config = UpdatedExit(base, Object(material.Get(), L"config_payload").Get(), row, review);
     if (!config.empty() && std::none_of(update.routes.begin(), update.routes.end(),
         [&](const auto& existing) { return existing.body == config; }))
-      update.routes.push_back({until, std::move(config)});
+      update.routes.push_back({until, std::move(config), node});
   }
   return update;
 }

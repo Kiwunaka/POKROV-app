@@ -3,6 +3,7 @@
 #include "service_profile_identity.h"
 #include "service_local_dpi_json.h"
 #include "service_local_dpi_probe.h"
+#include <wrl/wrappers/corewrappers.h>
 #include <chrono>
 #include <utility>
 #include <algorithm>
@@ -151,6 +152,9 @@ RuntimeResult RuntimeDispatcher::ProjectBoundState(RuntimeResult result) {
 }
 
 void RuntimeDispatcher::WatchBoundConnect() {
+  // Keep the WinRT apartment alive across overlapping probes. Otherwise the
+  // last worker can tear down the JSON factory while its peers are cancelling.
+  Microsoft::WRL::Wrappers::RoInitializeWrapper apartment(RO_INIT_MULTITHREADED);
   for (;;) {
     std::shared_ptr<ActiveConnect> operation;
     bool watch_bound = false;
@@ -291,14 +295,16 @@ RuntimeResult RuntimeDispatcher::ConfigureRecovery(const Frame& request, HANDLE 
 
 // Only the periodic check owns execution here. An explicit lifecycle command
 // signals its cancellation before joining, including during an isolated probe.
-bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted) {
-  if (!exits_ || (!runtime_->TransitionGuardArmed() && !runtime_->ReleasedForRecovery()) ||
+bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool review) {
+  if (!exits_ || (!review && !runtime_->TransitionGuardArmed() && !runtime_->ReleasedForRecovery()) ||
       exits_->profiles.routes.empty() ||
-      ::WaitForSingleObject(exits_->client, 0) != WAIT_OBJECT_0) return false;
+      ::WaitForSingleObject(exits_->client, 0) != WAIT_OBJECT_0) return review;
   auto& session = *exits_;
-  if (!session.retry && !runtime_->OwnsRecoveryProfile(session.profiles.digest)) return false;
+  if (review && (!session.access || session.active_node.empty() ||
+                 ::GetTickCount64() < session.next_review)) return true;
+  if (!session.retry && !runtime_->OwnsRecoveryProfile(session.profiles.digest)) return review;
   const auto network = candidate_network_();
-  if (!network) return false;
+  if (!network) return review;
   const auto valid = [&](std::uint64_t until) {
     const auto now = WallMilliseconds();
     return now >= session.installed_ms && now < until &&
@@ -321,7 +327,8 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted) {
             ? OperationInterruption::kNone : OperationInterruption::kDeadlineExceeded;
       };
       if (check() != OperationInterruption::kNone) return false;
-      if (!runtime_->ProbeRecoveryProfile(route.body, *network, check)) continue;
+      if (review && it != rows.begin()) return true;
+      if (!review && !runtime_->ProbeRecoveryProfile(route.body, *network, check)) continue;
       {
         std::lock_guard<std::mutex> state(state_lock_);
         if (closing_ || check() != OperationInterruption::kNone) return false;
@@ -336,6 +343,9 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted) {
       }();
       if (result.status == Status::kOk) {
         session.profiles.digest = digest;
+        session.active_node = route.node;
+        session.base = route.body;
+        session.next_review = ::GetTickCount64() + 300000;
         session.owner_until = route.until_ms;
         session.retry = false;
         return true;
@@ -347,29 +357,88 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted) {
     }
     return std::nullopt;
   };
-  if (auto result = try_routes(); result && (*result || !session.retry)) return *result;
-  if (!session.access || ::GetTickCount64() < session.next_read) return false;
+  if (!review) {
+    if (session.prepared && valid(session.prepared->until_ms)) {
+      if (!valid(session.owner_until)) rows.clear();
+      rows.insert(rows.begin(), std::move(*session.prepared));
+      session.owner_until = rows.front().until_ms;
+      session.prepared.reset();
+    }
+    if (auto result = try_routes(); result && (*result || !session.retry)) return *result;
+  }
+  if (!session.access || ::GetTickCount64() < session.next_read) return review;
+  const auto access = [&] {
+    auto copy = *session.access;
+    if (review) {
+      copy.review_source = session.active_node;
+      if (copy.country == "XB") copy.country = "DE";
+      if (copy.country.empty() && !copy.node.empty()) {
+        copy.country = copy.node == "xb" || copy.node == "brain" ? "DE" : copy.node.substr(0, 2);
+        for (auto& ch : copy.country) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+      }
+      copy.node.clear();
+    }
+    return copy;
+  }();
   const CheckInterruption check_access = [&] {
-    return current() && valid(session.access->until_ms)
+    return current() && valid(access.until_ms)
         ? OperationInterruption::kNone : OperationInterruption::kCancelled;
   };
-  auto update = RefreshRecoveryRoutes(*session.access, session.base, WallMilliseconds(), check_access,
-      [&](bool backup) { return fetch_recovery_(*session.access, backup, network->bind_interface, check_access); });
-  if (check_access() != OperationInterruption::kNone) return false;
+  auto fetch = [&] {
+    return RefreshRecoveryRoutes(access, session.base, WallMilliseconds(), check_access,
+        [&](bool backup) { return fetch_recovery_(access, backup, network->bind_interface, check_access); });
+  };
+  auto update = fetch();
+  if (check_access() != OperationInterruption::kNone) return review;
+  if (review && !update.denied) {
+    // A scheduled move always needs a new affirmative decision after the probe.
+    // The timer only decides when to ask again.
+    const auto schedule = [&](const RecoveryUpdate& status) {
+      const auto delay = status.switch_after
+          ? std::clamp(*status.switch_after, 15U, 300U)
+          : (std::max)(30U, status.retry_seconds);
+      session.next_review = ::GetTickCount64() + delay * 1000ULL;
+      if (status.stable) session.prepared.reset();
+    };
+    schedule(update);
+    if (!update.switch_after) return true;
+    const auto verified = std::find_if(update.routes.begin(), update.routes.end(), [&](const auto& route) {
+      return check_access() == OperationInterruption::kNone && valid(route.until_ms) &&
+          runtime_->ProbeRecoveryProfile(route.body, *network, check_access);
+    });
+    if (verified == update.routes.end() || check_access() != OperationInterruption::kNone) return true;
+    if (*update.switch_after != 0) {
+      session.prepared = *verified;
+      return true;
+    }
+    auto latest = fetch();
+    if (check_access() != OperationInterruption::kNone) return true;
+    schedule(latest);
+    if (!latest.denied) {
+      if (!latest.switch_after || *latest.switch_after != 0) return true;
+      const auto found = std::find_if(latest.routes.begin(), latest.routes.end(), [&](const auto& route) {
+        return route.node == verified->node && route.body == verified->body && valid(route.until_ms);
+      });
+      if (found == latest.routes.end()) return true;
+      std::rotate(latest.routes.begin(), found, found + 1);
+    }
+    update = std::move(latest);
+  }
   if (update.denied) {
-    // Withdraw only this service session. Keep the guard until explicit stop.
+    // A rejected read grant cannot be reused. A healthy tunnel still has its
+    // own enforced expiry, and a failed one retains the transition guard.
     exits_.reset();
+    if (review) return true;
     if (runtime_->ReleasedForRecovery() || runtime_->CancelProtectedHandoff().status == Status::kOk)
       runtime_->InvalidateProfile();
     return false;
   }
   session.next_read = ::GetTickCount64() + (update.retry_seconds ? update.retry_seconds : 5U) * 1000ULL;
-  if (update.routes.empty()) return false;
-  // A fresh device authorization supersedes every previous reserve. The old
-  // profile contributes only the local routing policy, never new admission.
+  if (update.routes.empty()) return review;
+  session.prepared.reset();
   rows = std::move(update.routes);
   session.owner_until = rows.front().until_ms;
-  return try_routes().value_or(false);
+  return try_routes().value_or(review);
 }
 
 void RuntimeDispatcher::CheckRunningEgress() {
@@ -396,11 +465,12 @@ void RuntimeDispatcher::CheckRunningEgress() {
       now + runtime_->EgressCheckBudgetMs()).status == Status::kOk;
   state.lock();
   egress_traffic_ = nullptr;
-  if (!healthy && !closing_ && !cancelled->load() && !active_connect_ && exits_) {
+  if (!closing_ && !cancelled->load() && !active_connect_ && exits_ &&
+      (!healthy || (exits_->access && !exits_->active_node.empty() && now >= exits_->next_review))) {
     if (runtime_->ReleasedForRecovery()) exits_->retry = true;
     snapshot_ = runtime_->Snapshot();
     state.unlock();
-    healthy = RecoverExit(interrupted);
+    healthy = RecoverExit(interrupted, healthy);
     state.lock();
   }
   if (!closing_) {
@@ -657,6 +727,8 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
         [&](const auto& route) { return ProfileDigest(route.body) == access->digest; });
     if (owner == routes.end()) return {Status::kNotReady, "recovery_owner_changed"};
     exits_->base = owner->body;
+    exits_->active_node = std::move(access->review_source);
+    access->review_source.clear();
     exits_->access = std::move(access);
     return {Status::kOk, "accepted"};
   }

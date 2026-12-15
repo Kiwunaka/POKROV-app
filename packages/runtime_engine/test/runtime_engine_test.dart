@@ -648,7 +648,8 @@ void main() {
     expect(offset, bytes.length);
     await windows.configureRecoveryAccess(digest, grant);
     final fields = (offers.last['grant'] as String).split('\n');
-    expect(fields.length, 9);
+    expect(fields.length, 10);
+    expect(fields.last, 'de');
     expect(fields.first, digest);
     expect(fields[4], 'DE');
     for (final host in [engine, windows]) {

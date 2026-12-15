@@ -289,8 +289,21 @@ std::optional<FrameKind> DecodeKind(std::uint16_t raw_kind) {
 
 }  // namespace
 
-std::optional<RecoveryAccess> DecodeRecoveryAccess(const std::string& body) {
-  if (body.size() > 1536) return std::nullopt;
+bool IsRecoveryNode(const std::string& code) {
+  return !code.empty() && code.size() <= 20 && code.front() != '-' && code.front() != '_' &&
+      code.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == std::string::npos;
+}
+
+std::optional<RecoveryAccess> DecodeRecoveryAccess(const std::string& encoded) {
+  if (encoded.size() > 1536) return std::nullopt;
+  std::string source;
+  const auto split = std::count(encoded.begin(), encoded.end(), '\n') == 9
+      ? encoded.rfind('\n') : std::string::npos;
+  if (split != std::string::npos) {
+    source = encoded.substr(split + 1);
+    if (!IsRecoveryNode(source)) return std::nullopt;
+  }
+  const auto body = encoded.substr(0, split);
   std::array<std::string, 9> fields;
   std::size_t offset = 0;
   for (auto& field : fields) {
@@ -317,7 +330,7 @@ std::optional<RecoveryAccess> DecodeRecoveryAccess(const std::string& body) {
       node.size() > 64 || !valid(node, "-_") || client.empty() || client.size() > 64 ||
       !valid(client, ".+-") || core.size() > 64 || !valid(core, ".+-") ||
       features.empty() || features.size() > 1024 || !valid(features, "_,")) return std::nullopt;
-  return RecoveryAccess{digest, token, expiry, state, country, node, client, core, features};
+  return RecoveryAccess{digest, token, expiry, state, country, node, client, core, features, source};
 }
 
 std::optional<RecoveryProfiles> DecodeRecoveryProfiles(const std::string& body) {

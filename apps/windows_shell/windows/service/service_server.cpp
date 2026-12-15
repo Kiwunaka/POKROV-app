@@ -27,7 +27,7 @@ constexpr std::uint64_t kServiceCapabilities =
     kCapabilityProfileIdentity | kCapabilityCancellation | kCapabilitySanitizedDiagnostic |
     kCapabilityRoutingCatalogWindow | kCapabilitySmartAccessLease | kCapabilityRoutingCatalogControl |
     kCapabilitySmartAccessPolicyControl | kCapabilityRoutingCatalogServiceControl | kCapabilitySmartAccessRenewal |
-    kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles | kCapabilityRecoveryAccess;
+    kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles | kCapabilityRecoveryAccess | kCapabilityExitContinuity;
 constexpr std::uint64_t kMaximumDeadlineLeadMs = 5 * 60 * 1000;
 // Release a stalled session before the normal client's five-second pipe
 // acquisition budget expires. Header and body share one transfer deadline.
@@ -283,7 +283,9 @@ bool ProcessClient(HANDLE pipe, HANDLE stop_event,
         status = Status::kUnsupported;
         body = "runtime_capability_required";
       } else if (request->command == Command::kConfigureRecoveryAccess &&
-                 (negotiated_capabilities & kCapabilityRecoveryAccess) == 0) {
+                 ((negotiated_capabilities & kCapabilityRecoveryAccess) == 0 ||
+                  ((negotiated_capabilities & kCapabilityExitContinuity) == 0 &&
+                   std::count(request->body.begin(), request->body.end(), '\n') == 9))) {
         status = Status::kUnsupported;
         body = "recovery_access_capability_required";
       } else if (request->command == Command::kConfigureRecoveryProfiles &&

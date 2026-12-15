@@ -4243,8 +4243,10 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     if (_stagedRequiresBoundConnect || digest != _acknowledgedProfileDigest ||
         !grant.until.isAfter(DateTime.now().toUtc())) return;
     if (hostPlatform == HostPlatform.windows) {
+      final exit = _stagedPayload?.resolvedNodeCode.trim().toLowerCase() ?? '';
       final fields = [digest, grant.capability, grant.until.millisecondsSinceEpoch.toString(),
-          grant.accessState, grant.country, grant.node, grant.clientRelease, grant.coreRelease, grant.features];
+          grant.accessState, grant.country, grant.node, grant.clientRelease, grant.coreRelease, grant.features,
+          if (RegExp(r'^[a-z0-9][a-z0-9_-]{0,19}$').hasMatch(exit)) exit];
       if (fields.any((field) => field.contains('\n'))) return;
       await _runtimeChannel.invokeMethod<bool>('runtimeEngine.configureRecoveryAccess', {'grant': fields.join('\n')});
       return;

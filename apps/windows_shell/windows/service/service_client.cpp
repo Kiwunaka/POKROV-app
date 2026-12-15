@@ -274,7 +274,7 @@ ExchangeResult Exchange(Command command, const std::string& body,
           kCapabilityProfileIdentity | kCapabilityCancellation | kCapabilitySanitizedDiagnostic |
           kCapabilityRoutingCatalogWindow | kCapabilitySmartAccessLease | kCapabilityRoutingCatalogControl |
           kCapabilitySmartAccessPolicyControl | kCapabilityRoutingCatalogServiceControl | kCapabilitySmartAccessRenewal |
-          kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles | kCapabilityRecoveryAccess,
+          kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles | kCapabilityRecoveryAccess | kCapabilityExitContinuity,
       "",
   };
   if (!WriteFrame(pipe, hello, ::GetTickCount64() + 3000, control)) {
@@ -395,7 +395,9 @@ ExchangeResult Exchange(Command command, const std::string& body,
       operation_nonce,
       UnixTimeMilliseconds() + ipc_wait_ms,
       0,
-      body,
+      command == Command::kConfigureRecoveryAccess &&
+          (hello_response->capabilities & kCapabilityExitContinuity) == 0 &&
+          std::count(body.begin(), body.end(), '\n') == 9 ? body.substr(0, body.rfind('\n')) : body,
   };
   const bool cancellable = IsConnectCommand(command) || command == Command::kProbeCandidate;
   const auto cancellation_command = command == Command::kProbeCandidate ? Command::kCancelCandidateProbe : Command::kCancel;

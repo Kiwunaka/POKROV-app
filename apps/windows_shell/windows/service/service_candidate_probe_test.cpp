@@ -145,7 +145,20 @@ void TestRecoveryResponse() {
          update.routes.front().body.find("chosen") != std::string::npos &&
          update.routes.front().body.find("local") != std::string::npos &&
          update.routes.front().body.find("remote") == std::string::npos, "response changed local route policy");
+  grant.review_source = "de";
+  const auto pending = R"({"exit_continuity":{"source":"de","remaining_seconds":600,"switch_after_seconds":120},)" + fresh_response.substr(1);
+  update = ReadRecoveryUpdate(grant, original_exit, pending, 1);
+  Expect(update.switch_after == 120U && update.routes.size() == 1 &&
+         update.routes.front().node == "de-a", "scheduled review lost the waiting period or exit");
+  Expect(ReadRecoveryUpdate(grant, original_exit, reply.body, 1).routes.empty(),
+         "ordinary response authorized a scheduled move");
+  grant.review_source = "de-b";
+  Expect(ReadRecoveryUpdate(grant, original_exit, pending, 1).routes.empty(),
+         "schedule applied to another exit");
+  grant.review_source = "de";
   grant.country = "ES";
+  Expect(ReadRecoveryUpdate(grant, original_exit, pending, 1).routes.empty(), "scheduled move changed country");
+  grant.review_source.clear();
   Expect(ReadRecoveryUpdate(grant, original_exit, reply.body, 1).routes.empty(), "manual country changed");
   auto insecure = fresh_response;
   insecure.insert(insecure.find("\"enabled\""), "\"insecure\":true,");
@@ -180,11 +193,12 @@ int RunRecoveryClient(DWORD pid) {
   return 0;
 }
 
-enum class RecoveryCase { Switch, Stop, Retry, Refresh, Revoke, DirectWhileRetrying };
+enum class RecoveryCase { Switch, Stop, Retry, Refresh, Revoke, DirectWhileRetrying, Continuity, Rejoined };
 void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, RecoveryCase scenario) {
   const bool direct = scenario == RecoveryCase::DirectWhileRetrying;
   const bool retry = scenario == RecoveryCase::Retry;
-  const bool refresh = scenario == RecoveryCase::Refresh || scenario == RecoveryCase::Revoke;
+  const bool review = scenario == RecoveryCase::Continuity || scenario == RecoveryCase::Rejoined;
+  const bool refresh = review || scenario == RecoveryCase::Refresh || scenario == RecoveryCase::Revoke;
   auto core = std::make_unique<ProbeCore>();
   auto* observed = core.get();
   auto probe = std::make_unique<HealthProbe>();
@@ -252,16 +266,23 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
   std::atomic<int> reads{0};
   std::string expected = ProfileDigest(retry || direct ? primary : reserve);
   if (refresh) {
-    const auto grant = RecoveryGrant(ProfileDigest(primary));
+    const auto grant = RecoveryGrant(ProfileDigest(primary)) + (review ? "\nde" : "");
     const auto access = DecodeRecoveryAccess(grant);
     if (!access) { Expect(false, "grant unavailable"); }
     else {
-      auto update = ReadRecoveryUpdate(*access, original_exit, fresh_response, 1);
+      auto ordinary = *access;
+      ordinary.review_source.clear();
+      auto update = ReadRecoveryUpdate(ordinary, original_exit, fresh_response, 1);
       if (!update.routes.empty()) expected = ProfileDigest("0\n" + update.routes.front().body);
     }
     RuntimeDispatcherRetryTestAccess::SetFetch(dispatcher,
-        [&](const RecoveryAccess&, bool backup, const std::string& binding, const CheckInterruption&) {
+        [&](const RecoveryAccess& request, bool backup, const std::string& binding, const CheckInterruption&) {
           ++reads;
+          if (review) {
+            if (request.review_source != "de" || binding != "physical-fixture") return RecoveryResponse{};
+            if (scenario == RecoveryCase::Rejoined && reads > 1) return RecoveryResponse{204, 0, false, {}};
+            return RecoveryResponse{200, 0, false, R"({"exit_continuity":{"source":"de","remaining_seconds":90,"switch_after_seconds":0},)" + fresh_response.substr(1)};
+          }
           if (binding != "physical-fixture") return RecoveryResponse{};
           if (scenario == RecoveryCase::Revoke) return RecoveryResponse{401, 0, true, {}};
           return backup ? RecoveryResponse{200, 0, false, fresh_response} : RecoveryResponse{};
@@ -272,7 +293,7 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
   } else {
     Expect(call(Command::kConfigureRecoveryProfiles, bundle).status == Status::kOk, "reserves not installed");
   }
-  health->mode = 2;
+  health->mode = review ? 0 : 2;
   Expect(wait_for([&] { return direct ? observed->stops == 1 : health->calls >= 3; }) && observed->entered == 0,
          "service raced the live foreground process");
   ::CloseHandle(pipe);
@@ -290,6 +311,14 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     return;
   }
   Expect(wait_for([&] { return observed->active == 1; }), "service did not probe after client exit");
+  if (scenario == RecoveryCase::Rejoined) {
+    observed->release = true;
+    Expect(wait_for([&] { return reads == 2 && observed->active == 0; }) &&
+           call(Command::kStatus).body.find("effective_profile_digest=" + ProfileDigest(primary)) != std::string::npos &&
+           observed->starts == 1 && observed->stops == 0, "fresh source receipt failed to cancel handoff");
+    Expect(call(Command::kDisconnect).status == Status::kOk, "rejoined source did not stop");
+    return;
+  }
   if (scenario == RecoveryCase::Stop) {
     Expect(call(Command::kDisconnect).status == Status::kOk && observed->active == 0 &&
            observed->starts == 1 && observed->stops == 1, "stop did not join recovery");
@@ -297,7 +326,8 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     if (direct) {
       Expect(!runtime.TransitionGuardArmed() && observed->stops == 1, "opt-out did not release failed tunnel");
     } else if (refresh) {
-      Expect(reads == 2, "backup API not used after failure");
+      if (review) Expect(reads == 1 && observed->stops == 0, "healthy tunnel stopped before reserve probe");
+      else Expect(reads == 2, "backup API not used after failure");
     } else {
       ++revision;
       Expect(wait_for([&] { return observed->entered >= 2; }) && observed->starts == 1 && observed->stops == 0,
@@ -312,11 +342,17 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     }
     health->mode = 0;
     observed->release = true;
-    Expect(wait_for([&] {
+    const bool verified = wait_for([&] {
       const auto body = call(Command::kStatus).body;
       return body.find("effective_profile_digest=" + expected) != std::string::npos &&
              body.find("core_egress_validated=1") != std::string::npos;
-    }), "replacement not verified");
+    });
+    if (!verified) {
+      std::cerr << "scenario " << root.filename().string() << " starts " << observed->starts
+                << " stops " << observed->stops << " probes " << observed->entered
+                << " checks " << health->calls << " reads " << reads << '\n';
+    }
+    Expect(verified, "replacement not verified");
     Expect(observed->starts == (retry ? 3 : 2) && observed->stops == (retry ? 2 : 1) &&
            observed->invalid == 0,
            "unexpected profile, binding or duplicate replacement");
@@ -734,6 +770,8 @@ int main(int argc, char** argv) {
     TestRecoveryResponse();
     TestDetachedRecovery(root / "detached-direct", stop, RecoveryCase::DirectWhileRetrying);
     TestDetachedRecovery(root / "detached-refresh", stop, RecoveryCase::Refresh);
+    TestDetachedRecovery(root / "detached-continuity", stop, RecoveryCase::Continuity);
+    TestDetachedRecovery(root / "detached-rejoin", stop, RecoveryCase::Rejoined);
     TestDetachedRecovery(root / "detached-revoke", stop, RecoveryCase::Revoke);
     TestPeriodicEgressSchedule();
     TestDetachedRecovery(root / "detached", stop, RecoveryCase::Switch);

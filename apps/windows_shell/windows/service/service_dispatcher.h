@@ -103,13 +103,16 @@ class RuntimeDispatcher {
   void WatchBoundConnect();
   void CheckRunningEgress();
   RuntimeResult ConfigureRecovery(const Frame& request, HANDLE client_pipe);
-  bool RecoverExit(const CheckInterruption& interrupted);
+  bool RecoverExit(const CheckInterruption& interrupted, bool review);
   struct ExitRecovery {
     ~ExitRecovery() { if (client != nullptr) ::CloseHandle(client); }
     HANDLE client = nullptr;
     DWORD client_pid = 0;
     RecoveryProfiles profiles;
     std::optional<RecoveryAccess> access;
+    std::optional<RecoveryProfile> prepared;
+    std::string active_node;
+    ULONGLONG next_review = 0;
     std::string base;
     std::uint64_t owner_until = 0;
     ULONGLONG next_read = 0;
