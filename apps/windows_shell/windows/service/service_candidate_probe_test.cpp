@@ -158,6 +158,12 @@ void TestRecoveryResponse() {
   grant.review_source = "de";
   grant.country = "ES";
   Expect(ReadRecoveryUpdate(grant, original_exit, pending, 1).routes.empty(), "scheduled move changed country");
+  grant.review_source = "es";
+  const auto reboot = R"({"exit_continuity":{"source":"es","reboot_country":"ES","remaining_seconds":10,"switch_after_seconds":0},)" + fresh_response.substr(1);
+  update = ReadRecoveryUpdate(grant, original_exit, reboot, 1);
+  Expect(update.reboot && update.routes.size() == 1, "confirmed reboot kept the source country locked");
+  grant.country = "NL";
+  Expect(ReadRecoveryUpdate(grant, original_exit, reboot, 1).routes.empty(), "reboot bypassed unrelated pin");
   grant.review_source.clear();
   Expect(ReadRecoveryUpdate(grant, original_exit, reply.body, 1).routes.empty(), "manual country changed");
   auto insecure = fresh_response;
@@ -193,11 +199,12 @@ int RunRecoveryClient(DWORD pid) {
   return 0;
 }
 
-enum class RecoveryCase { Switch, Stop, Retry, Refresh, Revoke, DirectWhileRetrying, Continuity, Rejoined };
+enum class RecoveryCase { Switch, Stop, Retry, Refresh, Revoke, DirectWhileRetrying, Continuity, Rejoined, Reboot, Withdrawn };
 void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, RecoveryCase scenario) {
   const bool direct = scenario == RecoveryCase::DirectWhileRetrying;
   const bool retry = scenario == RecoveryCase::Retry;
-  const bool review = scenario == RecoveryCase::Continuity || scenario == RecoveryCase::Rejoined;
+  const bool reboot = scenario == RecoveryCase::Reboot || scenario == RecoveryCase::Withdrawn;
+  const bool review = reboot || scenario == RecoveryCase::Continuity || scenario == RecoveryCase::Rejoined;
   const bool refresh = review || scenario == RecoveryCase::Refresh || scenario == RecoveryCase::Revoke;
   auto core = std::make_unique<ProbeCore>();
   auto* observed = core.get();
@@ -266,12 +273,14 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
   std::atomic<int> reads{0};
   std::string expected = ProfileDigest(retry || direct ? primary : reserve);
   if (refresh) {
-    const auto grant = RecoveryGrant(ProfileDigest(primary)) + (review ? "\nde" : "");
+    auto grant = RecoveryGrant(ProfileDigest(primary)) + (reboot ? "\nes" : review ? "\nde" : "");
+    if (reboot) grant.replace(grant.find("\nDE\n"), 4, scenario == RecoveryCase::Withdrawn ? "\n\n" : "\nES\n");
     const auto access = DecodeRecoveryAccess(grant);
     if (!access) { Expect(false, "grant unavailable"); }
     else {
       auto ordinary = *access;
       ordinary.review_source.clear();
+      if (reboot) ordinary.country = "DE";
       auto update = ReadRecoveryUpdate(ordinary, original_exit, fresh_response, 1);
       if (!update.routes.empty()) expected = ProfileDigest("0\n" + update.routes.front().body);
     }
@@ -279,7 +288,12 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
         [&](const RecoveryAccess& request, bool backup, const std::string& binding, const CheckInterruption&) {
           ++reads;
           if (review) {
-            if (request.review_source != "de" || binding != "physical-fixture") return RecoveryResponse{};
+            if (request.review_source != (reboot ? "es" : "de") || binding != "physical-fixture") return RecoveryResponse{};
+            if (reboot) {
+              const std::string flag = scenario == RecoveryCase::Withdrawn && reads > 1 ? "" : R"("reboot_country":"ES",)";
+              return RecoveryResponse{200, 0, false, R"({"exit_continuity":{"source":"es",)" + flag +
+                  R"("remaining_seconds":90,"switch_after_seconds":0},)" + fresh_response.substr(1)};
+            }
             if (scenario == RecoveryCase::Rejoined && reads > 1) return RecoveryResponse{204, 0, false, {}};
             return RecoveryResponse{200, 0, false, R"({"exit_continuity":{"source":"de","remaining_seconds":90,"switch_after_seconds":0},)" + fresh_response.substr(1)};
           }
@@ -311,7 +325,7 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     return;
   }
   Expect(wait_for([&] { return observed->active == 1; }), "service did not probe after client exit");
-  if (scenario == RecoveryCase::Rejoined) {
+  if (scenario == RecoveryCase::Rejoined || scenario == RecoveryCase::Withdrawn) {
     observed->release = true;
     Expect(wait_for([&] { return reads == 2 && observed->active == 0; }) &&
            call(Command::kStatus).body.find("effective_profile_digest=" + ProfileDigest(primary)) != std::string::npos &&
@@ -356,7 +370,11 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     Expect(observed->starts == (retry ? 3 : 2) && observed->stops == (retry ? 2 : 1) &&
            observed->invalid == 0,
            "unexpected profile, binding or duplicate replacement");
+    if (reboot) Expect(reads == 2 && call(Command::kStatus).body.find(";temporary_country=DE") != std::string::npos,
+                       "verified reboot did not report the temporary country");
     Expect(call(Command::kDisconnect).status == Status::kOk, "could not disconnect reserve");
+    if (reboot) Expect(call(Command::kStatus).body.find(";temporary_country=") == std::string::npos,
+                       "temporary country survived disconnect");
   }
   Expect(!runtime.TransitionGuardArmed(), "explicit stop left guard armed");
 }
@@ -771,6 +789,8 @@ int main(int argc, char** argv) {
     TestDetachedRecovery(root / "detached-direct", stop, RecoveryCase::DirectWhileRetrying);
     TestDetachedRecovery(root / "detached-refresh", stop, RecoveryCase::Refresh);
     TestDetachedRecovery(root / "detached-continuity", stop, RecoveryCase::Continuity);
+    TestDetachedRecovery(root / "detached-reboot", stop, RecoveryCase::Reboot);
+    TestDetachedRecovery(root / "detached-withdrawn", stop, RecoveryCase::Withdrawn);
     TestDetachedRecovery(root / "detached-rejoin", stop, RecoveryCase::Rejoined);
     TestDetachedRecovery(root / "detached-revoke", stop, RecoveryCase::Revoke);
     TestPeriodicEgressSchedule();

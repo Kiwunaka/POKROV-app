@@ -50,14 +50,17 @@ constexpr std::uint64_t kCapabilityRecoveryProfiles = 1ULL << 24;
 
 constexpr std::uint64_t kCapabilityRecoveryAccess = 1ULL << 25;
 constexpr std::uint64_t kCapabilityExitContinuity = 1ULL << 26;
+constexpr std::uint64_t kCapabilityTemporaryCountry = 1ULL << 27;
 
 struct RecoveryAccess {
   std::string digest, capability;
   std::uint64_t until_ms;
   std::string access_state, country, node, client_release, core_release, features;
   std::string review_source;
+  bool temporary = false;  // Service session only, never supplied by the UI.
 };
 bool IsRecoveryNode(const std::string& code);
+std::string RecoveryCountry(const std::string& code);
 std::optional<RecoveryAccess> DecodeRecoveryAccess(const std::string& body);
 
 struct RecoveryProfile {

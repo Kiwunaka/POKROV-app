@@ -5,6 +5,7 @@ internal class AndroidRecoveryRoute(
     val profile: PersistedRuntimeProfile,
     val config: String,
     val untilMillis: Long,
+    val rebootTarget: String = "",
 )
 
 internal class AndroidServiceRecovery(
@@ -21,6 +22,9 @@ internal class AndroidServiceRecovery(
     private var nextFetch = 0L
     private var nextReview = 0L
     private var prepared: AndroidRecoveryRoute? = null
+
+    @Synchronized fun temporaryCountry(owner: String?): String? =
+        access?.temporaryCountry?.takeIf { routes.any { row -> row.profile.configDigest == owner } }
 
     private var template: AndroidRecoveryRoute? = null
     private var routes = emptyList<AndroidRecoveryRoute>()
@@ -106,8 +110,9 @@ internal class AndroidServiceRecovery(
         if (!mayFetch(check)) return emptyList()
         check.confirmedSwitch = null
         check.refreshed = null
-        if (result === AndroidRecoveryAccess.Result.Stable) prepared = null
         val fresh = result as? AndroidRecoveryAccess.Result.Fresh
+        if (result === AndroidRecoveryAccess.Result.Stable || fresh?.routes?.any { it.rebootTarget.isNotEmpty() } == true)
+            prepared = null
         val wait = when (result) {
             AndroidRecoveryAccess.Result.Stable -> 300L
             is AndroidRecoveryAccess.Result.Wait -> result.seconds.coerceAtLeast(30L)
@@ -120,7 +125,8 @@ internal class AndroidServiceRecovery(
     }
 
     @Synchronized fun rememberProbe(check: Attempt, winner: AndroidRecoveryRoute) {
-        if (attempt === check && check.refreshed?.contains(winner) == true && valid(winner.untilMillis)) prepared = winner
+        if (winner.rebootTarget.isEmpty() && attempt === check &&
+            check.refreshed?.contains(winner) == true && valid(winner.untilMillis)) prepared = winner
     }
 
     @Synchronized fun confirmReview(check: Attempt, probed: AndroidRecoveryRoute,
@@ -129,15 +135,21 @@ internal class AndroidServiceRecovery(
         val current = review(check, result)
         if ((result as? AndroidRecoveryAccess.Result.Fresh)?.switchAfter != 0L) return null
         val winner = current.firstOrNull { it.profile.configDigest == probed.profile.configDigest &&
-            it.profile.displayNodeCode == probed.profile.displayNodeCode } ?: return null
+            it.rebootTarget == probed.rebootTarget && it.profile.displayNodeCode == probed.profile.displayNodeCode } ?: return null
         check.confirmedSwitch = winner
         return winner
     }
 
+    @Synchronized fun canActivate(check: Attempt, winner: AndroidRecoveryRoute): Boolean =
+        mayFetch(check) && check.confirmedSwitch === winner && valid(winner.untilMillis)
+
     @Synchronized fun activate(check: Attempt, winner: AndroidRecoveryRoute): Boolean {
-        if (!mayFetch(check) || check.confirmedSwitch !== winner || !valid(winner.untilMillis)) return false
+        if (!canActivate(check, winner)) return false
         template = check.primary
-        routes = check.refreshed.orEmpty()
+        routes = check.refreshed.orEmpty().filter { it.rebootTarget == winner.rebootTarget }
+        if (winner.rebootTarget.isNotEmpty()) {
+            access = check.access!!.forTemporaryCountry(winner.rebootTarget)
+        }
         prepared = null
         return true
     }

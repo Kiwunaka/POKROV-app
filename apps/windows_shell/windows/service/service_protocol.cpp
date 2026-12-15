@@ -294,6 +294,15 @@ bool IsRecoveryNode(const std::string& code) {
       code.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == std::string::npos;
 }
 
+std::string RecoveryCountry(const std::string& code) {
+  const auto base = code.substr(0, code.find_first_of("-_"));
+  if (base == "brain") return "DE";
+  if (base.size() < 2 || base[0] < 'a' || base[0] > 'z' || base[1] < 'a' || base[1] > 'z' ||
+      base.find_first_not_of("0123456789", 2) != std::string::npos) return {};
+  if (base.compare(0, 2, "xb") == 0) return "DE";
+  return {static_cast<char>(base[0] - 'a' + 'A'), static_cast<char>(base[1] - 'a' + 'A')};
+}
+
 std::optional<RecoveryAccess> DecodeRecoveryAccess(const std::string& encoded) {
   if (encoded.size() > 1536) return std::nullopt;
   std::string source;

@@ -27,7 +27,7 @@ constexpr std::uint64_t kServiceCapabilities =
     kCapabilityProfileIdentity | kCapabilityCancellation | kCapabilitySanitizedDiagnostic |
     kCapabilityRoutingCatalogWindow | kCapabilitySmartAccessLease | kCapabilityRoutingCatalogControl |
     kCapabilitySmartAccessPolicyControl | kCapabilityRoutingCatalogServiceControl | kCapabilitySmartAccessRenewal |
-    kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles | kCapabilityRecoveryAccess | kCapabilityExitContinuity;
+    kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles | kCapabilityRecoveryAccess | kCapabilityExitContinuity | kCapabilityTemporaryCountry;
 constexpr std::uint64_t kMaximumDeadlineLeadMs = 5 * 60 * 1000;
 // Release a stalled session before the normal client's five-second pipe
 // acquisition budget expires. Header and body share one transfer deadline.
@@ -380,6 +380,10 @@ bool ProcessClient(HANDLE pipe, HANDLE stop_event,
     }
     // Retained clients parse the snapshot exactly. Send the extension only to
     // peers that negotiated it; the runtime owner still stores one snapshot.
+    if ((negotiated_capabilities & kCapabilityTemporaryCountry) == 0 && request->command == Command::kStatus) {
+      const auto extension = body.find(";temporary_country=");
+      if (extension != std::string::npos) body.resize(extension);
+    }
     if ((negotiated_capabilities & kCapabilitySmartAccessRuntimeControl) == 0 &&
         body.rfind("phase=", 0) == 0) {
       const auto extension = body.find(";smart_access_runtime_control_version=");

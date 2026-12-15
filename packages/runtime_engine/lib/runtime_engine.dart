@@ -218,6 +218,7 @@ class RuntimeSnapshot {
     this.effectiveProfileDigest,
     this.profileIdentityOrigin,
     this.activeDisplayNodeCode,
+    this.temporaryCountry,
     this.fetchedProfileSource,
     this.stagedProfileSource,
     this.effectiveProfileSource,
@@ -279,6 +280,8 @@ class RuntimeSnapshot {
   /// Public display metadata bound by the host to its healthy effective profile.
   /// This is not measured exit geography, candidate or transport-lease authority.
   final String? activeDisplayNodeCode;
+  /// Display only. The service owns this session's temporary country pin.
+  final String? temporaryCountry;
   final RuntimeProfileSource? fetchedProfileSource;
   final RuntimeProfileSource? stagedProfileSource;
   final RuntimeProfileSource? effectiveProfileSource;
@@ -366,6 +369,7 @@ class RuntimeSnapshot {
         effectiveProfileDigest,
         profileIdentityOrigin,
         activeDisplayNodeCode,
+        temporaryCountry,
         (fetchedProfileSource?.revision, fetchedProfileSource?.origin, fetchedProfileSource?.protocol),
         (stagedProfileSource?.revision, stagedProfileSource?.origin, stagedProfileSource?.protocol),
         (effectiveProfileSource?.revision, effectiveProfileSource?.origin, effectiveProfileSource?.protocol),
@@ -5017,6 +5021,12 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
       stagedConfigPath: response['stagedConfigPath'] as String?,
       stagedProfileDigest: stagedDigest,
       effectiveProfileDigest: effectiveDigest,
+      temporaryCountry: hostPlatform == HostPlatform.windows && fullProof &&
+              response['protectionRetained'] != true && effectiveDigest != null && effectiveDigest == stagedDigest &&
+              response['profileIdentityOrigin'] == 'windows_service_stage_request_sha256' &&
+              response['temporaryCountry'] is String && response['temporaryCountry'] != 'ZZ' &&
+              RegExp(r'^[A-Z]{2}$').hasMatch(response['temporaryCountry'] as String)
+          ? response['temporaryCountry'] as String : null,
       activeDisplayNodeCode: hostPlatform == HostPlatform.android && fullProof &&
               response['protectionRetained'] != true && effectiveDigest != null &&
               effectiveDigest == stagedDigest &&

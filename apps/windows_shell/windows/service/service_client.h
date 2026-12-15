@@ -79,6 +79,7 @@ struct ServiceRuntimeSnapshot {
   std::string core_version;
   std::string staged_profile_digest;
   std::string effective_profile_digest;
+  std::string temporary_country;
   std::string phase = "artifact_missing";
   std::string failure = "service_unavailable";
   std::string guard_code;

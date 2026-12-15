@@ -124,6 +124,7 @@ class ConnectionManager extends ChangeNotifier {
   _UdpUpgradeSearch? _udpSearch;
   _ExitContinuity? _exitContinuity;
   _RouteAlternative? _temporaryRoute;
+  String? _announcedServiceCountry;
   _RouteAlternative? _routeOffer;
 
   ({String label, Future<void> Function() connect})? get routeAlternative {
@@ -577,6 +578,7 @@ class ConnectionManager extends ChangeNotifier {
       _activeFirstProviderQa = null;
     }
     if (value != null && _runtimeStopConfirmed(value)) {
+      _announcedServiceCountry = null;
       _protectedHandoffActive = false;
       _udpSearch?.close();
       _udpSearch = null;
@@ -596,6 +598,15 @@ class ConnectionManager extends ChangeNotifier {
       _activeNodeCode = displayNodeCode;
     }
     _connectionCoordinator.updateSnapshot(value);
+    final country = value?.temporaryCountry;
+    if (country != null && country != _announcedServiceCountry && value!.isCleanlyHealthy) {
+      scheduleMicrotask(() {
+        if (_disposed || _announcedServiceCountry == country || _runtimeSnapshot?.temporaryCountry != country ||
+            _runtimeSnapshot?.isCleanlyHealthy != true) return;
+        _announcedServiceCountry = country;
+        _notify('Из-за перезагрузки сервера до отключения VPN вы подключены через ${_throughCountry(country, country)}.');
+      });
+    }
     if (value?.phase == RuntimePhase.running) {
       trafficSession.started ??= DateTime.now();
     } else if (value != null && _runtimeStopConfirmed(value)) {

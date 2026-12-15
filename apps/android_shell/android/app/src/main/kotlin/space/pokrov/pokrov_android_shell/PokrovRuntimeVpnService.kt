@@ -1079,8 +1079,9 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             val accepted = AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
                 if (!eligible(winner) || !replaceProtectedProfile(request,
                         prepare = {
-                            if (review && !recovery.activate(attempt, winner)) null
-                            else AndroidRuntimeProfileStore.stageRecovery(this, digest, winner) { eligible(winner) }
+                            AndroidRuntimeProfileStore.stageRecovery(this, digest, winner) {
+                                eligible(winner) && (!review || recovery.canActivate(attempt, winner))
+                            }?.takeIf { !review || recovery.activate(attempt, winner) }
                         },
                         completion = ::finish,
                         recoveryAllowed = { eligible(winner) })) finish()
@@ -1506,7 +1507,8 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         )
     }
 
-    private fun buildNotification(content: AndroidRuntimeNotificationContent, retry: Boolean = false): Notification {
+    private fun buildNotification(content: AndroidRuntimeNotificationContent, retry: Boolean = false,
+                                  temporaryCountry: String? = null): Notification {
         val notificationManager =
             getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1549,9 +1551,13 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             .setOngoing(true)
             .build()
 
+        val privateText = temporaryCountry?.let {
+            val name = java.util.Locale("", it).getDisplayCountry(java.util.Locale("ru"))
+            "Сервер перезагружается. До отключения VPN страна подключения — $name."
+        } ?: content.text
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle(content.title)
-            .setContentText(content.text)
+            .setContentText(privateText)
             .setSmallIcon(R.drawable.ic_pokrov_system)
             .setColor(Color.rgb(28, 145, 94))
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -1561,7 +1567,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .apply {
-                setStyle(NotificationCompat.BigTextStyle().bigText(content.text))
+                setStyle(NotificationCompat.BigTextStyle().bigText(privateText))
                 if (retry) {
                     val retryIntent = PendingIntent.getService(
                         this@PokrovRuntimeVpnService, 2,
@@ -1621,6 +1627,9 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             NOTIFICATION_ID,
             buildNotification(
                 visibleContent,
+                temporaryCountry = if (visibleContent === content && overrideState == null &&
+                    runtimeSnapshot["core_egress_validated"] == true && activeCoreStartCompleted)
+                    recovery.temporaryCountry(activeStartupProfileDigest) else null,
                 retry = activeStartupProfileDigest?.let { digest ->
                     ordinaryTunnel() && recoveryPending(digest) &&
                         (if (activeCoreStartCompleted) coreEgressMonitor != null

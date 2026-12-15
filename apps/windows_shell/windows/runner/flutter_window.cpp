@@ -280,6 +280,9 @@ flutter::EncodableValue RuntimeSnapshotValue(
   const bool current_proof =
       snapshot.core_egress_validated && !proof_pending && uplink.value_or(false);
   flutter::EncodableMap values;
+  if (snapshot.compatible && current_proof && !snapshot.temporary_country.empty()) {
+    values[flutter::EncodableValue("temporaryCountry")] = flutter::EncodableValue(snapshot.temporary_country);
+  }
   if (snapshot.compatible && snapshot.transport_proof_state_available) {
     values[flutter::EncodableValue("transportProofPending")] =
         flutter::EncodableValue(snapshot.transport_proof_pending);

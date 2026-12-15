@@ -959,6 +959,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
   String? profileDigest;
   DateTime? proofObservedAt;
   String? activeDisplayNodeCode;
+  String? temporaryCountry;
   bool? transportProofPending;
   Object? connectFailure;
   Object? stageFailure;
@@ -1156,6 +1157,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
             ? 'android_private_stage_request_sha256' : 'windows_service_stage_request_sha256',
         proofObservedAt: phase == RuntimePhase.running && !warpEgressFailure ? proofObservedAt : null,
         activeDisplayNodeCode: activeDisplayNodeCode,
+        temporaryCountry: temporaryCountry,
         vpnPermissionPending: vpnPermissionPending,
         startAfterPermissionAgeMs: startAfterPermissionAgeMs,
         transportProofPending: transportProofPending,
@@ -9232,6 +9234,20 @@ void main() {
     expect(runtime.connectCalls, 1);
     expect(runtime.handoffCalls, 0);
     expect(runtime.calls, isNot(contains('disconnect')));
+  });
+
+  test('Windows announces a verified detached country once without restaging the tunnel', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows)
+      ..phase = RuntimePhase.running..stagedProfile = 'owner'..profileDigest = 'b' * 64
+      ..temporaryCountry = 'DE';
+    final notices = <String>[];
+    final manager = _manager(runtime, _StatsBootstrapper(), notices: notices);
+    addTearDown(manager.dispose);
+    await manager.refresh();
+    await manager.refresh();
+    expect(notices.where((text) => text.contains('через Германию')), hasLength(1));
+    expect(runtime.stagedPayloads, isEmpty);
+    expect(runtime.connectCalls, 0);
   });
 
   test('cold healthy Android owner restores its display node without selecting a candidate', () async {

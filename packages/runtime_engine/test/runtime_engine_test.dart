@@ -813,6 +813,26 @@ void main() {
     expect(unavailable.hasSameStateAs(ready), isFalse);
   });
 
+  test('Windows temporary country requires a proven matching service profile', () async {
+    const channel = MethodChannel('space.pokrov/runtime_engine');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final response = <String, Object?>{
+      'phase': 'running', 'hostHealth': 'healthy', 'dnsState': 'healthy',
+      'uplinkState': 'healthy', 'dnsReady': true, 'coreEgressValidated': true, 'temporaryCountry': 'DE',
+      'stagedProfileDigest': 'a' * 64, 'effectiveProfileDigest': 'a' * 64,
+      'profileIdentityOrigin': 'windows_service_stage_request_sha256',
+    };
+    messenger.setMockMethodCallHandler(channel, (call) async => response);
+    final engine = createRuntimeEngine(hostPlatform: HostPlatform.windows);
+    expect((await engine.snapshot()).temporaryCountry, 'DE');
+    response['effectiveProfileDigest'] = 'b' * 64;
+    expect((await engine.snapshot()).temporaryCountry, isNull);
+    response['effectiveProfileDigest'] = 'a' * 64;
+    response['coreEgressValidated'] = false;
+    expect((await engine.snapshot()).temporaryCountry, isNull);
+  });
+
   test('Android proof follows native egress completion without renewal by polling', () async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

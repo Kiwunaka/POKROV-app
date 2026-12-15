@@ -19,6 +19,7 @@ internal class AndroidRecoveryAccess private constructor(
     private val country: String,
     private val node: String,
     private val query: String,
+    private val temporary: Boolean = false,
 ) {
     companion object {
         private val hosts = listOf("api.pokrov.space", "app.pokrov.space")
@@ -62,21 +63,33 @@ internal class AndroidRecoveryAccess private constructor(
     private fun countryForReview(): String {
         if (country.isNotEmpty()) return if (country == "XB") "DE" else country
         if (node.isEmpty()) return ""
-        val prefix = node.substringBefore('-').substringBefore('_')
-        return if (prefix == "xb" || prefix == "brain") "DE" else prefix.take(2).uppercase()
+        return nodeCountry(node)
     }
+
+    private fun nodeCountry(code: String): String {
+        val prefix = code.substringBefore('-').substringBefore('_')
+        if (prefix == "brain") return "DE"
+        if (!prefix.matches(Regex("[a-z]{2}[0-9]*"))) return ""
+        return if (prefix.startsWith("xb")) "DE" else prefix.take(2).uppercase()
+    }
+
+    private fun countryQuery(target: String): String {
+        val rest = query.split('&').filterNot {
+            it.startsWith("selected_node_code=") || it.startsWith("selected_country_code=")
+        }
+        return (if (target.isEmpty()) rest else rest + "selected_country_code=$target").joinToString("&")
+    }
+
+    val temporaryCountry: String? get() = country.takeIf { temporary }
+
+    fun forTemporaryCountry(target: String) =
+        AndroidRecoveryAccess(capability, until, state, target, "", countryQuery(target), temporary = true)
 
     internal fun fetch(base: AndroidRecoveryRoute, current: () -> Boolean, review: Boolean = false,
                        open: (URL) -> HttpsURLConnection): Result {
         val source = base.profile.displayNodeCode
-        if (review && !code.matches(source)) return Result.Unavailable
-        val params = if (review) {
-            val pinned = countryForReview()
-            val rest = query.split('&').filterNot {
-                it.startsWith("selected_node_code=") || it.startsWith("selected_country_code=")
-            }
-            (if (pinned.isEmpty()) rest else rest + "selected_country_code=$pinned").joinToString("&")
-        } else query
+        if (review && (!code.matches(source) || node.isNotEmpty() && countryForReview().isEmpty())) return Result.Unavailable
+        val params = if (review) countryQuery(countryForReview()) else query
         fun live() = current() && System.currentTimeMillis() < until
         for (host in hosts) {
             if (!live()) break
@@ -143,15 +156,22 @@ internal class AndroidRecoveryAccess private constructor(
         }
         if (expiry <= now) return Result.Denied
         val deadline = minOf(expiry, until, now + 86_400_000L)
+        val pinned = if (review) countryForReview() else country
+        var reboot = false
         val switchAfter = if (review) {
             val notice = reply.optJSONObject("exit_continuity") ?: return Result.Unavailable
             if (notice.optString("source") != base.profile.displayNodeCode) return Result.Unavailable
+            if (notice.has("reboot_country")) {
+                val source = nodeCountry(base.profile.displayNodeCode)
+                if (source.isEmpty() || source == "ZZ" || notice.opt("reboot_country") != source ||
+                    pinned.isNotEmpty() && source != pinned) return Result.Unavailable
+                reboot = true
+            }
             val remaining = notice.optLong("remaining_seconds", -1)
             val delay = notice.optLong("switch_after_seconds", -1)
             if (remaining !in 0L..1800L || delay !in 0L..remaining) return Result.Unavailable
             delay
         } else null
-        val pinned = if (review) countryForReview() else country
         val catalog = reply.getJSONObject("transport_catalog").getJSONArray("candidates")
         val candidates = (0 until catalog.length()).map { catalog.getJSONObject(it) }
             .associateBy { it.getString("candidate_ref") }
@@ -161,17 +181,21 @@ internal class AndroidRecoveryAccess private constructor(
             val row = materials.getJSONObject(index)
             val candidate = candidates[row.getString("candidate_ref")] ?: return@mapNotNull null
             val nextNode = candidate.getString("node_code")
+            val target = candidate.optString("country_code")
             if (!code.matches(nextNode) || review && nextNode == base.profile.displayNodeCode ||
                 !review && node.isNotEmpty() && node != nextNode ||
-                pinned.isNotEmpty() && pinned != candidate.optString("country_code") ||
+                !reboot && pinned.isNotEmpty() && pinned != target ||
+                reboot && (target.isEmpty() || target == "ZZ" || target != nodeCountry(nextNode) ||
+                    target == nodeCountry(base.profile.displayNodeCode)) ||
                 !candidate.isNull("warp_mode") || candidate.optString("transport") !in setOf("tcp", "grpc", "xhttp", "udp") ||
                 row.optString("config_format") != "singbox-json") return@mapNotNull null
             val config = replaceExit(base.config, row.getJSONObject("config_payload"),
-                candidate.optString("protocol"), candidate.optString("protection"), review) ?: return@mapNotNull null
+                candidate.optString("protocol"), candidate.optString("protection"), review || temporary) ?: return@mapNotNull null
             val profile = base.profile.copy(displayNodeCode = nextNode, displayCountry = "",
+                quickSettingsEligible = !reboot && !temporary && base.profile.quickSettingsEligible,
                 configDigest = runtimeProfileDigest(config, base.profile.routeMode, true), recoveryUntil = deadline,
                 accessExpiresAt = deadline)
-            AndroidRecoveryRoute(profile, config, deadline)
+            AndroidRecoveryRoute(profile, config, deadline, if (reboot) target else "")
         }.distinctBy { it.profile.configDigest }
         return if (routes.isEmpty()) Result.Unavailable else Result.Fresh(routes, switchAfter)
     }
@@ -220,6 +244,7 @@ internal class AndroidRecoveryAccess private constructor(
             // A service-only handoff must not silently change a pinned transport.
             fun transport(row: JSONObject) = row.optJSONObject("transport")?.optString("type").orEmpty().ifEmpty { "tcp" }
             require(previous.getString("type") == protocol && transport(previous) == transport(target))
+            require(previous.optString("flow") == target.optString("flow"))
             require((previous.getJSONObject("tls").optJSONObject("reality")?.opt("enabled") == true) == reality)
             require(oldDetour.isEmpty() == newDetour.isEmpty())
         }

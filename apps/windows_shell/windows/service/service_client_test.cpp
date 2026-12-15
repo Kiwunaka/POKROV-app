@@ -114,6 +114,11 @@ int main() {
              parsed.running && parsed.effective_profile_digest == digest &&
              !parsed.protection_retained && !parsed.protection_retained_state_available,
          "matching service proof rejected");
+  expect(ParseServiceRuntimeSnapshot(snapshot(digest) + ";temporary_country=DE", &parsed) &&
+             parsed.temporary_country == "DE" &&
+             !ParseServiceRuntimeSnapshot(snapshot(digest) + ";temporary_country=DE;extra=1", &parsed) &&
+             ParseServiceRuntimeSnapshot(snapshot(digest), &parsed) && parsed.temporary_country.empty(),
+         "temporary country outlived its verified session or allowed extra fields");
   for (const auto& effective : {std::string("none"), std::string(64, '0'),
                                 std::string(64, 'g')}) {
     ServiceRuntimeSnapshot rejected;

@@ -135,6 +135,7 @@ class RuntimeDispatcher {
   std::mutex speed_test_lock_;
   std::mutex state_lock_;
   RuntimeResult snapshot_;
+  std::string temporary_country_;  // state_lock_, reported only after verified egress.
   std::shared_ptr<ActiveConnect> active_connect_;
   std::optional<CancellationTarget> stopped_connect_;
   std::condition_variable watch_changed_;

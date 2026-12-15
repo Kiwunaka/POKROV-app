@@ -389,6 +389,7 @@ std::string UpdatedExit(const std::string& base, IJsonObject* source, IJsonObjec
     };
     const auto local_tls = Object(local.exit.Get(), L"tls");
     if (String(local.exit.Get(), L"type") != String(remote.exit.Get(), L"type") ||
+        String(local.exit.Get(), L"flow") != String(remote.exit.Get(), L"flow") ||
         transport(local.exit.Get()) != transport(remote.exit.Get()) ||
         Enabled(Object(local_tls.Get(), L"reality").Get(), L"enabled") != reality ||
         (local.bridge.Get() == nullptr) != (remote.bridge.Get() == nullptr)) return {};
@@ -462,6 +463,12 @@ RecoveryUpdate ReadRecoveryUpdate(const RecoveryAccess& grant, const std::string
         FAILED(notice->GetNamedNumber(delay.value, &after)) ||
         !(left >= 0 && left <= 1800 && after >= 0 && after <= left) ||
         left != std::floor(left) || after != std::floor(after)) return {};
+    if (HasField(notice.Get(), L"reboot_country")) {
+      const auto source = RecoveryCountry(grant.review_source);
+      if (source.empty() || source == "ZZ" || String(notice.Get(), L"reboot_country") != source ||
+          (!grant.country.empty() && grant.country != source)) return {};
+      update.reboot = true;
+    }
     update.switch_after = static_cast<unsigned>(after);
   }
   const auto materials = Rows(Array(root.Get(), L"candidate_materials").Get());
@@ -474,11 +481,14 @@ RecoveryUpdate ReadRecoveryUpdate(const RecoveryAccess& grant, const std::string
     auto* row = found->Get();
     const auto node = String(row, L"node_code");
     const auto transport = String(row, L"transport");
+    const auto target = String(row, L"country_code");
     if (!IsRecoveryNode(node) || node == grant.review_source ||
         (!grant.node.empty() && node != grant.node) || HasField(row, L"warp_mode") ||
-        (!grant.country.empty() && String(row, L"country_code") != grant.country) ||
+        (!update.reboot && !grant.country.empty() && target != grant.country) ||
+        (update.reboot && (target.empty() || target == "ZZ" || target != RecoveryCountry(node) ||
+                           target == RecoveryCountry(grant.review_source))) ||
         (transport != "tcp" && transport != "udp" && transport != "grpc" && transport != "xhttp")) continue;
-    auto config = UpdatedExit(base, Object(material.Get(), L"config_payload").Get(), row, review);
+    auto config = UpdatedExit(base, Object(material.Get(), L"config_payload").Get(), row, review || grant.temporary);
     if (!config.empty() && std::none_of(update.routes.begin(), update.routes.end(),
         [&](const auto& existing) { return existing.body == config; }))
       update.routes.push_back({until, std::move(config), node});

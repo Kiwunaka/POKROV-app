@@ -274,7 +274,7 @@ ExchangeResult Exchange(Command command, const std::string& body,
           kCapabilityProfileIdentity | kCapabilityCancellation | kCapabilitySanitizedDiagnostic |
           kCapabilityRoutingCatalogWindow | kCapabilitySmartAccessLease | kCapabilityRoutingCatalogControl |
           kCapabilitySmartAccessPolicyControl | kCapabilityRoutingCatalogServiceControl | kCapabilitySmartAccessRenewal |
-          kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles | kCapabilityRecoveryAccess | kCapabilityExitContinuity,
+          kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles | kCapabilityRecoveryAccess | kCapabilityExitContinuity | kCapabilityTemporaryCountry,
       "",
   };
   if (!WriteFrame(pipe, hello, ::GetTickCount64() + 3000, control)) {
@@ -769,11 +769,21 @@ bool ParseServiceRuntimeSnapshot(const std::string& body,
   parsed.egress_failure_observation.reset();
   parsed.windows_local_dpi_runtime.reset();
   auto snapshot_body = body;
-  const auto observation_start = body.find(";egress_probe_stage=");
+  parsed.temporary_country.clear();
+  const std::string marker = ";temporary_country=";
+  const auto country_start = snapshot_body.find(marker);
+  if (country_start != std::string::npos) {
+    const auto country = snapshot_body.substr(country_start + marker.size());
+    if (country.size() != 2 || country == "ZZ" ||
+        country.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos) return false;
+    parsed.temporary_country = country;
+    snapshot_body.resize(country_start);
+  }
+  const auto observation_start = snapshot_body.find(";egress_probe_stage=");
   if (observation_start != std::string::npos) {
     // Dispatcher transport-state fields follow the RuntimeHost snapshot.
-    const auto observation_end = body.find(";transport_proof_pending=", observation_start);
-    const auto observation_body = body.substr(observation_start + 1,
+    const auto observation_end = snapshot_body.find(";transport_proof_pending=", observation_start);
+    const auto observation_body = snapshot_body.substr(observation_start + 1,
         observation_end == std::string::npos ? observation_end : observation_end - observation_start - 1);
     std::size_t offset = 0;
     std::string stage, outcome, domain, error, elapsed, first_dns = "unknown";
@@ -871,6 +881,9 @@ bool ParseServiceRuntimeSnapshot(const std::string& body,
         dpi_end == std::string::npos ? dpi_end : dpi_end - dpi_start);
   }
   if (!ParseSnapshotBodyInternal(snapshot_body, &parsed)) return false;
+  if (!parsed.temporary_country.empty() && (!parsed.running || !parsed.core_egress_validated ||
+      parsed.transport_proof_pending || parsed.effective_profile_digest.empty() ||
+      parsed.effective_profile_digest != parsed.staged_profile_digest)) return false;
   if (parsed.windows_local_dpi_runtime && (!parsed.running || !parsed.core_ready ||
       parsed.windows_local_dpi_admission_version != 1 || parsed.transport_proof_pending)) {
     parsed.windows_local_dpi_runtime.reset();

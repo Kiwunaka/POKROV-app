@@ -91,6 +91,55 @@ class AndroidRecoveryAccessTest {
         assertSame(AndroidRecoveryAccess.Result.Unavailable, decode(payload))
     }
 
+    @Test fun rebootNeedsTwoMatchingChecksAndKeepsTheNewCountryOnlyWhileRunning() {
+        val pinned = recoveryGrant(grant.until, "ES")
+        val active = AndroidRecoveryRoute(base.profile.copy(displayNodeCode = "es", quickSettingsEligible = true),
+            config, grant.until)
+        val owner = active.profile.configDigest
+        val notice = JSONObject().put("source", "es").put("remaining_seconds", 90).put("switch_after_seconds", 30)
+        val body = reply().put("exit_continuity", notice)
+        fun review() = pinned.decode(body, active, System.currentTimeMillis(), true)
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, review())
+        notice.put("reboot_country", "NL")
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, review())
+        notice.put("reboot_country", "ES")
+        var tick = 0L
+        val pool = AndroidServiceRecovery(elapsed = { tick })
+        pool.install(active, emptyList())
+        assertTrue(pool.attach(owner, pinned))
+        val first = checkNotNull(pool.beginReview(owner, 1))
+        val early = pool.review(first, review()).single()
+        assertFalse(early.profile.canStartFromQuickSettings())
+        pool.rememberProbe(first, early)
+        pool.finish(first)
+        val failure = checkNotNull(pool.begin(owner, 1))
+        assertTrue(failure.routes.isEmpty())
+        pool.finish(failure)
+        tick += 30_000L
+        val ready = checkNotNull(pool.beginReview(owner, 1))
+        notice.put("switch_after_seconds", 0)
+        val next = pool.review(ready, review()).single()
+        notice.remove("reboot_country")
+        assertNull(pool.confirmReview(ready, next, review()))
+        assertFalse(pool.activate(ready, next))
+        notice.put("reboot_country", "ES")
+        val probe = pool.review(ready, review()).single()
+        val winner = checkNotNull(pool.confirmReview(ready, probe, review()))
+        assertTrue(pool.activate(ready, winner))
+        pool.finish(ready)
+        val current = winner.profile.configDigest
+        assertEquals("DE", pool.temporaryCountry(current))
+        val retry = checkNotNull(pool.begin(current, 2))
+        checkNotNull(retry.access).fetch(winner, { true }) {
+            assertTrue(it.query.contains("selected_country_code=DE"))
+            assertFalse(it.query.contains("selected_country_code=ES"))
+            Response(it, 204)
+        }
+        pool.clear()
+        assertNull(pool.temporaryCountry(current))
+        assertTrue(active.profile.canStartFromQuickSettings())
+    }
+
     @Test fun refusalBackoffAndStaleOwnerNeverTryAnotherHost() {
         for (status in listOf(401, 429, 202, 200)) {
             var calls = 0

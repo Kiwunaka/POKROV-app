@@ -314,9 +314,9 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
     return interrupted() == OperationInterruption::kNone && candidate_current_(network->network.revision);
   };
   auto& rows = session.profiles.routes;
-  const auto try_routes = [&]() -> std::optional<bool> {
+  const auto try_routes = [&](std::vector<RecoveryProfile>& choices) -> std::optional<bool> {
     if (!valid(session.owner_until)) return std::nullopt;
-    for (auto it = rows.begin(); it != rows.end(); ++it) {
+    for (auto it = choices.begin(); it != choices.end(); ++it) {
       const auto& route = *it;
       const auto digest = ProfileDigest(route.body);
       if (digest.empty() || (!session.retry && digest == session.profiles.digest) ||
@@ -327,7 +327,7 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
             ? OperationInterruption::kNone : OperationInterruption::kDeadlineExceeded;
       };
       if (check() != OperationInterruption::kNone) return false;
-      if (review && it != rows.begin()) return true;
+      if (review && it != choices.begin()) return std::nullopt;
       if (!review && !runtime_->ProbeRecoveryProfile(route.body, *network, check)) continue;
       {
         std::lock_guard<std::mutex> state(state_lock_);
@@ -352,7 +352,7 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
       }
       session.retry = !runtime_->CanRecheckEgress() &&
           (runtime_->TransitionGuardArmed() || runtime_->ReleasedForRecovery());
-      if (session.retry) std::rotate(rows.begin(), it + 1, rows.end());
+      if (session.retry) std::rotate(choices.begin(), it + 1, choices.end());
       return false;
     }
     return std::nullopt;
@@ -364,7 +364,7 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
       session.owner_until = rows.front().until_ms;
       session.prepared.reset();
     }
-    if (auto result = try_routes(); result && (*result || !session.retry)) return *result;
+    if (auto result = try_routes(rows); result && (*result || !session.retry)) return *result;
   }
   if (!session.access || ::GetTickCount64() < session.next_read) return review;
   const auto access = [&] {
@@ -373,13 +373,13 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
       copy.review_source = session.active_node;
       if (copy.country == "XB") copy.country = "DE";
       if (copy.country.empty() && !copy.node.empty()) {
-        copy.country = copy.node == "xb" || copy.node == "brain" ? "DE" : copy.node.substr(0, 2);
-        for (auto& ch : copy.country) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+        copy.country = RecoveryCountry(copy.node);
       }
       copy.node.clear();
     }
     return copy;
   }();
+  if (review && !session.access->node.empty() && access.country.empty()) return true;
   const CheckInterruption check_access = [&] {
     return current() && valid(access.until_ms)
         ? OperationInterruption::kNone : OperationInterruption::kCancelled;
@@ -398,7 +398,7 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
           ? std::clamp(*status.switch_after, 15U, 300U)
           : (std::max)(30U, status.retry_seconds);
       session.next_review = ::GetTickCount64() + delay * 1000ULL;
-      if (status.stable) session.prepared.reset();
+      if (status.stable || status.reboot) session.prepared.reset();
     };
     schedule(update);
     if (!update.switch_after) return true;
@@ -408,14 +408,14 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
     });
     if (verified == update.routes.end() || check_access() != OperationInterruption::kNone) return true;
     if (*update.switch_after != 0) {
-      session.prepared = *verified;
+      if (!update.reboot) session.prepared = *verified;
       return true;
     }
     auto latest = fetch();
     if (check_access() != OperationInterruption::kNone) return true;
     schedule(latest);
     if (!latest.denied) {
-      if (!latest.switch_after || *latest.switch_after != 0) return true;
+      if (!latest.switch_after || *latest.switch_after != 0 || latest.reboot != update.reboot) return true;
       const auto found = std::find_if(latest.routes.begin(), latest.routes.end(), [&](const auto& route) {
         return route.node == verified->node && route.body == verified->body && valid(route.until_ms);
       });
@@ -436,9 +436,29 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
   session.next_read = ::GetTickCount64() + (update.retry_seconds ? update.retry_seconds : 5U) * 1000ULL;
   if (update.routes.empty()) return review;
   session.prepared.reset();
+  if (update.reboot) {
+    // A failed handoff must not authorize foreign exits on the next ordinary retry.
+    const auto target = RecoveryCountry(update.routes.front().node);
+    const auto previous = session.owner_until;
+    session.owner_until = update.routes.front().until_ms;
+    if (!try_routes(update.routes).value_or(false)) {
+      session.owner_until = previous;
+      return false;
+    }
+    session.access->node.clear();
+    session.access->country = target;
+    session.access->temporary = true;
+    rows = std::move(update.routes);
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const auto& route) {
+      return RecoveryCountry(route.node) != target;
+    }), rows.end());
+    std::lock_guard<std::mutex> state(state_lock_);
+    temporary_country_ = target;
+    return true;
+  }
   rows = std::move(update.routes);
   session.owner_until = rows.front().until_ms;
-  return try_routes().value_or(review);
+  return try_routes(rows).value_or(review);
 }
 
 void RuntimeDispatcher::CheckRunningEgress() {
@@ -667,7 +687,11 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
     }
     RefreshBoundNetwork(operation);
     std::lock_guard<std::mutex> state(state_lock_);
-    return ProjectBoundState(snapshot_);
+    auto result = ProjectBoundState(snapshot_);
+    if (!temporary_country_.empty() && result.body.rfind("phase=running;", 0) == 0 &&
+        result.body.find(";core_egress_validated=1;dns_ready=1;") != std::string::npos)
+      result.body += ";temporary_country=" + temporary_country_;
+    return result;
   }
   std::optional<BoundConnectTarget> bound;
   if (request.command == Command::kConnectWithIdentity) {
@@ -744,7 +768,11 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
   }
   if (request.command == Command::kDisconnect || request.command == Command::kInvalidateProfile ||
       request.command == Command::kStageProfile || request.command == Command::kStageBoundProfile ||
-      IsConnectCommand(request.command)) exits_.reset();
+      IsConnectCommand(request.command)) {
+    exits_.reset();
+    std::lock_guard<std::mutex> state(state_lock_);
+    temporary_country_.clear();
+  }
   std::optional<std::uint64_t> network_revision;
   std::optional<CandidateNetworkContext> local_dpi_network;
   const bool requests_dpi = IsConnectCommand(request.command) &&
