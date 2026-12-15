@@ -1524,6 +1524,8 @@ class ManagedProfilePayload {
     this.transportCatalog,
     this.provenNetworkSelectionKey,
     this.resumeProven = false,
+    this.outageProbeOnly = false,
+    this.accessExpiresAt,
     this.recoveryUntil,
     this.accessNetworkAsn = '',
     this.resolvedNodeCode = '',
@@ -1576,6 +1578,9 @@ class ManagedProfilePayload {
   }
   final String? provenNetworkSelectionKey;
   final bool resumeProven;
+  /// The device must pass a live probe before a foreground start.
+  final bool outageProbeOnly;
+  final DateTime? accessExpiresAt;
   /// Upper bound for service-initiated activation of this cached material.
   final DateTime? recoveryUntil;
   /// Safe AS label observed while fetching this profile before the tunnel.
@@ -1635,6 +1640,8 @@ class ManagedProfilePayload {
       transportCatalog: transportCatalog,
       provenNetworkSelectionKey: provenNetworkSelectionKey,
       resumeProven: resumeProven,
+      outageProbeOnly: outageProbeOnly,
+      accessExpiresAt: accessExpiresAt,
       recoveryUntil: recoveryUntil,
       accessNetworkAsn: accessNetworkAsn,
       resolvedNodeCode: resolvedNodeCode ?? this.resolvedNodeCode,
@@ -4348,6 +4355,8 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
         'disableMemoryLimit': payload.disableMemoryLimit,
         'materializedForRuntime': true,
         'quickSettingsEligible': payload.quickSettingsEligible,
+        if (payload.accessExpiresAt != null)
+          'accessExpiresAt': payload.accessExpiresAt!.millisecondsSinceEpoch,
         if (const {HostPlatform.android, HostPlatform.windows}.contains(hostPlatform))
           'requiresBoundConnect': bindIdentity != null,
         'lanScopeVersion': payload.lanScopeVersion,

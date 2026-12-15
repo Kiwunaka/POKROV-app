@@ -5978,7 +5978,7 @@ void main() {
   });
   }
 
-  test('API outage and failed node use an authorized cached other node through expiry grace', () async {
+  test('API outage allows a cached alternate until expiry and then only a verified bound exit', () async {
     final originalHttpOverrides = HttpOverrides.current;
     HttpOverrides.global = null;
     addTearDown(() => HttpOverrides.global = originalHttpOverrides);
@@ -6057,7 +6057,8 @@ void main() {
               }],
             },
             'provisioning': {'status': 'ready', 'sync_ok': true},
-            'access': {'access_state': 'paid_unlimited', 'expiry_at': expiry.toIso8601String()},
+            'access': {'access_state': 'paid_unlimited', 'expiry_at': expiry.toIso8601String(),
+              if (!hy2) 'outage_probe': true},
             'config_payload': hy2 ? {
               '_meta': {'transport_contract': {
                 'id': 'pokrov.hy2.outbound.v1',
@@ -6164,7 +6165,7 @@ void main() {
     expect(onlineRuntime.handoffCalls, 2);
     expect(protectedValues, isNotEmpty);
     apiUnavailable = true;
-    cacheNow = expiry.add(const Duration(hours: 23));
+    cacheNow = expiry.subtract(const Duration(minutes: 1));
     onlineRuntime.failHandoff = false;
     await onlineManager.reconnect();
     expect(onlineManager.status.phase, ConnectionPhase.connected);
@@ -6191,6 +6192,10 @@ void main() {
     expect(runtime.stagedProfile, downloadedProfile);
     expect(runtime.connectCalls, 1);
     expect(manager.status.phase, ConnectionPhase.connected);
+    // A proven pre-expiry start finishes before the background refresh.
+    for (var i = 0; i < 100 && manager.offlineState == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     expect(manager.offlineState, ManagedProfileOfflineState.apiUnavailable,
       reason: 'unknown native network status is not evidence of no network');
 
@@ -6203,12 +6208,25 @@ void main() {
         candidateRefs: candidateRefs, runtimeFeatures: RuntimeTransportFeature.values.toSet()),
       isEmpty, reason: 'cache material cannot outlive a revoked session');
     protectedValues[sessionKey] = sessionPair;
-    cacheNow = expiry.add(const Duration(hours: 24, seconds: 1));
+    cacheNow = expiry.add(const Duration(hours: 23));
+    runtime.networkAvailable = true;
+    runtime.failedProbeProtocols.add('vless');
+    final beforeExpiryCheck = runtime.probedProtocols.length;
+    await manager.connect();
+    expect(runtime.probedProtocols.skip(beforeExpiryCheck), ['vless']);
+    expect(runtime.connectCalls, 1, reason: 'the API failure alone never authorizes expired material');
+    runtime.failedProbeProtocols.clear();
+    await manager.connect();
+    expect(runtime.connectCalls, 2);
+    expect(manager.status.phase, ConnectionPhase.connected);
+    expect(runtime.probedProtocols.last, 'vless');
+    await manager.disconnect();
+    cacheNow = expiry.add(const Duration(hours: 24));
     runtime.networkAvailable = true;
     await manager.connect();
     expect(manager.status.phase, ConnectionPhase.actionRequired);
     expect(manager.offlineState, ManagedProfileOfflineState.accessEnded);
-    expect(runtime.connectCalls, 1, reason: 'an expired cache cannot reuse the already staged host profile');
+    expect(runtime.connectCalls, 2, reason: 'an expired cache cannot reuse the already staged host profile');
     expect(await restartedBootstrapper.loadCachedManagedCandidateProfiles(inputs,
         candidateRefs: candidateRefs, runtimeFeatures: RuntimeTransportFeature.values.toSet()),
       isEmpty, reason: 'candidate batching uses the original access expiry');
@@ -6219,7 +6237,7 @@ void main() {
     runtime.captivePortal = true;
     await manager.connect();
     expect(manager.offlineState, ManagedProfileOfflineState.captivePortal);
-    expect(runtime.calls.where((call) => call == 'stage'), hasLength(1));
+    expect(runtime.calls.where((call) => call == 'stage'), hasLength(2));
   });
 
   test('one bundled response settles every probe and stages its exact winner without refetch', () async {

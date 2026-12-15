@@ -3062,12 +3062,12 @@ void main() {
     expect(await restarted.loadCachedManagedProfile(inputs), isNull);
     denied = false;
     await online.refreshCachedManagedProfile(inputs);
-    now = expiry.add(const Duration(hours: 23));
-    expect(await restarted.loadCachedManagedProfile(inputs), isNotNull,
-      reason: 'local expiry during API outage keeps the following 24 hours');
+    now = expiry.subtract(const Duration(seconds: 1));
+    expect((await restarted.loadCachedManagedProfile(inputs))?.accessExpiresAt, expiry);
     expect(await restarted.classifyManagedProfileFailure(inputs), ManagedProfileOfflineState.apiUnavailable);
-    now = expiry.add(const Duration(hours: 24, seconds: 1));
-    expect(await restarted.loadCachedManagedProfile(inputs), isNull);
+    now = expiry;
+    expect(await restarted.loadCachedManagedProfile(inputs), isNull,
+      reason: 'a legacy profile has no bound exit capable of checking an outage');
     expect(await restarted.classifyManagedProfileFailure(inputs), ManagedProfileOfflineState.accessEnded);
     expect(await restarted.classifyManagedProfileFailure(inputs, networkAvailable: false),
       ManagedProfileOfflineState.noNetwork);

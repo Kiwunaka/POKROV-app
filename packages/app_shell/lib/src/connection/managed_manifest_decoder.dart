@@ -4,8 +4,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
   void _requirePremiumTransportAccess(Object? access) {
     final entitlement = _readMap(access);
     final rawExpiry = entitlement['expiry_at'];
-    final expiry = rawExpiry is String ? DateTime.tryParse(
-        RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(rawExpiry) ? rawExpiry : '${rawExpiry}Z') : null;
+    final expiry = managedAccessExpiry(rawExpiry);
     if (!const {'trial_premium', 'bonus_premium', 'paid_unlimited'}.contains(entitlement['access_state']) ||
         !entitlement.containsKey('expiry_at') ||
         (rawExpiry != null && (expiry == null || !expiry.isAfter(DateTime.now().toUtc())))) {
@@ -589,6 +588,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     Future<ManagedProfilePayload> materialize(Object raw, String kind, TransportCandidate? candidate,
         {String materialRef = ''}) async => ManagedProfilePayload(
       cacheEntryId: ManagedProfileCache.newEntryId(),
+      accessExpiresAt: managedAccessExpiry(_readMap(response['access'])['expiry_at']),
       accessNetworkAsn: accessNetworkAsn,
       disableMemoryLimit: hostPlatform == HostPlatform.windows,
       tcpFallbackFromRevision: candidate == null || candidate.candidateRef == transportCatalog?.selectedCandidateRef

@@ -6,6 +6,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../shared/secure_storage.dart';
 
+// The platform also emits UTC timestamps without an explicit offset.
+DateTime? managedAccessExpiry(Object? rawExpiry) => rawExpiry is String
+    ? DateTime.tryParse(RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(rawExpiry) ? rawExpiry : '${rawExpiry}Z')
+    : null;
+
 class ManagedProfileCacheRead {
   const ManagedProfileCacheRead({this.payload, this.accessEnded = false});
 
@@ -306,21 +311,32 @@ class ManagedProfileCache {
             latestAccess['access_state'] is String && payload['access'] is Map &&
             latestAccess['access_state'] == payload['access']['access_state'];
         var resume = slot == 'proven' && sameAccess;
+        var probeOnly = false;
         var recoveryUntil = verified.add(offlineWindow);
         if (access is Map && access.containsKey('expiry_at')) {
           final rawExpiry = access['expiry_at'];
           if (rawExpiry != null) {
-            if (rawExpiry is! String || rawExpiry.isEmpty) continue;
-            // Platform timestamps without a suffix are UTC, not local time.
-            final expiry = DateTime.tryParse(RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(rawExpiry)
-                ? rawExpiry : '${rawExpiry}Z');
+            final expiry = managedAccessExpiry(rawExpiry);
             if (expiry == null) continue;
-            if (!now.isBefore(expiry)) resume = false;
             if (expiry.isBefore(recoveryUntil)) recoveryUntil = expiry;
-            if (now.isAfter(expiry.add(offlineWindow))) {
-              accessEnded = true;
-              expired = true;
-              continue;
+            if (!now.isBefore(expiry)) {
+              // Only this paid device's current material may test the exit.
+              // The exit independently checks the outage and both deadlines.
+              final candidates = value['candidates'];
+              final current = candidates is Map ? candidates[_candidateRef(payload)] : null;
+              final material = current is Map ? current['payload'] : null;
+              probeOnly = sameAccess && catalog is Map && access['access_state'] == 'paid_unlimited' &&
+                  access['outage_probe'] == true && payload['access']['outage_probe'] == true &&
+                  material is Map && material['access'] is Map && material['access']['outage_probe'] == true &&
+                  material['config_payload'] == payload['config_payload'] &&
+                  now.isBefore(expiry.add(offlineWindow));
+              if (!probeOnly) {
+                accessEnded = true;
+                expired = true;
+                continue;
+              }
+              resume = false;
+              if (observedAt == null || observedAt.isBefore(expiry)) expired = true;
             }
           }
         } else if (age > offlineWindow) {
@@ -344,6 +360,8 @@ class ManagedProfileCache {
           if (catalog is Map) 'transport_catalog': catalog,
           'cache_verified_at': entry['verified_at'],
           'resume_proven': resume,
+          'outage_probe_only': probeOnly,
+          'effective_expiry_at': access is Map ? access['expiry_at'] : null,
           'recovery_until': sameAccess && now.isBefore(recoveryUntil) ? recoveryUntil.toUtc().toIso8601String() : null,
           if (slot == 'proven' && entry['network_selection_key'] is String)
             'proven_network_selection_key': entry['network_selection_key'],
@@ -377,7 +395,11 @@ class ManagedProfileCache {
       if (entry is! Map || entry['binding'] != previousBinding || entry['payload'] is! Map) return null;
       final payload = Map<String, dynamic>.from(entry['payload'] as Map);
       if (!entryIds.contains(payload['cache_entry_id'])) return null;
-      if (latestAccess is Map && latestAccess.containsKey('expiry_at')) payload['access'] = latestAccess;
+      if (latestAccess is Map && latestAccess.containsKey('expiry_at')) {
+        final previous = payload['access'];
+        payload['access'] = {...latestAccess,
+          if (previous is! Map || previous['outage_probe'] != true) 'outage_probe': false};
+      }
       if (latestCatalog is Map) {
         // A catalog refresh may have withdrawn a candidate after its checked read.
         final catalog = payload['transport_catalog'];

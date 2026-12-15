@@ -169,7 +169,8 @@ internal class AndroidRecoveryAccess private constructor(
             val config = replaceExit(base.config, row.getJSONObject("config_payload"),
                 candidate.optString("protocol"), candidate.optString("protection"), review) ?: return@mapNotNull null
             val profile = base.profile.copy(displayNodeCode = nextNode, displayCountry = "",
-                configDigest = runtimeProfileDigest(config, base.profile.routeMode, true), recoveryUntil = deadline)
+                configDigest = runtimeProfileDigest(config, base.profile.routeMode, true), recoveryUntil = deadline,
+                accessExpiresAt = deadline)
             AndroidRecoveryRoute(profile, config, deadline)
         }.distinctBy { it.profile.configDigest }
         return if (routes.isEmpty()) Result.Unavailable else Result.Fresh(routes, switchAfter)

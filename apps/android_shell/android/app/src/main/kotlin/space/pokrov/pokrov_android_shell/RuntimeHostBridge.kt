@@ -694,6 +694,7 @@ class RuntimeHostBridge(
                     configDigest = profileDigest,
                     routeMode = serviceRouteMode,
                     quickSettingsEligible = quickSettingsEligible && catalogAppBinding == null,
+                    accessExpiresAt = call.argument<Number>("accessExpiresAt")?.toLong() ?: 0L,
                     requiresBoundConnect = requiresBoundConnect,
                     catalogAppIdentityRequired = catalogAppBinding != null,
                     lanScopeVersion = call.argument<Int>("lanScopeVersion") ?: 0,

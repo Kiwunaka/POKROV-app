@@ -3665,6 +3665,10 @@ class AppFirstRuntimeBootstrapper
         : catalog?.candidates.firstWhere((candidate) => candidate.candidateRef == materialRef);
     if (inputs.whitelist.isNotEmpty && (materialCandidate == null ||
         !usesSelectedWhitelistProfile(materialCandidate, inputs.preferredCandidateRef))) return null;
+    final probeOnly = value['outage_probe_only'] == true;
+    if (probeOnly && (materialCandidate == null || materialCandidate.protocol != 'vless' ||
+        materialCandidate.bridgeId != null || materialCandidate.warpMode != null ||
+        materialCandidate.usesWhitelistTransport)) return null;
     _validateDnsttMaterial(decodedConfig, materialCandidate, value['access'], features);
     _validateMtsMaterial(decodedConfig, materialCandidate, value['access'], features);
     _validateAvitoMaterial(decodedConfig, materialCandidate, value['access'], features, kind: '');
@@ -3678,6 +3682,8 @@ class AppFirstRuntimeBootstrapper
       disableMemoryLimit: inputs.hostPlatform == HostPlatform.windows,
       provenNetworkSelectionKey: value['proven_network_selection_key'] as String?,
       resumeProven: value['resume_proven'] == true,
+      outageProbeOnly: probeOnly,
+      accessExpiresAt: managedAccessExpiry(value['effective_expiry_at']),
       recoveryUntil: DateTime.tryParse(_readText(value['recovery_until'])),
       profileName: _profileName(
         hostPlatform: inputs.hostPlatform, profileRevision: revision),
@@ -5988,8 +5994,7 @@ class AppFirstRuntimeBootstrapper
       final remaining = notice['remaining_seconds'];
       final access = _readMap(response['access']);
       final rawExpiry = access['expiry_at'];
-      final expiry = rawExpiry is String ? DateTime.tryParse(
-          RegExp(r'(Z|[+-]\d\d:\d\d)$').hasMatch(rawExpiry) ? rawExpiry : '${rawExpiry}Z') : null;
+      final expiry = managedAccessExpiry(rawExpiry);
       final now = DateTime.now().toUtc();
       if (status != 200 || notice['source'] != source || remaining is! int || remaining > 1800 ||
           wait is! int || wait < 0 || wait > remaining || access['access_state'] != grant.accessState ||

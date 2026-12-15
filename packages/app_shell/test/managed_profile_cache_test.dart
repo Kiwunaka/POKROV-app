@@ -63,28 +63,51 @@ void main() {
     expect(jsonDecode(values.values.single)['downloaded'], saved);
   });
 
-  test('known access expiry allows offline reuse through its following day', () async {
+  test('bound paid profile permits only a live exit check before the outage deadline', () async {
     final expiry = now.add(const Duration(days: 10));
     await cache.saveDownloaded(platform: 'android', binding: 'account-A/install-A/route-A',
       revision: 'a', verifiedAt: now, payload: {
-        'cache_entry_id': 'a', 'access': {'expiry_at': expiry.toIso8601String(), 'access_state': 'paid_unlimited'},
+        'cache_entry_id': 'a', 'config_payload': 'first',
+        'transport_catalog': {'revision': 'one', 'selected_candidate_ref': 'a', 'candidates': [{'candidate_ref': 'a'}]},
+        'access': {'expiry_at': expiry.toIso8601String(), 'access_state': 'paid_unlimited', 'outage_probe': true},
       });
     expect((await read())?['recovery_until'], now.add(const Duration(hours: 24)).toUtc().toIso8601String());
     final verifiedAt = (await read())?['cache_verified_at'];
     await cache.rebindInputs(platform: 'android', previousBinding: 'account-A/install-A/route-A',
       currentBinding: 'account-A/install-A/country-DE', entryIds: {'a'},
       expectedGeneration: cache.generation('android'));
-    now = expiry.add(const Duration(hours: 24));
+    now = expiry.add(const Duration(hours: 24)).subtract(const Duration(seconds: 1));
     cache = ManagedProfileCache(now: () => now);
     final migrated = await cache.read(platform: 'android', binding: 'account-A/install-A/country-DE');
     expect(migrated?['cache_entry_id'], 'a');
     expect(migrated?['cache_verified_at'], verifiedAt);
+    expect(migrated?['outage_probe_only'], isTrue);
+    expect(migrated?['resume_proven'], isFalse);
     expect(migrated?['recovery_until'], isNull, reason: 'Grace does not authorize an unattended switch');
     expect(await read(), isNull);
     now = now.add(const Duration(seconds: 1));
     final expired = await cache.readResult(platform: 'android', binding: 'account-A/install-A/country-DE');
     expect(expired.payload, isNull);
     expect(expired.accessEnded, isTrue);
+  });
+
+  test('a shared or trial credential cannot probe after expiry or regain access by clock rollback', () async {
+    for (final paid in [true, false]) {
+      final expiry = now.add(const Duration(hours: 1));
+      await cache.saveDownloaded(platform: 'android', binding: 'account-A/install-A/route-A',
+        revision: 'a', verifiedAt: now, payload: {
+          'cache_entry_id': 'a', 'transport_catalog': {'revision': 'one',
+            'selected_candidate_ref': 'a', 'candidates': [{'candidate_ref': 'a'}]},
+          'access': {'expiry_at': expiry.toIso8601String(),
+            'access_state': paid ? 'paid_unlimited' : 'trial_premium', if (!paid) 'outage_probe': true},
+        });
+      expect(await read(), isNotNull);
+      now = expiry;
+      expect(await read(), isNull);
+      now = expiry.subtract(const Duration(minutes: 1));
+      expect(await read(), isNull);
+      now = expiry;
+    }
   });
 
   test('explicit denial fences downloads already in flight', () async {

@@ -78,6 +78,11 @@ class AndroidRuntimeProfileIdentityTest {
             displayRouteMode = "fullTunnel",
         )
         assertTrue(profile.canResumeService(digest))
+        val saved = runtimeProfileStorageValues(profile.copy(accessExpiresAt = System.currentTimeMillis()))
+        val expired = requireNotNull(decodeRuntimeProfileStorage(saved) { true })
+        assertFalse(expired.canResumeService(digest))
+        assertFalse(expired.canStartFromQuickSettings())
+        assertTrue(expired.copy(accessExpiresAt = Long.MAX_VALUE).canResumeService(digest))
         assertFalse(profile.canResumeService(null))
         assertFalse(profile.canResumeService("b".repeat(64)))
         assertFalse(profile.copy(requiresBoundConnect = true).canResumeService(digest))

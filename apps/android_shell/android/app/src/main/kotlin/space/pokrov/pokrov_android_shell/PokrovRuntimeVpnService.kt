@@ -2713,7 +2713,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 val end = row["until"] as? Long ?: return@mapNotNull null
                 if (!node.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}")) || config.isBlank()) return@mapNotNull null
                 val next = profile.copy(configDigest = runtimeProfileDigest(config, profile.routeMode, true),
-                    displayNodeCode = node, displayCountry = "", recoveryUntil = end)
+                    displayNodeCode = node, displayCountry = "", recoveryUntil = end, accessExpiresAt = end)
                 AndroidRecoveryRoute(next, config, end)
             }
             if (!owner.ownsRuntimeSession(session) || owner.activeStartupProfileDigest != digest) return false

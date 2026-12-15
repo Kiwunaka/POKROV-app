@@ -29,10 +29,12 @@ internal data class PersistedRuntimeProfile(
     val displayRouteMode: String = "",
     val restartOnly: Boolean = false,
     val recoveryUntil: Long = 0L,
+    val accessExpiresAt: Long = 0L,
 )
 
 private fun PersistedRuntimeProfile.eligibleForAutonomousStart(): Boolean =
-    !requiresBoundConnect && !catalogAppIdentityRequired && lanScopeVersion == 1 &&
+    (accessExpiresAt == 0L || System.currentTimeMillis() < accessExpiresAt) &&
+        !requiresBoundConnect && !catalogAppIdentityRequired && lanScopeVersion == 1 &&
         routeMode.isNotBlank() && isRuntimeProfileDigest(configDigest)
 
 internal fun PersistedRuntimeProfile.canStartFromQuickSettings(): Boolean =
@@ -125,6 +127,7 @@ internal fun runtimeProfileStorageValues(profile: PersistedRuntimeProfile): Map<
     "display_node_code" to profile.displayNodeCode,
     "display_route_mode" to profile.displayRouteMode,
     "recovery_until" to profile.recoveryUntil,
+    "access_expires_at" to profile.accessExpiresAt,
 )
 
 internal fun decodeRuntimeProfileStorage(
@@ -154,6 +157,7 @@ internal fun decodeRuntimeProfileStorage(
         displayRouteMode = (values["display_route_mode"] as? String).orEmpty(),
         restartOnly = values["restart_only"] == true,
         recoveryUntil = values["recovery_until"] as? Long ?: 0L,
+        accessExpiresAt = values["access_expires_at"] as? Long ?: 0L,
     )
 }
 

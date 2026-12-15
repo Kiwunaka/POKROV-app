@@ -359,6 +359,10 @@ class ConnectionManager extends ChangeNotifier {
             selectedCandidateRef: selectedCandidateRef, runtimeFeatures: features, coreRelease: coreRelease);
         final catalog = refreshed?.transportCatalog;
         if (!current() || catalog == null) return false;
+        if (_outageGeneration == generation && refreshed?.outageProbeOnly == false) {
+          _outageGeneration = null;
+          _outageRetry?.cancel();
+        }
         _update(() => _transportCatalog = catalog);
         if (!_runtimeBusy) unawaited(_publishRecoveryProfiles(generation));
         if (service is AppFirstRuntimeBootstrapper) {
@@ -844,6 +848,8 @@ class ConnectionManager extends ChangeNotifier {
   ManagedProfileOfflineState? _offlineState;
   ManagedProfileOfflineState? get offlineState => _offlineState;
   Timer? _cacheRefreshTimer;
+  Timer? _outageRetry;
+  int? _outageGeneration;
   Timer? _networkContextTimer;
   bool _cacheRefreshInFlight = false;
   int? _resumeRefreshGeneration;
@@ -1483,6 +1489,7 @@ class ConnectionManager extends ChangeNotifier {
     _exitContinuity?.close();
     _connectDeadline?.close();
     _cacheRefreshTimer?.cancel();
+    _outageRetry?.cancel();
     _networkContextTimer?.cancel();
     _stopTransportPolicyRefresh();
     _managedProfileLifecycle.dispose();
@@ -1732,6 +1739,8 @@ class ConnectionManager extends ChangeNotifier {
   void _rememberStagedCandidateVariant(
       ManagedProfilePayload payload, int generation) {
     final candidate = payload.materialCandidate;
+    _outageRetry?.cancel();
+    _outageGeneration = payload.outageProbeOnly ? generation : null;
     _stagedCandidateVariant = candidate == null ? null : (
       generation: generation,
       candidateRef: candidate.candidateRef,
@@ -3792,6 +3801,11 @@ class ConnectionManager extends ChangeNotifier {
     final cancelled = _connectionCoordinator.actionInFlight
         ? _connectionCoordinator.whenOperationEnds(generation)
         : _connectionCoordinator.whenOperationChanges(generation);
+    if (cached.outageProbeOnly && (catalog == null || engine is! RuntimeCandidateProbing ||
+        cache is! CachedManagedProfileBootstrapper || automaticWhitelist)) {
+      throw const BootstrapFailure('Не удалось проверить доступ. Попробуй подключиться ещё раз.',
+          code: 'candidate_network_unavailable');
+    }
     var selected = cached;
     _candidateNetworkKey = null;
     _candidateOfflineNetworkKey = null;
@@ -3964,7 +3978,8 @@ class ConnectionManager extends ChangeNotifier {
           selectedCandidateRef: selected.materialCandidate!.candidateRef, runtimeFeatures: features,
           coreRelease: _runtimeSnapshot?.coreVersion);
       requireCurrent();
-      if (currentProfile == null || currentProfile.cacheEntryId != selected.cacheEntryId) {
+      if (currentProfile == null || currentProfile.cacheEntryId != selected.cacheEntryId ||
+          currentProfile.outageProbeOnly != selected.outageProbeOnly) {
         throw const BootstrapFailure('Подготовка подключения отменена.', code: 'managed_profile_superseded', statusCode: 409);
       }
       if (currentNetwork.contextRef != context || currentNetwork.selectionKey != key) {
@@ -4211,7 +4226,8 @@ class ConnectionManager extends ChangeNotifier {
           mode: helperWarpPolicy.transport == WarpRuntimeTransport.psiphon
               ? 'proxy_over_warp' : selectedWarpMode ?? displayWarpPolicy.mode,
           userConsented: warpRuntimeAttemptEnabled),
-      quickSettingsEligible: _temporaryRoute == null && _appContext.hostPlatform == HostPlatform.android &&
+      quickSettingsEligible: !payload.outageProbeOnly && _temporaryRoute == null &&
+          _appContext.hostPlatform == HostPlatform.android &&
            (payload.materialCandidate?.usesWhitelistTransport != true || connectionPreference.whitelist.isNotEmpty) &&
           localSmartAccessState == null &&
           _clientExperience.firstRouteScopeConfirmed &&
@@ -5168,6 +5184,7 @@ class ConnectionManager extends ChangeNotifier {
       RuntimeSnapshot current = snapshot;
       var usedCachedProfile = false;
       ManagedProfilePayload? resumed;
+      ManagedProfilePayload? outageProbe;
 
       if (current.canInitialize &&
           current.phase == RuntimePhase.artifactReady) {
@@ -5407,6 +5424,7 @@ class ConnectionManager extends ChangeNotifier {
         }
         final resolvedProfile = managedProfile;
         if (resolvedProfile != null) {
+          if (resolvedProfile.outageProbeOnly) outageProbe = resolvedProfile;
           // A stage timeout has an unknown mutation outcome and cannot fall
           // through to connect using the previous snapshot.
           failureOperation = 'managed_profile_stage';
@@ -5467,6 +5485,21 @@ class ConnectionManager extends ChangeNotifier {
         }
         if (diagnostic?.stage == ConnectionDiagnosticStage.permission) {
           diagnostic?.complete('unknown');
+        }
+        if (outageProbe != null) {
+          final network = await runOwnedRuntimeAction('candidateNetwork',
+              (_runtimeEngine as RuntimeCandidateProbing).readCandidateNetwork);
+          final authorized = await cacheService!.loadCachedManagedProfile(cacheInputs,
+              selectedCandidateRef: outageProbe.materialCandidate!.candidateRef,
+              runtimeFeatures: current.availableTransportFeatures, coreRelease: current.coreVersion);
+          if (_disposed || !_connectionCoordinator.ownsOperation(generation)) return;
+          if (_accessDenialPending || _cachedProfileFallbackGate.authorizationDenied ||
+              profileRevision != _managedProfileRevision || authorized == null ||
+              authorized.cacheEntryId != outageProbe.cacheEntryId || !authorized.outageProbeOnly ||
+              network.contextRef != _candidatePhysicalNetwork?.contextRef || network.selectionKey != _candidateNetworkKey) {
+            throw const BootstrapFailure('Условия подключения изменились. Подключись ещё раз.',
+                code: 'managed_profile_superseded', statusCode: 409);
+          }
         }
         if (resumed != null) {
           // Permission dialogs can outlive a network change or a withdrawal.
@@ -6257,6 +6290,20 @@ class ConnectionManager extends ChangeNotifier {
         (candidate.nodeCode == inputs.preferredNodeCode || !excluded.contains(candidate.nodeCode)));
   }
 
+  void _scheduleOutageRecheck(int generation) {
+    bool active() => !_disposed && _outageGeneration == generation &&
+        _connectionCoordinator.ownsOperation(generation) && !_accessDenialPending &&
+        !_cachedProfileFallbackGate.authorizationDenied && _runtimeSnapshot?.isCleanlyHealthy == true;
+    if (!active() || _outageRetry?.isActive == true) return;
+    // Spread recovery reads across clients. The exit enforces the deadline
+    // even if the UI sleeps or the phone cannot reach either API.
+    _outageRetry = Timer(Duration(seconds: 30 + math.Random().nextInt(15)), () async {
+      if (!active()) return;
+      await _refreshManagedProfileCache();
+      _scheduleOutageRecheck(generation);
+    });
+  }
+
   void _finalizeProvenConnection(RuntimeSnapshot snapshot) {
     if (_isConnectionProven(snapshot) && !_managedProfileDirty) {
       _workingSettings = _savedSettings;
@@ -6310,6 +6357,7 @@ class ConnectionManager extends ChangeNotifier {
           }
           if (_invitationAuthority == null && _resumeRefreshGeneration != generation) {
             await _refreshManagedProfileCache(alternativesOnly: true);
+            _scheduleOutageRecheck(generation);
           }
         }
       }));
