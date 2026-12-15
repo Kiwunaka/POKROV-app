@@ -2226,6 +2226,7 @@ void main() {
     const otherNodeRef = 'de2:legacy_reality_fallback';
     const awgRef = 'de:awg31_lab';
     var awgAcknowledged = false;
+    final autoProbes = <String?>[];
     Map<String, dynamic>? trialRequest;
     final queries = <Map<String, String>>[];
     Map<String, Object?> config(bool xhttp) => {
@@ -2260,6 +2261,7 @@ void main() {
           }));
         } else if (request.uri.path == '/api/client/profile/managed') {
           queries.add(request.uri.queryParameters);
+          autoProbes.add(request.headers.value('X-POKROV-Auto-Probe'));
           final exact = request.uri.queryParameters['selected_candidate_ref'] == realityRef;
           request.response.write(jsonEncode({
             'profile_revision': 'transport-reserve', 'config_format': 'singbox-json',
@@ -2361,6 +2363,10 @@ void main() {
     final androidReserve = await restarted.loadCachedManagedProfile(androidInputs,
       selectedCandidateRef: xhttpRef, runtimeFeatures: features);
     expect(androidReserve?.configPayload, android.candidateMaterials[xhttpRef]!.configPayload);
+    expect(autoProbes, everyElement(isNull));
+    await online.resolveManagedProfile(hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode,
+      runtimeFeatures: features, selectCandidate: false, cacheResult: false, autoProbe: true);
+    expect(autoProbes.last, '1');
   });
 
   test('Manually enabled Premium DNSTT retains its VLESS boundary online and in the protected cache', () async {

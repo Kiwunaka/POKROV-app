@@ -146,6 +146,7 @@ abstract interface class ManagedProfileBootstrapper {
     Set<RuntimeTransportFeature> runtimeFeatures = const {},
     String? coreRelease,
     bool selectCandidate = true,
+    bool autoProbe = false,
     String selectedCandidateRef = '',
     bool cacheResult = true,
     bool waitForVpnNode = false,
@@ -3994,6 +3995,7 @@ class AppFirstRuntimeBootstrapper
     Set<RuntimeTransportFeature> runtimeFeatures = const {},
     String? coreRelease,
     bool selectCandidate = true,
+    bool autoProbe = false,
     String selectedCandidateRef = '',
     bool cacheResult = true,
     bool waitForVpnNode = false,
@@ -4116,6 +4118,9 @@ class AppFirstRuntimeBootstrapper
           currentOperation = 'managed_fetch';
           preparationHttpStatus = null;
           var manifest = await _fetchManagedManifest(
+            autoProbe: autoProbe && !selectCandidate && !cacheResult && !whitelistPrefetch &&
+                preferredCandidateRef.isEmpty && selectedCandidateRef.isEmpty && preferredNodeCode.isEmpty &&
+                preferredCountryCode.isEmpty && tcpFallbackFromRevision.isEmpty && preferredVariantId == 'direct',
             runtimeFeatures: runtimeFeatures,
             coreRelease: coreRelease,
             selectedCandidateRef: selectedCandidateRef,
@@ -7859,6 +7864,7 @@ class AppFirstRuntimeBootstrapper
   }
 
   Future<_ManagedManifestEnvelope> _fetchManagedManifest({
+    bool autoProbe = false,
     required _StoredBootstrapState state,
     required HostPlatform hostPlatform,
     required RouteMode routeMode,
@@ -7942,6 +7948,7 @@ class AppFirstRuntimeBootstrapper
         bearerToken: state.sessionToken,
         hostPlatform: hostPlatform,
         headers: {'X-POKROV-Access-Preparing': '1',
+          if (autoProbe) 'X-POKROV-Auto-Probe': '1',
           if (carrierHeader != null) 'X-Portal-Carrier': carrierHeader},
         onProgress: onProgress,
         onResponse: (status, requestId) {

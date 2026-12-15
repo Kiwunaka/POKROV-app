@@ -3205,6 +3205,8 @@ class ConnectionManager extends ChangeNotifier {
       preferredCountryCode: inputs.preferredCountryCode,
       preferredCandidateRef: inputs.preferredCandidateRef,
       excludedNodeCodes: inputs.preferredNodeCode.trim().isEmpty ? _activeAutomaticNodeExclusions() : const <String>{},
+      autoProbe: useCandidateProbes && candidateRef.isEmpty && inputs.preferredNodeCode.isEmpty &&
+          inputs.preferredCountryCode.isEmpty && inputs.preferredCandidateRef.isEmpty,
       selectCandidate: select, selectedCandidateRef: candidateRef, cacheResult: cache,
       waitForVpnNode: initialProfilePreparation && candidateRef.isEmpty &&
           inputs.routeMode == RouteMode.allExceptRu && _explicitWarpRuntimeConsent != true,

@@ -70,6 +70,7 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
   Object? failure;
   StackTrace? failureStack;
   String? lastCoreRelease;
+  bool lastAutoProbe = false;
   Set<RuntimeTransportFeature> lastRuntimeFeatures = const {};
   Duration? lastProfileTimeout;
   final profileTimeouts = <Duration?>[];
@@ -98,6 +99,7 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
     Set<RuntimeTransportFeature> runtimeFeatures = const {},
     String? coreRelease,
     bool selectCandidate = true,
+    bool autoProbe = false,
     String selectedCandidateRef = '',
     bool cacheResult = true,
     bool waitForVpnNode = false,
@@ -105,6 +107,7 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
     Future<void>? cancelled,
   }) async {
     lastCoreRelease = coreRelease;
+    lastAutoProbe = autoProbe;
     lastRuntimeFeatures = runtimeFeatures;
     lastProfileTimeout = timeout;
     profileTimeouts.add(timeout);
@@ -436,7 +439,7 @@ class _QaProfileFailureBootstrapper extends AppFirstRuntimeBootstrapper {
     String preferredVariantId = 'direct', String preferredCountryCode = '',
     String preferredCandidateRef = '', Set<String> excludedNodeCodes = const {},
     String tcpFallbackFromRevision = '', Set<RuntimeTransportFeature> runtimeFeatures = const {},
-    String? coreRelease, bool selectCandidate = true, String selectedCandidateRef = '',
+    String? coreRelease, bool selectCandidate = true, bool autoProbe = false, String selectedCandidateRef = '',
     bool cacheResult = true, bool waitForVpnNode = false, bool whitelistPrefetch = false,
     bool includeCandidateReserves = false,
     Duration? timeout, Future<void>? cancelled,
@@ -5529,6 +5532,7 @@ void main() {
     await connection;
     expect(runtime.activeProbes, isEmpty);
     expect(runtime.stagedProfile, isNull);
+    expect(bootstrapper.lastAutoProbe, isTrue);
     expect(runtime.probedPayloads.map((row) => row.materialCandidate?.candidateRef),
       ordinary.map((row) => row.candidateRef));
     expect(bootstrapper.resolutions, hasLength(1));
