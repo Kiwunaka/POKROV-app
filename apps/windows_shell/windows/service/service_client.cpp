@@ -274,7 +274,7 @@ ExchangeResult Exchange(Command command, const std::string& body,
           kCapabilityProfileIdentity | kCapabilityCancellation | kCapabilitySanitizedDiagnostic |
           kCapabilityRoutingCatalogWindow | kCapabilitySmartAccessLease | kCapabilityRoutingCatalogControl |
           kCapabilitySmartAccessPolicyControl | kCapabilityRoutingCatalogServiceControl | kCapabilitySmartAccessRenewal |
-          kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation,
+          kCapabilitySmartAccessRuntimeControl | kCapabilityBootClock | kCapabilityBoundConnect | kCapabilityConnectSettlement | kCapabilityBoundRuntimeControl | kCapabilityTransportNetworkContext | kCapabilityBoundProfileStage | kCapabilityTransportLeaseHandoff | kCapabilityCandidateProbe | kCapabilityProtectedHandoff | kCapabilityNetworkObservation | kCapabilityRecoveryProfiles,
       "",
   };
   if (!WriteFrame(pipe, hello, ::GetTickCount64() + 3000, control)) {
@@ -312,7 +312,9 @@ ExchangeResult Exchange(Command command, const std::string& body,
     ::CloseHandle(pipe);
     return result;
   }
-  if ((command == Command::kObserveNetworkContext &&
+  if ((command == Command::kConfigureRecoveryProfiles &&
+       (hello_response->capabilities & kCapabilityRecoveryProfiles) == 0) ||
+      (command == Command::kObserveNetworkContext &&
        (hello_response->capabilities & kCapabilityNetworkObservation) == 0) ||
       (command == Command::kConfigureBoundSmartAccessRuntimeControl &&
        (hello_response->capabilities & (kCapabilityBoundRuntimeControl | kCapabilitySmartAccessRuntimeControl)) !=
@@ -995,6 +997,10 @@ ServiceRuntimeSnapshot InvokeService(Command command, const std::string& body,
       result.failure = "runtime_busy";
       return result;
     }
+  }
+  if (command == Command::kConfigureRecoveryProfiles) {
+    result.command_accepted = result.command_accepted && exchange.response->body == "accepted";
+    return result;
   }
   if (command == Command::kReadTunnelTraffic) {
     const auto& text = exchange.response->body;

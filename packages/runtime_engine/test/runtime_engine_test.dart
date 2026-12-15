@@ -571,7 +571,7 @@ void main() {
     await expectLater(control.readSmartAccessLeases(profileDigest), throwsStateError);
   });
 
-  test('Android recovery channel sends only material for the acknowledged profile and route scope', () async {
+  test('Android and Windows recovery channel sends only material for the acknowledged profile and route scope', () async {
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final digest = 'a' * 64;
@@ -617,6 +617,33 @@ void main() {
         'country', 'node', 'clientRelease', 'coreRelease', 'features']));
     expect(offers.last['digest'], digest);
     expect(offers.last['country'], 'DE');
+
+    final windows = MobileArtifactRuntimeEngine(hostPlatform: HostPlatform.windows);
+    await windows.stageManagedProfile(payload);
+    await windows.configureRecoveryProfiles(digest, [
+      payload.copyWith(routeMode: RouteMode.selectedApps),
+      payload.copyWith(configPayload: payload.configPayload.replaceAll('node', 'резерв')),
+    ], until);
+    final bundle = offers.last['bundle'] as String;
+    final bytes = utf8.encode(bundle);
+    var offset = 0;
+    String line() {
+      final end = bytes.indexOf(10, offset);
+      final text = utf8.decode(bytes.sublist(offset, end));
+      offset = end + 1;
+      return text;
+    }
+    expect(line(), digest);
+    for (final tag in ['node', 'резерв']) {
+      if (tag != 'node') expect(line(), isEmpty);
+      expect(int.parse(line()), until.millisecondsSinceEpoch);
+      final length = int.parse(line());
+      final config = jsonDecode(utf8.decode(bytes.sublist(offset + 2, offset + length))) as Map;
+      expect((config['route'] as Map)['final'], tag);
+      expect((config['inbounds'] as List).single['interface_name'], 'POKROV');
+      offset += length;
+    }
+    expect(offset, bytes.length);
   });
 
   test('mobile lane forwards materialized runtime configs without re-parsing',

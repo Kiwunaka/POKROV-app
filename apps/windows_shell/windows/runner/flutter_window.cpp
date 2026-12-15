@@ -1082,6 +1082,14 @@ bool FlutterWindow::OnCreate() {
           snapshot_call(Command::kInitialize, "", expected_profile_digest_);
           return;
         }
+        if (call.method_name() == "runtimeEngine.configureRecoveryProfiles") {
+          const auto* body = StringArgument(MapArguments(call), "bundle");
+          if (!body || body->size() > pokrov::service::kMaxBodySize ||
+              !QueueRuntime(Command::kConfigureRecoveryProfiles, *body, [reply](auto snapshot) {
+                reply->Success(flutter::EncodableValue(snapshot.command_accepted));
+              })) reply->Success(flutter::EncodableValue(false));
+          return;
+        }
         if (call.method_name() == "runtimeEngine.stageManagedProfile" ||
             call.method_name() == "runtimeEngine.replaceManagedProfile") {
           const auto* arguments = MapArguments(call);

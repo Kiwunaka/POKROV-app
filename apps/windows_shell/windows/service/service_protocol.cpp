@@ -175,6 +175,7 @@ bool IsKnownCommand(Command command) {
     case Command::kProbeCandidate:
     case Command::kCancelCandidateProbe:
     case Command::kReplaceManagedProfile:
+    case Command::kConfigureRecoveryProfiles:
     case Command::kObserveNetworkContext:
     case Command::kConnectionSpeedTest:
     case Command::kReadTunnelTraffic:
@@ -220,6 +221,8 @@ bool IsValidFrame(const Frame& frame) {
              frame.deadline_unix_ms != 0 && frame.capabilities == 0 &&
              (frame.command == Command::kConfigureBoundSmartAccessRuntimeControl
                   ? IsBoundSmartAccessRuntimeControl(frame.body)
+                  : frame.command == Command::kConfigureRecoveryProfiles
+                  ? DecodeRecoveryProfiles(frame.body).has_value()
                   : frame.command == Command::kObserveNetworkContext
                   ? DecodeNetworkObservation(frame.body).has_value()
                   : frame.command == Command::kProbeCandidate
@@ -282,6 +285,32 @@ std::optional<FrameKind> DecodeKind(std::uint16_t raw_kind) {
 }
 
 }  // namespace
+
+std::optional<RecoveryProfiles> DecodeRecoveryProfiles(const std::string& body) {
+  if (body.size() > kMaxBodySize || body.size() < 64 || !IsProfileDigest(body.substr(0, 64)))
+    return std::nullopt;
+  RecoveryProfiles profiles{body.substr(0, 64), {}};
+  // A digest alone withdraws the reserves for that tunnel.
+  std::size_t offset = 64;
+  while (offset < body.size()) {
+    if (profiles.routes.size() == 5 || body[offset++] != '\n') return std::nullopt;
+    const auto number = [&](std::uint64_t* value) {
+      const auto end = body.find('\n', offset);
+      if (end == std::string::npos) return false;
+      const auto parsed = std::from_chars(body.data() + offset, body.data() + end, *value);
+      offset = end + 1;
+      return parsed.ec == std::errc{} && parsed.ptr == body.data() + end;
+    };
+    std::uint64_t until = 0, size = 0;
+    if (!number(&until) || !until || !number(&size) || size > body.size() - offset) return std::nullopt;
+    auto profile = body.substr(offset, static_cast<std::size_t>(size));
+    if (!IsBoundedProfile(profile) || (profiles.routes.empty() && ProfileDigest(profile) != profiles.digest))
+      return std::nullopt;
+    profiles.routes.push_back({until, std::move(profile)});
+    offset += static_cast<std::size_t>(size);
+  }
+  return profiles;
+}
 
 bool IsConnectCommand(Command command) {
   return command == Command::kConnect || command == Command::kConnectWithIdentity || command == Command::kReplaceManagedProfile;

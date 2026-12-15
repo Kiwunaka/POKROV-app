@@ -180,6 +180,10 @@ class RuntimeHost {
   RuntimeResult RevokeTransportLease(const TransportLeaseRevocation& target);
   RuntimeResult Disconnect(bool explicit_disconnect = true);
   bool CanRecheckEgress() const;
+  bool VerifiedEgress() const { return core_egress_validated_ && !TransitionGuardArmed(); }
+  bool OwnsRecoveryProfile(const std::string& digest) const;
+  bool ProbeRecoveryProfile(const std::string& body, const CandidateNetworkContext& network,
+                            const CheckInterruption& interrupted);
   std::uint32_t EgressCheckBudgetMs() const;
   RuntimeResult RecheckEgress(const CheckInterruption& interrupted,
                              std::uint64_t deadline_tick = 0);

@@ -65,6 +65,7 @@ bool UsesWindowsOwnedDns(const std::string& profile);
 bool IsWindowsFirstProviderQaRuntimeControl(const std::string& config);
 // Override only cancellation status; retain the trusted Core's completed stages.
 // Invalid JSON has no diagnostic to preserve.
+bool SuccessfulWindowsCandidateProbe(const std::string& encoded);
 std::string CancelWindowsCandidateProbeResult(const std::string& encoded,
     bool network_changed);
 }  // namespace pokrov::service

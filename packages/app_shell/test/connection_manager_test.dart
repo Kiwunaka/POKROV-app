@@ -1259,6 +1259,7 @@ class _Runtime implements PokrovRuntimeEngine, RuntimeConnectCancellation, Runti
 }
 
 class _RecoveryRuntime extends _Runtime implements RuntimeRecoveryProfiles {
+  _RecoveryRuntime({required super.hostPlatform});
   final offered = Completer<List<ManagedProfilePayload>>();
   String? owner;
   @override
@@ -1781,31 +1782,34 @@ void main() {
     expect(runtime.connectCalls, 0);
   });
 
-  test('Android gives the service eligible cached routes without staging a second profile', () async {
-    final runtime = _RecoveryRuntime()..supportsCandidates = true..profileDigest = 'a' * 64;
-    final cache = _CachedBootstrapper()..alreadyProven = true;
-    final manager = _manager(runtime, cache);
-    addTearDown(manager.dispose);
-    final alternatives = _CachedBootstrapper.alternatives;
-    final otherCountry = TransportCandidate(candidateRef: 'es:other', profileRef: 'other', nodeCode: 'es',
-        countryCode: 'ES', protocol: 'vless', transport: 'tcp', protection: 'reality',
-        priority: 1, network: 'tcp', flow: '', minimumClientRelease: '1.2.0',
-        minimumCoreRelease: null, platforms: {HostPlatform.android}, requiredFeatures: const {});
-    cache.cachedCatalog = TransportCandidateCatalog(revision: 'cached',
-        selectedCandidateRef: alternatives.first.candidateRef, candidates: [...alternatives, otherCountry]);
-    manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
-        preferredCountryCode: 'DE', firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.fullTunnel), const {});
-    await manager.connect();
-    expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
-    final profiles = await runtime.offered.future.timeout(const Duration(seconds: 2));
-    expect(runtime.owner, runtime.profileDigest);
-    expect(profiles.map((row) => row.materialCandidate!.candidateRef), ['de:cached_1', 'de:cached_2']);
-    expect(profiles.every((row) => row.routeMode == RouteMode.fullTunnel && row.lanScopeVersion == 1), isTrue);
-    expect(runtime.stagedPayloads.single.materialCandidate!.candidateRef, alternatives.first.candidateRef);
-    expect(manager.materialCandidate!.candidateRef, alternatives.first.candidateRef);
-    expect(runtime.connectCalls, 1);
-    expect(runtime.handoffCalls, 0);
-  });
+  for (final platform in [HostPlatform.android, HostPlatform.windows]) {
+    test('${platform.name} gives the service eligible cached routes without staging a second profile', () async {
+      final runtime = _RecoveryRuntime(hostPlatform: platform)..supportsCandidates = true..profileDigest = 'a' * 64;
+      final cache = _CachedBootstrapper()..alreadyProven = true;
+      final manager = _manager(runtime, cache,
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+      addTearDown(manager.dispose);
+      final alternatives = _CachedBootstrapper.alternatives;
+      final otherCountry = TransportCandidate(candidateRef: 'es:other', profileRef: 'other', nodeCode: 'es',
+          countryCode: 'ES', protocol: 'vless', transport: 'tcp', protection: 'reality',
+          priority: 1, network: 'tcp', flow: '', minimumClientRelease: '1.2.0',
+          minimumCoreRelease: null, platforms: {platform}, requiredFeatures: const {});
+      cache.cachedCatalog = TransportCandidateCatalog(revision: 'cached',
+          selectedCandidateRef: alternatives.first.candidateRef, candidates: [...alternatives, otherCountry]);
+      manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+          preferredCountryCode: 'DE', firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.fullTunnel), const {});
+      await manager.connect();
+      expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
+      final profiles = await runtime.offered.future.timeout(const Duration(seconds: 2));
+      expect(runtime.owner, runtime.profileDigest);
+      expect(profiles.map((row) => row.materialCandidate!.candidateRef), ['de:cached_1', 'de:cached_2']);
+      expect(profiles.every((row) => row.routeMode == RouteMode.fullTunnel && row.lanScopeVersion == 1), isTrue);
+      expect(runtime.stagedPayloads.single.materialCandidate!.candidateRef, alternatives.first.candidateRef);
+      expect(manager.materialCandidate!.candidateRef, alternatives.first.candidateRef);
+      expect(runtime.connectCalls, 1);
+      expect(runtime.handoffCalls, 0);
+    });
+  }
 
   testWidgets('resumed Windows Start joins its cancelled writer before using a verified reserve', (tester) async {
     final runtime = _Runtime(heldOperation: 'connect', hostPlatform: HostPlatform.windows)

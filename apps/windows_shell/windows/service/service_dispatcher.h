@@ -101,6 +101,17 @@ class RuntimeDispatcher {
   void RetireConnect();  // caller holds state_lock_; native cleanup has ended
   void WatchBoundConnect();
   void CheckRunningEgress();
+  RuntimeResult ConfigureRecovery(const Frame& request, HANDLE client_pipe);
+  bool RecoverExit(const CheckInterruption& interrupted);
+  struct ExitRecovery {
+    ~ExitRecovery() { if (client != nullptr) ::CloseHandle(client); }
+    HANDLE client = nullptr;
+    RecoveryProfiles profiles;
+    std::uint64_t installed_ms = 0;
+    ULONGLONG installed_tick = 0;
+    bool retry = false;
+  };
+  std::unique_ptr<ExitRecovery> exits_;  // execution_lock_ held
   void WaitForEgressRead(std::unique_lock<std::mutex>& execution, ULONGLONG deadline);
   void WaitForMaintenance(std::unique_lock<std::mutex>& state,
                           std::unique_lock<std::mutex>& execution, ULONGLONG deadline);

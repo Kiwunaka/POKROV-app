@@ -6036,7 +6036,8 @@ class ConnectionManager extends ChangeNotifier {
     final snapshot = _runtimeSnapshot;
     final digest = snapshot?.effectiveProfileDigest;
     final selected = materialCandidate;
-    if (_appContext.hostPlatform != HostPlatform.android || engine is! RuntimeRecoveryProfiles ||
+    if ((_appContext.hostPlatform != HostPlatform.android && _appContext.hostPlatform != HostPlatform.windows) ||
+        engine is! RuntimeRecoveryProfiles ||
         cache is! CachedManagedProfileBootstrapper || inputs == null || snapshot == null ||
         digest == null || selected == null || _activeCandidateRef != selected.candidateRef ||
         selected.usesWhitelistTransport || selected.warpMode != null || _stagedProfileUsesWarp ||
@@ -6092,7 +6093,8 @@ class ConnectionManager extends ChangeNotifier {
         await (engine as RuntimeRecoveryProfiles).configureRecoveryProfiles(
             digest, profiles, primary.recoveryUntil);
       }
-      if (current() && cache is AppFirstRuntimeBootstrapper && engine is MobileArtifactRuntimeEngine) {
+      if (current() && _appContext.hostPlatform == HostPlatform.android &&
+          cache is AppFirstRuntimeBootstrapper && engine is MobileArtifactRuntimeEngine) {
         final grant = await cache.requestRecoveryGrant(inputs, features: snapshot.availableTransportFeatures,
             coreRelease: snapshot.coreVersion, accessState: primary.freeProfileAccess!.accessState, current: current);
         if (current() && grant != null) await engine.configureRecoveryAccess(digest, grant);

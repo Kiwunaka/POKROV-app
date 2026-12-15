@@ -4194,28 +4194,41 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
   Future<void> configureRecoveryProfiles(String digest, List<ManagedProfilePayload> profiles,
       DateTime? primaryUntil) async {
     final staged = _stagedPayload;
-    if (hostPlatform != HostPlatform.android || staged == null || _stagedRequiresBoundConnect ||
+    final windows = hostPlatform == HostPlatform.windows;
+    if ((!windows && hostPlatform != HostPlatform.android) || staged == null || _stagedRequiresBoundConnect ||
         digest != _acknowledgedProfileDigest || !staged.coreEgressProbeRequired ||
         staged.catalogAppSigners.isNotEmpty || _profileRequiresRestrictions(jsonDecode(staged.configPayload) as Map)) {
       return;
     }
     final rows = <Map<String, Object>>[];
+    final bundle = StringBuffer(digest);
+    var size = digest.length;
     if (primaryUntil != null) {
-      for (final profile in profiles) {
-        final until = profile.recoveryUntil;
+      for (final profile in [if (windows) staged, ...profiles]) {
+        final until = identical(profile, staged) ? primaryUntil : profile.recoveryUntil;
         if (until == null || !profile.materializedForRuntime || profile.routeMode != staged.routeMode ||
             profile.lanScopeVersion != staged.lanScopeVersion || !profile.coreEgressProbeRequired ||
             profile.catalogAppSigners.isNotEmpty || profile.warpPolicy.canEnableRuntime) continue;
         final config = _materializePokrovCoreConfig(profile.configPayload, profile.warpPolicy,
-            preserveAndroidHostMetadata: true);
+            preserveAndroidHostMetadata: !windows, preserveWindowsLocalDpiMetadata: windows, pinWindowsTun: windows);
         if (_profileRequiresRestrictions(jsonDecode(config) as Map)) continue;
-        rows.add({'config': config, 'node': profile.resolvedNodeCode,
-          'until': until.millisecondsSinceEpoch});
+        if (windows) {
+          final body = '${profile.disableMemoryLimit ? 1 : 0}\n${await _buildWindowsServiceProfileBundle(config) ?? config}';
+          final length = utf8.encode(body).length;
+          final header = '\n${until.millisecondsSinceEpoch}\n$length\n';
+          if (length > _windowsServiceMaximumStageBodyBytes || size + header.length + length > 1024 * 1024) continue;
+          bundle..write(header)..write(body);
+          size += header.length + length;
+        } else {
+          rows.add({'config': config, 'node': profile.resolvedNodeCode,
+            'until': until.millisecondsSinceEpoch});
+        }
       }
     }
-    await _runtimeChannel.invokeMethod<bool>('runtimeEngine.configureRecoveryProfiles', {
-      'digest': digest, 'until': primaryUntil?.millisecondsSinceEpoch, 'profiles': rows,
-    });
+    if (digest != _acknowledgedProfileDigest || !identical(staged, _stagedPayload)) return;
+    await _runtimeChannel.invokeMethod<bool>('runtimeEngine.configureRecoveryProfiles', windows
+        ? {'bundle': bundle.toString()}
+        : {'digest': digest, 'until': primaryUntil?.millisecondsSinceEpoch, 'profiles': rows});
   }
 
   Future<void> configureRecoveryAccess(String digest, RuntimeProfileGrant grant) async {

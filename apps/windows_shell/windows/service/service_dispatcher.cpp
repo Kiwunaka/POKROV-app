@@ -1,5 +1,6 @@
 #include "service_dispatcher.h"
 #include "service_boot_clock.h"
+#include "service_profile_identity.h"
 #include "service_local_dpi_json.h"
 #include "service_local_dpi_probe.h"
 #include <chrono>
@@ -248,12 +249,104 @@ void RuntimeDispatcher::WatchBoundConnect() {
   }
 }
 
+namespace {
+HANDLE OpenRecoveryClient(HANDLE pipe) {
+  DWORD pid = 0;
+  if (!pipe || !::GetNamedPipeClientProcessId(pipe, &pid) || !pid) return nullptr;
+  const auto process = ::OpenProcess(SYNCHRONIZE, FALSE, pid);
+  if (!process || ::WaitForSingleObject(process, 0) == WAIT_TIMEOUT) return process;
+  ::CloseHandle(process);
+  return nullptr;
+}
+
+std::uint64_t WallMilliseconds() {
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count());
+}
+}
+
+RuntimeResult RuntimeDispatcher::ConfigureRecovery(const Frame& request, HANDLE client_pipe) {
+  auto profiles = DecodeRecoveryProfiles(request.body);
+  if (!profiles) return {Status::kInvalid, "invalid_recovery_profiles"};
+  if (profiles->routes.empty()) {
+    if (exits_ && exits_->profiles.digest == profiles->digest) exits_.reset();
+    return {Status::kOk, "accepted"};
+  }
+  if (!runtime_->OwnsRecoveryProfile(profiles->digest) ||
+      !runtime_->VerifiedEgress()) {
+    return {Status::kNotReady, "recovery_owner_changed"};
+  }
+  auto next = std::make_unique<ExitRecovery>();
+  next->client = OpenRecoveryClient(client_pipe);
+  if (!next->client)
+    return {Status::kNotReady, "recovery_owner_unavailable"};
+  next->profiles = std::move(*profiles);
+  next->installed_ms = WallMilliseconds();
+  next->installed_tick = ::GetTickCount64();
+  exits_ = std::move(next);
+  return {Status::kOk, "accepted"};
+}
+
+// Only the periodic check owns execution here. An explicit lifecycle command
+// signals its cancellation before joining, including during an isolated probe.
+bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted) {
+  if (!exits_ || !runtime_->TransitionGuardArmed() || exits_->profiles.routes.empty() ||
+      ::WaitForSingleObject(exits_->client, 0) != WAIT_OBJECT_0) return false;
+  auto& session = *exits_;
+  if (!session.retry && !runtime_->OwnsRecoveryProfile(session.profiles.digest)) return false;
+  const auto network = candidate_network_();
+  if (!network) return false;
+  const auto valid = [&](std::uint64_t until) {
+    const auto now = WallMilliseconds();
+    return now >= session.installed_ms && now < until &&
+        ::GetTickCount64() - session.installed_tick < until - session.installed_ms;
+  };
+  const auto owner = std::find_if(session.profiles.routes.begin(), session.profiles.routes.end(),
+      [&](const auto& row) { return ProfileDigest(row.body) == session.profiles.digest; });
+  if (owner == session.profiles.routes.end() || !valid(owner->until_ms)) return false;
+  auto& rows = session.profiles.routes;
+  for (auto it = rows.begin(); it != rows.end(); ++it) {
+    const auto& route = *it;
+    const auto digest = ProfileDigest(route.body);
+    if (digest.empty() || (!session.retry && digest == session.profiles.digest) ||
+        !valid(route.until_ms)) continue;
+    const CheckInterruption check = [&] {
+      if (interrupted() != OperationInterruption::kNone ||
+          !candidate_current_(network->network.revision)) return OperationInterruption::kCancelled;
+      return valid(route.until_ms) && valid(owner->until_ms)
+          ? OperationInterruption::kNone : OperationInterruption::kDeadlineExceeded;
+    };
+    if (check() != OperationInterruption::kNone) return false;
+    if (!runtime_->ProbeRecoveryProfile(route.body, *network, check)) continue;
+    {
+      std::lock_guard<std::mutex> state(state_lock_);
+      if (closing_ || check() != OperationInterruption::kNone) return false;
+      snapshot_ = runtime_->PendingSnapshot(Command::kReplaceManagedProfile);
+    }
+    const auto result = runtime_->ReplaceManagedProfile(route.body, check);
+    if (result.status == Status::kOk) {
+      session.profiles.digest = digest;
+      session.retry = false;
+      return true;
+    }
+    session.retry = runtime_->TransitionGuardArmed() && !runtime_->CanRecheckEgress();
+    if (session.retry) {
+      // A probe can succeed even when starting the real TUN fails. Give the
+      // next authorized route a turn before repeating that failed start.
+      std::rotate(rows.begin(), it + 1, rows.end());
+    }
+    return false;
+  }
+  return false;
+}
+
 void RuntimeDispatcher::CheckRunningEgress() {
   std::unique_lock<std::mutex> state(state_lock_);
   if (closing_) return;
   std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
   if (!execution.owns_lock()) return;
-  if (!runtime_->CanRecheckEgress()) {
+  const bool running = runtime_->CanRecheckEgress();
+  if (!running && !(exits_ && exits_->retry && runtime_->TransitionGuardArmed())) {
     egress_schedule_.Reset();
     return;
   }
@@ -263,16 +356,23 @@ void RuntimeDispatcher::CheckRunningEgress() {
   egress_check_cancelled_ = cancelled;
   egress_traffic_ = runtime_->RunningTrafficCore();
   state.unlock();
-  const auto deadline = now + runtime_->EgressCheckBudgetMs();
-  const auto result = runtime_->RecheckEgress([cancelled] {
+  const CheckInterruption interrupted = [cancelled] {
     return cancelled->load() ? OperationInterruption::kCancelled : OperationInterruption::kNone;
-  }, deadline);
+  };
+  bool healthy = running && runtime_->RecheckEgress(interrupted,
+      now + runtime_->EgressCheckBudgetMs()).status == Status::kOk;
   state.lock();
-  if (!cancelled->load() && !closing_) {
-    egress_schedule_.Checked(::GetTickCount64(), result.status == Status::kOk);
+  egress_traffic_ = nullptr;
+  if (!healthy && !closing_ && !cancelled->load() && !active_connect_ && exits_) {
+    snapshot_ = runtime_->Snapshot();
+    state.unlock();
+    healthy = RecoverExit(interrupted);
+    state.lock();
+  }
+  if (!closing_) {
+    if (!cancelled->load()) egress_schedule_.Checked(::GetTickCount64(), healthy);
     snapshot_ = runtime_->Snapshot();
   }
-  egress_traffic_ = nullptr;
   egress_check_cancelled_.reset();
   watch_changed_.notify_all();
 }
@@ -475,7 +575,8 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
       return {Status::kDeadlineExceeded, "connect_deadline"};
     }
   }
-  const bool control_read = request.command == Command::kReadSmartAccessRestrictions ||
+  const bool control_read = request.command == Command::kConfigureRecoveryProfiles ||
+                            request.command == Command::kReadSmartAccessRestrictions ||
                             request.command == Command::kReadSmartAccessLeases;
   std::unique_lock<std::mutex> execution(execution_lock_, std::defer_lock);
   bool join_check = false;
@@ -508,7 +609,17 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
     if (bound) stopped_connect_ = CancellationTarget{request.session_token, request.operation_nonce};
     return ProjectBoundState(WithFailure(snapshot_, Status::kNotReady, "runtime_busy"));
   }
+  if (request.command == Command::kConfigureRecoveryProfiles) return ConfigureRecovery(request, client_pipe);
   if (!control_read) egress_schedule_.Reset();
+  if (request.command == Command::kInitialize && exits_) {
+    if (auto client = OpenRecoveryClient(client_pipe)) {
+      ::CloseHandle(exits_->client);
+      exits_->client = client;
+    }
+  }
+  if (request.command == Command::kDisconnect || request.command == Command::kInvalidateProfile ||
+      request.command == Command::kStageProfile || request.command == Command::kStageBoundProfile ||
+      IsConnectCommand(request.command)) exits_.reset();
   std::optional<std::uint64_t> network_revision;
   std::optional<CandidateNetworkContext> local_dpi_network;
   const bool requests_dpi = IsConnectCommand(request.command) &&

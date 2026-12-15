@@ -2113,6 +2113,26 @@ RuntimeResult RuntimeHost::RevokeSmartAccessPolicy(const std::string& body) {
   return {Status::kOk, result == 1 ? "revoked=1" : "revoked=0"};
 }
 
+bool RuntimeHost::OwnsRecoveryProfile(const std::string& digest) const {
+  return CanRecheckEgress() && transition_guard_ && profile_staged_ &&
+      staged_profile_digest_ == digest && effective_profile_digest_ == digest &&
+      !HasWindowsLocalDpi() && !HasTelegramWS() && !RequestsWindowsLocalDpi() && !RequestsTelegramWS();
+}
+
+bool RuntimeHost::ProbeRecoveryProfile(const std::string& body, const CandidateNetworkContext& network,
+                                       const CheckInterruption& interrupted) {
+  ParsedProfileBundle bundle;
+  if (!ParseProfilePayload(body.substr(2), &bundle) || !IsValidUtf8JsonObject(bundle.profile) ||
+      UsesWindowsOwnedDns(bundle.profile) != owned_dns_profile_) return false;
+  std::string config;
+  bool dpi = false, telegram = false;
+  if (!StripWindowsLocalDpiMetadata(bundle.profile, &config, &dpi, &telegram) || dpi || telegram) return false;
+  const CandidateProbeRequest request{"recovery_" + std::to_string(::GetTickCount64()), 8000,
+                                     network.network.reference, std::move(config)};
+  const auto result = core_->ProbeCandidate(request, network.bind_interface, interrupted);
+  return SuccessfulWindowsCandidateProbe(result) && interrupted() == OperationInterruption::kNone;
+}
+
 bool RuntimeHost::CanRecheckEgress() const {
   return phase_ == Phase::kRunning && !requires_bound_connect_;
 }

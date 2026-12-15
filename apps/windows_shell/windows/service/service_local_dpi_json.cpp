@@ -305,6 +305,17 @@ bool IsWindowsFirstProviderQaRuntimeControl(const std::string& config) {
       String(worker.Get(), L"capability").rfind("saqa1.", 0) == 0;
 }
 
+bool SuccessfulWindowsCandidateProbe(const std::string& encoded) {
+  if (encoded.size() > kMaxCandidateProbeResultBodySize) return false;
+  JsonApartment apartment;
+  if (!apartment.Ready()) return false;
+  const auto result = ParseObject(encoded);
+  HString name;
+  boolean success = false;
+  return result && name.Set(L"success") && SUCCEEDED(result->GetNamedBoolean(name.value, &success)) &&
+         success && String(result.Get(), L"failure_kind").empty();
+}
+
 std::string CancelWindowsCandidateProbeResult(const std::string& encoded,
     bool network_changed) {
   JsonApartment apartment;

@@ -163,6 +163,8 @@ const char* CommandName(Command command) {
     case Command::kReadCandidateNetwork:
     case Command::kObserveNetworkContext:
       return "status";
+    case Command::kConfigureRecoveryProfiles:
+      return "recovery_profiles";
     case Command::kProbeCandidate:
       return "candidate_probe";
     case Command::kCancelCandidateProbe:

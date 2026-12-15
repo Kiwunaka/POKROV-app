@@ -44,7 +44,8 @@ class ProbeCore final : public CoreRuntime {
   std::string Stop() override { ++stops; return ""; }
   std::string ProbeCandidate(const CandidateProbeRequest& request, const std::string& binding,
                               const CheckInterruption& interrupted) override {
-    if (binding != "physical-fixture" || request.config != "{\"outbounds\":[]}") ++invalid;
+    if (binding != "physical-fixture" || (request.config != "{\"outbounds\":[]}" &&
+        !(request.probe_id.rfind("recovery_", 0) == 0 && request.config == "{}"))) ++invalid;
     ++active;
     ++entered;
     while (!release && interrupted() == OperationInterruption::kNone) ::Sleep(1);
@@ -102,6 +103,122 @@ class HealthProbe final : public RuntimeEgressProbe {
   std::atomic<int> mode{0}, calls{0}, active{0};
   std::atomic<bool> overlapped{false};
 };
+
+std::wstring RecoveryPipe(DWORD pid) {
+  return std::wstring(kTestPipePrefix) + L"Recovery." + std::to_wstring(pid);
+}
+
+int RunRecoveryClient(DWORD pid) {
+  const HANDLE pipe = ::CreateFileW(RecoveryPipe(pid).c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                                    nullptr, OPEN_EXISTING, 0, nullptr);
+  if (pipe == INVALID_HANDLE_VALUE) return 2;
+  char byte = 0;
+  DWORD received = 0;
+  ::ReadFile(pipe, &byte, 1, &received, nullptr);
+  ::CloseHandle(pipe);
+  return 0;
+}
+
+void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, bool disconnect, bool retry = false) {
+  auto core = std::make_unique<ProbeCore>();
+  auto* observed = core.get();
+  auto probe = std::make_unique<HealthProbe>();
+  auto* health = probe.get();
+  RuntimeHost runtime(std::move(core), std::move(probe), std::make_unique<Recovery>(),
+      root.wstring(), false, nullptr, std::make_unique<TransitionGuard>());
+  std::atomic<std::uint64_t> revision{1};
+  RuntimeDispatcher dispatcher(&runtime, [&]() -> std::optional<CandidateNetworkContext> {
+    return CandidateNetworkContext{{revision.load(), "network_" + std::string(32, 'b')},
+        "selection_fixture", "physical-fixture", "ethernet", false};
+  }, [&](std::uint64_t value) { return value == revision.load(); }, 10);
+  const auto wait_for = [&](const auto& ready) {
+    const auto deadline = ::GetTickCount64() + 3000;
+    while (!ready() && ::GetTickCount64() < deadline) ::Sleep(1);
+    return ready();
+  };
+  const auto name = RecoveryPipe(::GetCurrentProcessId());
+  const HANDLE pipe = ::CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX, PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+      1, 4096, 4096, 0, nullptr);
+  if (pipe == INVALID_HANDLE_VALUE) { Expect(false, "recovery test pipe unavailable"); return; }
+  wchar_t executable[MAX_PATH]{};
+  ::GetModuleFileNameW(nullptr, executable, MAX_PATH);
+  auto command = L"\"" + std::wstring(executable) + L"\" --recovery-client " + std::to_wstring(::GetCurrentProcessId());
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  if (!::CreateProcessW(executable, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, nullptr, &startup, &process)) {
+    ::CloseHandle(pipe);
+    Expect(false, "recovery test client unavailable");
+    return;
+  }
+  ::CloseHandle(process.hThread);
+  Expect(wait_for([&] { return ::ConnectNamedPipe(pipe, nullptr) || ::GetLastError() == ERROR_PIPE_CONNECTED; }),
+         "recovery test client did not attach");
+  const auto call = [&](Command op, const std::string& body = "") {
+    Frame frame{};
+    frame.command = op;
+    frame.body = body;
+    if (op == Command::kConfigureRecoveryProfiles) {
+      frame.kind = FrameKind::kRequest;
+      frame.status = Status::kNone;
+      frame.session_token[0] = 1;
+      frame.correlation_id[0] = 2;
+      frame.operation_nonce[0] = 3;
+      frame.deadline_unix_ms = 4102444800000ULL;
+      const auto bytes = Encode(frame);
+      Expect(!bytes.empty() && Decode(bytes.data(), bytes.size()) == frame, "recovery request did not round-trip");
+    }
+    return dispatcher.Execute(frame, stop, ::GetTickCount64() + 3000, pipe);
+  };
+  const std::string primary = "0\n{}";
+  const std::string reserve = "0\n{\"outbounds\":[]}";
+  const auto row = [](const std::string& profile, std::string until = "4102444800000") {
+    return "\n" + until + "\n" + std::to_string(profile.size()) + "\n" + profile;
+  };
+  const auto bundle = ProfileDigest(primary) + row(primary) + row("0\n{\"expired\":true}", "1") + row(reserve);
+  Expect(!DecodeRecoveryProfiles(bundle.substr(0, bundle.size() - 1)) &&
+         !DecodeRecoveryProfiles(ProfileDigest(reserve) + row(primary)), "invalid recovery identity accepted");
+  Expect(call(Command::kStageProfile, primary).status == Status::kOk &&
+         call(Command::kConnect, ProfileDigest(primary)).status == Status::kOk, "recovery test did not connect");
+  Expect(call(Command::kConfigureRecoveryProfiles, ProfileDigest(reserve) + row(reserve)).status != Status::kOk,
+         "different profile owned recovery");
+  Expect(call(Command::kConfigureRecoveryProfiles, bundle).status == Status::kOk, "reserves not installed");
+  health->mode = 2;
+  Expect(wait_for([&] { return health->calls >= 3; }) && observed->entered == 0,
+         "service raced the live foreground process");
+  ::CloseHandle(pipe);
+  Expect(::WaitForSingleObject(process.hProcess, 3000) == WAIT_OBJECT_0, "client did not terminate");
+  ::CloseHandle(process.hProcess);
+  Expect(wait_for([&] { return observed->active == 1; }), "service did not probe after client exit");
+  if (disconnect) {
+    Expect(call(Command::kDisconnect).status == Status::kOk && observed->active == 0 &&
+           observed->starts == 1 && observed->stops == 1, "stop did not join recovery");
+  } else {
+    ++revision;
+    Expect(wait_for([&] { return observed->entered >= 2; }) && observed->starts == 1 && observed->stops == 0,
+           "obsolete probe replaced the tunnel");
+    if (retry) {
+      observed->release = true;
+      Expect(wait_for([&] { return observed->stops >= 2; }), "bad reserve start did not roll back");
+      observed->release = false;
+      Expect(wait_for([&] { return observed->active == 1; }) && runtime.TransitionGuardArmed(),
+             "failed replacement lost protection before retry");
+    }
+    health->mode = 0;
+    observed->release = true;
+    Expect(wait_for([&] {
+      const auto body = call(Command::kStatus).body;
+      return body.find("effective_profile_digest=" + ProfileDigest(retry ? primary : reserve)) != std::string::npos &&
+             body.find("core_egress_validated=1") != std::string::npos;
+    }), "replacement not verified");
+    Expect(observed->starts == (retry ? 3 : 2) && observed->stops == (retry ? 2 : 1) &&
+           observed->invalid == 0,
+           "unexpected profile, binding or duplicate replacement");
+    Expect(call(Command::kDisconnect).status == Status::kOk, "could not disconnect reserve");
+  }
+  Expect(!runtime.TransitionGuardArmed(), "explicit stop left guard armed");
+}
 
 void TestPeriodicEgressSchedule() {
   EgressCheckSchedule schedule;
@@ -371,6 +488,7 @@ void TestBoundSmartAccessStartupHandoff(const std::filesystem::path& root, HANDL
 }
 
 int main(int argc, char** argv) {
+  if (argc == 3 && std::string(argv[1]) == "--recovery-client") return RunRecoveryClient(std::stoul(argv[2]));
   const bool egress_only = argc == 2 && std::string(argv[1]) == "--egress-checks";
   const auto root = std::filesystem::temp_directory_path() /
       ("pokrov-candidate-test-" + std::to_string(::GetCurrentProcessId()));
@@ -509,6 +627,9 @@ int main(int argc, char** argv) {
   }
   if (argc != 2 || std::string(argv[1]) != "--candidate-response") {
     TestPeriodicEgressSchedule();
+    TestDetachedRecovery(root / "detached", stop, false);
+    TestDetachedRecovery(root / "detached-stop", stop, true);
+    TestDetachedRecovery(root / "detached-retry", stop, false, true);
     TestPeriodicEgressLifecycle(root / "periodic", stop);
     TestPeriodicEgressDeadlineRetainsTun(root / "periodic-deadline", stop);
     if (!egress_only) TestBoundSmartAccessStartupHandoff(root / "bound-smart", stop);
