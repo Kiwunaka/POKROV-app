@@ -772,6 +772,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       toggle: _toggleRuntime,
       disconnect: () => _connectionManager.disconnect(),
       disconnectForExit: () => _connectionManager.disconnectForExit(),
+      chooseExit: _chooseWindowsExit,
       isConnected: () => _connectionPresentation.isVerified,
       retainsProtection: () => _connectionManager.retainsProtection,
       isBusy: () => _runtimeBusy,
@@ -4304,6 +4305,48 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
       availableTransports: _connectionManager.availableConnectionHelpers,
       onTransportChanged: (value) async => _setRoutingPreferences(
           _connectionManager._editing.routing.copyWith(connectionHelper: value)),
+    );
+  }
+
+  Future<PokrovWindowsExitChoice?> _chooseWindowsExit(bool retry) async {
+    if (!mounted) return null;
+    final snapshot = _runtimeSnapshot;
+    if (!retry && snapshot != null && snapshot.phase != RuntimePhase.running &&
+        !snapshot.connectionPending && !_connectionManager.retainsProtection && !_runtimeBusy) {
+      return PokrovWindowsExitChoice.keepVpn;
+    }
+    return showDialog<PokrovWindowsExitChoice>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(retry ? 'Не удалось проверить, отключён ли VPN' : 'Закрыть POKROV?'),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(retry
+                  ? 'VPN может оставаться включённым. Повтори проверку перед выходом.'
+                  : 'Можно закрыть окно и значок в трее. Служба продолжит работу в фоне.'),
+              const SizedBox(height: 20),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog,
+                    retry ? PokrovWindowsExitChoice.disconnect : PokrovWindowsExitChoice.keepVpn),
+                child: Text(retry ? 'Повторить проверку' : 'Закрыть приложение, оставив VPN'),
+              ),
+              if (!retry) ...[
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: () => Navigator.pop(dialog, PokrovWindowsExitChoice.disconnect),
+                  child: const Text('Отключить VPN и выйти'),
+                ),
+              ],
+              const SizedBox(height: 8),
+              TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Отмена')),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

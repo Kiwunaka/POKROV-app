@@ -51,7 +51,10 @@ void main() {
     final result = Completer<bool>();
     Future<void> exit(Future<bool> Function() stop) => windows.pokrovWindowsExit(
       disconnectForExit: stop,
-      showOnFailure: () async => calls.add('show'),
+      retryOnFailure: () async {
+        calls.add('show');
+        return calls.length == 2;
+      },
       markCleanExit: () async => calls.add('clean'),
       destroyTray: () async => calls.add('tray'),
       destroyWindow: () async => calls.add('window'),
@@ -61,29 +64,41 @@ void main() {
     expect(calls, isEmpty);
     result.complete(false);
     await waiting;
-    await exit(() async => throw TimeoutException('status'));
-    expect(calls, ['show', 'show']);
-    await exit(() async => true);
+    expect(calls, ['show']);
+    var checks = 0;
+    await exit(() async {
+      if (++checks == 1) throw TimeoutException('status');
+      return true;
+    });
+    expect(checks, 2);
     expect(calls, ['show', 'show', 'clean', 'tray', 'window']);
   });
 
   test('Windows close keeps the tray run active and marks only an explicit exit clean', () async {
     final calls = <String>[];
     var closeToTray = true;
+    PokrovWindowsExitChoice? choice;
     Future<void> close() => windows.pokrovWindowsHandleClose(
       isPreventClose: () async => true,
       closeToTray: () async => closeToTray,
       hide: () async => calls.add('hidden'),
-      markCleanExit: () async => calls.add('marker_clean'),
-      destroyTray: () async => calls.add('tray_destroyed'),
-      destroyWindow: () async => calls.add('window_destroyed'),
+      chooseExit: () async {
+        calls.add('prompt');
+        return choice;
+      },
+      exit: (selected) async => calls.add(selected.name),
     );
     await close();
     expect(calls, ['hidden']);
     calls.clear();
     closeToTray = false;
     await close();
-    expect(calls, ['marker_clean', 'tray_destroyed', 'window_destroyed']);
+    expect(calls, ['prompt']);
+    for (choice in PokrovWindowsExitChoice.values) {
+      calls.clear();
+      await close();
+      expect(calls, ['prompt', choice.name]);
+    }
   });
 
   test('Windows links show the app even if launched at login', () {

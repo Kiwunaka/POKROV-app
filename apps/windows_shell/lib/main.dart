@@ -110,9 +110,8 @@ Future<void> pokrovWindowsHandleClose({
   required Future<bool> Function() isPreventClose,
   required Future<bool> Function() closeToTray,
   required Future<void> Function() hide,
-  required Future<void> Function() markCleanExit,
-  required Future<void> Function() destroyTray,
-  required Future<void> Function() destroyWindow,
+  required Future<PokrovWindowsExitChoice?> Function() chooseExit,
+  required Future<void> Function(PokrovWindowsExitChoice) exit,
 }) async {
   if (!await isPreventClose()) {
     return;
@@ -121,11 +120,8 @@ Future<void> pokrovWindowsHandleClose({
     await hide();
     return;
   }
-  await pokrovWindowsExit(
-    markCleanExit: markCleanExit,
-    destroyTray: destroyTray,
-    destroyWindow: destroyWindow,
-  );
+  final choice = await chooseExit();
+  if (choice != null) await exit(choice);
 }
 
 /// Persist the local exit marker and dispose tray state before native teardown.
@@ -136,19 +132,17 @@ Future<void> pokrovWindowsExit({
   required Future<void> Function() destroyTray,
   required Future<void> Function() destroyWindow,
   Future<bool> Function()? disconnectForExit,
-  Future<void> Function()? showOnFailure,
+  Future<bool> Function()? retryOnFailure,
 }) async {
-  if (disconnectForExit != null) {
+  while (disconnectForExit != null) {
     var stopped = false;
     try {
       stopped = await disconnectForExit();
     } on Object {
       // A broken service channel gives no permission to tear down the UI.
     }
-    if (!stopped) {
-      await showOnFailure?.call();
-      return;
-    }
+    if (stopped) break;
+    if (await retryOnFailure?.call() != true) return;
   }
   try {
     await markCleanExit();
@@ -262,16 +256,32 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
     await _applyControllerState();
   }
 
-  Future<void> _exit({required bool disconnect}) async {
+  Future<void> _finishExit(PokrovWindowsExitChoice choice) => pokrovWindowsExit(
+    markCleanExit: _markCleanExit,
+    destroyTray: _destroyTray,
+    destroyWindow: windowManager.destroy,
+    disconnectForExit: choice == PokrovWindowsExitChoice.disconnect
+        ? () async => await _shellController?.disconnectForExit() ?? false : null,
+    retryOnFailure: () async {
+      await _showWindow();
+      return await _shellController?.chooseWindowsExit(retry: true) == PokrovWindowsExitChoice.disconnect;
+    },
+  );
+
+  Future<void> _exit([PokrovWindowsExitChoice? choice]) async {
     if (_exiting) return;
     _exiting = true;
     try {
-      await pokrovWindowsExit(
-        markCleanExit: _markCleanExit,
-        destroyTray: _destroyTray,
-        destroyWindow: windowManager.destroy,
-        disconnectForExit: disconnect ? () async => await _shellController?.disconnectForExit() ?? false : null,
-        showOnFailure: _showWindow,
+      if (choice != null) {
+        await _finishExit(choice);
+        return;
+      }
+      await pokrovWindowsHandleClose(
+        isPreventClose: windowManager.isPreventClose,
+        closeToTray: () async => (await readPokrovWindowsShellPreferences(HostPlatform.windows)).closeToTray,
+        hide: windowManager.hide,
+        chooseExit: () async => await _shellController?.chooseWindowsExit(),
+        exit: _finishExit,
       );
     } finally {
       _exiting = false;
@@ -297,25 +307,7 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
   }
 
   @override
-  void onWindowClose() {
-    if (_exiting) return;
-    _exiting = true;
-    unawaited(
-      pokrovWindowsHandleClose(
-        isPreventClose: windowManager.isPreventClose,
-        closeToTray: () async {
-          final preferences = await readPokrovWindowsShellPreferences(
-            HostPlatform.windows,
-          );
-          return preferences.closeToTray;
-        },
-        hide: windowManager.hide,
-        markCleanExit: _markCleanExit,
-        destroyTray: _destroyTray,
-        destroyWindow: windowManager.destroy,
-      ).whenComplete(() => _exiting = false),
-    );
-  }
+  void onWindowClose() => unawaited(_exit());
 
   @override
   void onTrayIconMouseDown() {
@@ -339,10 +331,10 @@ final class _PokrovWindowsTray with TrayListener, WindowListener {
         unawaited(_toggleConnection(menuItem));
         break;
       case 'exit_app':
-        unawaited(_exit(disconnect: false));
+        unawaited(_exit(PokrovWindowsExitChoice.keepVpn));
         break;
       case 'disconnect_and_exit':
-        unawaited(_exit(disconnect: true));
+        unawaited(_exit(PokrovWindowsExitChoice.disconnect));
         break;
     }
   }

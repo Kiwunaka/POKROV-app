@@ -3353,6 +3353,21 @@ void main() {
     expect(find.byKey(const ValueKey('locations-country-DE')), findsOneWidget);
     expect(find.text('Нет связи'), findsNothing);
 
+    tester.view.physicalSize = const Size(700, 640);
+    final close = controller.chooseWindowsExit();
+    await tester.pumpAndSettle();
+    expect(find.text('Закрыть приложение, оставив VPN'), findsOneWidget);
+    await tester.tap(find.text('Отключить VPN и выйти'));
+    await tester.pumpAndSettle();
+    expect(await close, PokrovWindowsExitChoice.disconnect);
+    final retry = controller.chooseWindowsExit(retry: true);
+    await tester.pumpAndSettle();
+    expect(find.text('Повторить проверку'), findsOneWidget);
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    expect(await retry, isNull);
+    expect(controller.isConnected, isTrue);
+
     // The full picker hides the scrolled home list. Its offset must not become
     // the expansion state of the support code when a switch fails.
     tester.view.physicalSize = const Size(720, 560);

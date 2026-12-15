@@ -361,10 +361,20 @@ typedef PokrovWindowsShellPreferencesUpdater
 /// Host-facing control used by desktop tray integrations. It deliberately
 /// delegates to the same shell action as the main button, so staging,
 /// permission checks, trusted Wi-Fi and error handling cannot diverge.
+enum PokrovWindowsExitChoice { keepVpn, disconnect }
+
 class PokrovShellController extends ChangeNotifier {
   Future<void> Function()? _toggle;
   Future<void> Function()? _disconnect;
   Future<bool> Function()? _disconnectForExit;
+  Future<PokrovWindowsExitChoice?> Function(bool)? _chooseExit;
+
+  Future<PokrovWindowsExitChoice?> chooseWindowsExit({bool retry = false}) async {
+    final choose = _chooseExit;
+    if (choose == null) return retry ? null : PokrovWindowsExitChoice.keepVpn;
+    final choice = await choose(retry);
+    return identical(choose, _chooseExit) ? choice : null;
+  }
   bool Function()? _isConnected;
   bool Function()? _retainsProtection;
   bool Function()? _isBusy;
@@ -426,6 +436,7 @@ class PokrovShellController extends ChangeNotifier {
     required Future<void> Function() toggle,
     required Future<void> Function() disconnect,
     required Future<bool> Function() disconnectForExit,
+    required Future<PokrovWindowsExitChoice?> Function(bool) chooseExit,
     required bool Function() isConnected,
     required bool Function() retainsProtection,
     required bool Function() isBusy,
@@ -434,6 +445,7 @@ class PokrovShellController extends ChangeNotifier {
     _toggle = toggle;
     _disconnect = disconnect;
     _disconnectForExit = disconnectForExit;
+    _chooseExit = chooseExit;
     _isConnected = isConnected;
     _retainsProtection = retainsProtection;
     _isBusy = isBusy;
@@ -445,6 +457,7 @@ class PokrovShellController extends ChangeNotifier {
     _toggle = null;
     _disconnect = null;
     _disconnectForExit = null;
+    _chooseExit = null;
     _isConnected = null;
     _retainsProtection = null;
     _isBusy = null;
