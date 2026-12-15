@@ -355,7 +355,7 @@ int main() {
     return RuntimeControlReceipt(Command::kAcknowledgeSmartAccessRestrictions,
                                  status, response, 0, &request_wait_ms);
   };
-  const auto refused = ack(Status::kNotReady, "smart_access_restriction_ack_unconfirmed");
+  const auto refused_ack = ack(Status::kNotReady, "smart_access_restriction_ack_unconfirmed");
   const auto malformed = ack(Status::kOk, "unexpected response");
   const auto unknown = ack(Status::kNotReady, "unrecognized service detail");
   auto busy_snapshot = snapshot(digest);
@@ -374,7 +374,7 @@ int main() {
       std::to_wstring(::GetCurrentProcessId()), Command::kAcknowledgeSmartAccessRestrictions, digest);
   expect(!absent.command_accepted && absent.failure == "service_unavailable",
          "a missing service looked like a rejected journal acknowledgement");
-  expect(!refused.command_accepted && refused.failure == "smart_access_restriction_ack_unconfirmed",
+  expect(!refused_ack.command_accepted && refused_ack.failure == "smart_access_restriction_ack_unconfirmed",
          "a refused journal acknowledgement lost the service cause");
   expect(!malformed.command_accepted && malformed.failure == "protocol_incompatible",
          "an invalid acknowledgement receipt looked like a service refusal");
