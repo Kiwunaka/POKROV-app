@@ -39,7 +39,6 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_secure_storage_platform_interface: ^2.0.1
-  path_provider_platform_interface: ^2.1.2
 
 flutter:
   uses-material-design: true

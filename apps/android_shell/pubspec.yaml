@@ -14,10 +14,6 @@ dependencies:
     path: ../../packages/app_shell
   pokrov_core_domain:
     path: ../../packages/core_domain
-  pokrov_platform_contracts:
-    path: ../../packages/platform_contracts
-  pokrov_support_context:
-    path: ../../packages/support_context
 
 flutter:
   uses-material-design: true
