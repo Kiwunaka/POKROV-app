@@ -11327,10 +11327,18 @@ class AppFirstRuntimeBootstrapper
               attempt >= attemptLimit - 1) {
             throw failure;
           }
+          var delay = _retryDelayForAttempt(attempt);
+          if (initialTrial && responseCode == 'trial_busy') {
+            final seconds = int.tryParse(response.headers.value(HttpHeaders.retryAfterHeader) ?? '');
+            if (seconds != null && seconds > 0) {
+              if (seconds > requestTimeout.inSeconds) throw failure;
+              delay = Duration(seconds: seconds);
+            }
+          }
           lastFailure = failure;
           startup?.retry(failure);
           onProgress?.call('http_retry', null);
-          await (waitForRetry ?? _delayScheduler)(_retryDelayForAttempt(attempt));
+          await (waitForRetry ?? _delayScheduler)(delay);
           continue;
         }
 

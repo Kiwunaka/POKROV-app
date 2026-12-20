@@ -38,6 +38,7 @@ class _Fixture {
   int starts = 0;
   String? firstProof;
   bool interruptedTrial = false;
+  bool busyTrial = false;
   bool requireRecovery = false;
   bool proofOutsideTrial = false;
   bool proofReused = false;
@@ -128,6 +129,14 @@ class _Fixture {
       starts += 1;
       proofReused = firstProof != null && firstProof == proof;
       firstProof ??= proof;
+      if (busyTrial && starts == 1) {
+        request.response.statusCode = HttpStatus.serviceUnavailable;
+        request.response.headers.set('X-POKROV-Error', 'trial_busy');
+        request.response.headers.set(HttpHeaders.retryAfterHeader, '2');
+        request.response.write('{}');
+        await request.response.close();
+        return;
+      }
       if (interruptedTrial && starts == 1) {
         final socket = await request.response.detachSocket(writeHeaders: false);
         await socket.close();
@@ -547,6 +556,26 @@ void main() {
     expect((await f.fetch()).lane, 'paid');
     await f.expectState('A', 'trial-access');
     expect(f.starts, 1);
+  });
+
+  test('a busy trial waits for the server delay and reuses the original proof', () async {
+    final f = await _Fixture.create();
+    f.busyTrial = true;
+    f.release.complete();
+    final delays = <Duration>[];
+    final runtime = AppFirstRuntimeBootstrapper(
+      apiBaseUrl: 'http://127.0.0.1:${f.server.port}/',
+      supportDirectoryResolver: () async => f.directory,
+      sessionSecretStore: f.secrets,
+      deviceNameResolver: (_) async => 'PC',
+      delayScheduler: (delay) async => delays.add(delay),
+    );
+    final info = await runtime.fetchClientSubscription(hostPlatform: HostPlatform.windows);
+    expect(info.lane, 'paid');
+    expect(delays, [const Duration(seconds: 2)]);
+    expect(f.starts, 2);
+    expect(f.proofReused, isTrue);
+    expect(f.proofOutsideTrial, isFalse);
   });
 
   test('an interrupted first start retries the same attempt once', () async {
