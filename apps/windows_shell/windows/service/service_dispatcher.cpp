@@ -314,12 +314,15 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
     return interrupted() == OperationInterruption::kNone && candidate_current_(network->network.revision);
   };
   auto& rows = session.profiles.routes;
+  std::string failed_digest;
   const auto try_routes = [&](std::vector<RecoveryProfile>& choices) -> std::optional<bool> {
     if (!valid(session.owner_until)) return std::nullopt;
     for (auto it = choices.begin(); it != choices.end(); ++it) {
       const auto& route = *it;
       const auto digest = ProfileDigest(route.body);
-      if (digest.empty() || (!session.retry && digest == session.profiles.digest) ||
+      // An immediate API refresh can repeat the failed handoff. Retry that
+      // exact profile only on the next health cycle, even if its rank changed.
+      if (digest.empty() || digest == failed_digest || (!session.retry && digest == session.profiles.digest) ||
           !valid(route.until_ms)) continue;
       const CheckInterruption check = [&] {
         if (!current()) return OperationInterruption::kCancelled;
@@ -352,7 +355,10 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
       }
       session.retry = !runtime_->CanRecheckEgress() &&
           (runtime_->TransitionGuardArmed() || runtime_->ReleasedForRecovery());
-      if (session.retry) std::rotate(choices.begin(), it + 1, choices.end());
+      if (session.retry) {
+        failed_digest = digest;
+        std::rotate(choices.begin(), it + 1, choices.end());
+      }
       return false;
     }
     return std::nullopt;
