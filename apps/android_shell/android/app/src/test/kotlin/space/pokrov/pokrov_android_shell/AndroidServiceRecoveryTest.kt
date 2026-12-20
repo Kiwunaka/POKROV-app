@@ -38,6 +38,28 @@ class AndroidServiceRecoveryTest {
     }
 
     @Test
+    fun failedCoreReloadAdvancesThroughRefreshedRoutesWhileApiIsUnavailable() {
+        val owner = route('a').profile.configDigest
+        val fresh = listOf(route('b'), route('c'), route('d'))
+        pool.install(route('a'), emptyList())
+        assertTrue(pool.attach(owner, recoveryGrant(90_000)))
+        val first = checkNotNull(pool.begin(owner, 1))
+        assertEquals(fresh, pool.refreshed(first, AndroidRecoveryAccess.Result.Fresh(fresh)))
+        pool.finish(first, fresh.first().profile.configDigest)
+        // A successful network probe can still be followed by a failed Core reload.
+        for (index in fresh.indices) {
+            val failed = fresh[index].profile.configDigest
+            val retry = checkNotNull(pool.begin(failed, 1, includeOwner = true))
+            val next = fresh[(index + 1) % fresh.size]
+            assertFalse(pool.mayFetch(retry))
+            assertSame(next, retry.routes.first())
+            assertSame(fresh[index], retry.routes.last())
+            assertTrue(pool.owns(retry, next, failed, 1))
+            pool.finish(retry, next.profile.configDigest)
+        }
+    }
+
+    @Test
     fun onlyFreshAuthorizationCanReplaceAnExpiredSingleRoute() {
         val primary = route('a', until = 110)
         val owner = primary.profile.configDigest

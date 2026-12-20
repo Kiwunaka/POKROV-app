@@ -73,7 +73,12 @@ internal class AndroidServiceRecovery(
         if (attempt != null) return null
         val primary = routes.firstOrNull { it.profile.configDigest == owner }
             ?: template?.takeIf { it.profile.configDigest == owner } ?: return null
-        val cached = routes.filter {
+        // A route may pass its isolated probe but fail to start Core. On a
+        // retained-tunnel retry, try the next route before retrying that owner.
+        val failed = if (includeOwner) routes.indexOf(primary) else -1
+        val ordered = if (failed in 0 until routes.lastIndex)
+            routes.drop(failed + 1) + routes.take(failed + 1) else routes
+        val cached = ordered.filter {
             (includeOwner || it !== primary) && (primary === template || valid(primary.untilMillis)) && valid(it.untilMillis)
         }
         val grant = access?.takeIf { valid(it.until) }

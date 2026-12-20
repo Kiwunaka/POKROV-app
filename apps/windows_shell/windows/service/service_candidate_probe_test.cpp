@@ -337,6 +337,15 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
          "different profile owned recovery");
   std::atomic<int> reads{0};
   std::string expected = ProfileDigest(retry || direct ? primary : reserve);
+  std::string second;
+  auto reply = fresh_response;
+  if (scenario == RecoveryCase::Refresh) {
+    reply.insert(reply.find(']'), R"(,{"candidate_ref":"b","node_code":"de-b","country_code":"DE",
+        "protocol":"vless","transport":"tcp","protection":"tls"})");
+    reply.insert(reply.rfind(']'), R"(,{"candidate_ref":"b","config_format":"singbox-json",
+        "config_payload":{"route":{"final":"standby"},"outbounds":[{"type":"vless","tag":"standby",
+        "server":"192.0.2.2","server_port":8443,"tls":{"enabled":true}}]}})");
+  }
   if (refresh) {
     auto grant = RecoveryGrant(ProfileDigest(primary)) + (reboot ? "\nes" : review ? "\nde" : "");
     if (reboot) grant.replace(grant.find("\nDE\n"), 4, scenario == RecoveryCase::Withdrawn ? "\n\n" : "\nES\n");
@@ -346,8 +355,9 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
       auto ordinary = *access;
       ordinary.review_source.clear();
       if (reboot) ordinary.country = "DE";
-      auto update = ReadRecoveryUpdate(ordinary, original_exit, fresh_response, 1);
+      auto update = ReadRecoveryUpdate(ordinary, original_exit, reply, 1);
       if (!update.routes.empty()) expected = ProfileDigest("0\n" + update.routes.front().body);
+      if (update.routes.size() == 2) second = ProfileDigest("0\n" + update.routes.back().body);
     }
     RuntimeDispatcherRetryTestAccess::SetFetch(dispatcher,
         [&](const RecoveryAccess& request, bool backup, const std::string& binding, const CheckInterruption&) {
@@ -364,7 +374,7 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
           }
           if (binding != "physical-fixture") return RecoveryResponse{};
           if (scenario == RecoveryCase::Revoke) return RecoveryResponse{401, 0, true, {}};
-          return backup ? RecoveryResponse{200, 0, false, fresh_response} : RecoveryResponse{};
+          return backup && reads == 2 ? RecoveryResponse{200, 0, false, reply} : RecoveryResponse{};
         });
     Expect(call(Command::kConfigureRecoveryProfiles, ProfileDigest(primary) + row(primary, "1")).status == Status::kOk &&
            call(Command::kConfigureRecoveryAccess, RecoveryGrant(ProfileDigest(reserve))).status != Status::kOk &&
@@ -437,6 +447,19 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     Expect(observed->starts == (retry ? 3 : 2) && observed->stops == (retry ? 2 : 1) &&
            observed->invalid == 0,
            "unexpected profile, binding or duplicate replacement");
+    if (scenario == RecoveryCase::Refresh) {
+      observed->release = false;
+      health->mode = 2;
+      Expect(wait_for([&] { return observed->active == 1; }), "second outage did not trigger a probe");
+      health->mode = 0;
+      observed->release = true;
+      Expect(!second.empty() && wait_for([&] {
+        const auto body = call(Command::kStatus).body;
+        return body.find("effective_profile_digest=" + second) != std::string::npos &&
+               body.find("core_egress_validated=1") != std::string::npos;
+      }) && reads == 2 && observed->starts == 3 && observed->stops == 2 && observed->invalid == 0,
+             "second outage failed to use the cached reserve without API");
+    }
     if (reboot) Expect(reads == 2 && call(Command::kStatus).body.find(";temporary_country=DE") != std::string::npos,
                        "verified reboot did not report the temporary country");
     Expect(call(Command::kDisconnect).status == Status::kOk, "could not disconnect reserve");
