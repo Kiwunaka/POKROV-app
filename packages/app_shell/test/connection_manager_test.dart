@@ -10185,7 +10185,7 @@ void main() {
     expect(manager.status.dns.ready, isTrue);
     expect(manager.status.egress.validated, isTrue);
     expect(managedProfileRequests, 2);
-    expect(preparationWaits, [const Duration(seconds: 2)]);
+    expect(preparationWaits, [const Duration(seconds: 1)]);
     expect(catalogRequests, greaterThan(0));
     expect(runtime.probedProtocols, ['vless']);
     final staged = runtime.stagedPayloads.single;

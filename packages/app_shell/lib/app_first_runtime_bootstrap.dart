@@ -8302,7 +8302,8 @@ class AppFirstRuntimeBootstrapper
         );
       }
       final retrySeconds = response['retry_after_seconds'];
-      final seconds = retrySeconds is int ? retrySeconds.clamp(1, 5) : 2;
+      final defaultWait = onlyLocalWarp && attempt == 0 ? 1 : 2;
+      final seconds = retrySeconds is int ? retrySeconds.clamp(1, 5) : defaultWait;
       await (waitForRetry ?? _delayScheduler)(Duration(seconds: seconds));
     }
     onMaterialize?.call();
@@ -10197,12 +10198,8 @@ class AppFirstRuntimeBootstrapper
   }
 
   List<String> _allExceptRuRuleSetUrlsForTag(String tag) {
-    final override =
-        _allExceptRuRuleSetUrlsResolver?.call(tag) ?? const <String>[];
-    if (override.isNotEmpty) {
-      return override;
-    }
-    return _defaultAllExceptRuRuleSetUrlsByTag[tag] ?? const <String>[];
+    return _allExceptRuRuleSetUrlsResolver?.call(tag) ??
+        _defaultAllExceptRuRuleSetUrlsByTag[tag] ?? const <String>[];
   }
 
   Future<_ClientRuleSetDefinition?> _resolveCachedRuleSetDefinition({

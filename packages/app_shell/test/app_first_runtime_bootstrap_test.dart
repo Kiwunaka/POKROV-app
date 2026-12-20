@@ -630,6 +630,7 @@ void main() {
       }
     }());
     final bootstrapper = AppFirstRuntimeBootstrapper(apiBaseUrl: 'http://127.0.0.1:${server.port}/',
+      allExceptRuRuleSetUrlsResolver: (_) => const [],
       supportDirectoryResolver: () async => directory, sessionSecretStore: MemoryAppFirstSessionSecretStore());
     final payload = await bootstrapper.resolveManagedProfile(hostPlatform: HostPlatform.android,
       routeMode: RouteMode.allExceptRu);
@@ -2228,6 +2229,7 @@ void main() {
     var awgAcknowledged = false;
     final autoProbes = <String?>[];
     var firstPulls = 0;
+    const pendingCount = 19;
     var pendingPulls = 0;
     var failReserve = false;
     var repeatSingle = false;
@@ -2268,7 +2270,11 @@ void main() {
           autoProbes.add(request.headers.value('X-POKROV-Auto-Probe'));
           final initial = request.headers.value('X-POKROV-First-Connect') == '1';
           if (initial && pendingPulls > 0) {
-            pendingPulls--;
+            if (pendingPulls-- == pendingCount) {
+              request.response.write('{"transport_catalog":{"candidates":[{"candidate_ref":"warp:warp_free:warp_direct"}]}}');
+              await request.response.close();
+              continue;
+            }
             request.response.statusCode = HttpStatus.accepted;
             request.response.write('{"status":"access_preparing","retry_after_seconds":2}');
             await request.response.close();
@@ -2420,14 +2426,17 @@ void main() {
     repeatSingle = false;
 
     // Repeated pending responses keep one activation alive past the old 16-pull cap.
-    pendingPulls = 19;
+    pendingPulls = pendingCount;
     final waits = <bool>[];
-    final retrying = create(delay: (duration) async => expect(duration, const Duration(seconds: 2)));
+    final delays = <Duration>[];
+    final retrying = create(delay: (duration) async => delays.add(duration));
     final ready = await retrying.resolveManagedProfile(hostPlatform: inputs.hostPlatform,
       routeMode: inputs.routeMode, runtimeFeatures: features, timeout: const Duration(seconds: 40),
       selectCandidate: false, cacheResult: false, onFirstConnect: (value) => timing = value,
-      onAccessWaiting: waits.add);
-    expect(waits.where((waiting) => waiting), hasLength(19));
+      waitForVpnNode: true, onAccessWaiting: waits.add);
+    expect(delays.first, const Duration(seconds: 1));
+    expect(delays.skip(1), everyElement(const Duration(seconds: 2)));
+    expect(waits.where((waiting) => waiting), hasLength(pendingCount));
     expect(waits.last, isFalse);
     expect(ready.candidateMaterials, contains(otherNodeRef));
 
