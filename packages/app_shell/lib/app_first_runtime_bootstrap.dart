@@ -4202,7 +4202,7 @@ class AppFirstRuntimeBootstrapper
           } on BootstrapFailure catch (failure) {
             if (onAccessWaiting == null || failure.operation != 'POST /api/client/session/start-trial' ||
                 failure.statusCode != HttpStatus.serviceUnavailable ||
-                failure.code != 'database_writer_unavailable') rethrow;
+                !const {'database_writer_unavailable', 'api_pool_unavailable'}.contains(failure.code)) rethrow;
             activationPending();
             await waitForRetry(const Duration(seconds: 2));
             final current = await requests.wait(_loadState(hostPlatform));

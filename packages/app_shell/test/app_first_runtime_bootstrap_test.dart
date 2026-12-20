@@ -3158,7 +3158,8 @@ void main() {
           activationProofs.add(request.headers.value('X-POKROV-Bootstrap-Proof'));
           if (activationProofs.length <= 4) {
             request.response.statusCode = HttpStatus.serviceUnavailable;
-            request.response.headers.set('X-POKROV-Error', 'database_writer_unavailable');
+            request.response.headers.set('X-POKROV-Error',
+              activationProofs.length <= 2 ? 'database_writer_unavailable' : 'api_pool_unavailable');
             request.response.write('{}');
             await request.response.close();
             continue;
