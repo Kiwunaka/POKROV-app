@@ -391,12 +391,17 @@ bool ReadExitGraph(IJsonObject* config, ExitGraph* graph, bool failed_owner = fa
       const auto members = Strings(Array(group.Get(), L"outbounds").Get());
       if (!preferred || preferred->size() != 1 || !members) return false;
       const std::set<std::string> paths(members->begin(), members->end());
-      const auto direct = Tagged(rows, preferred->front());
-      if (paths.size() < 2 || !paths.count(preferred->front()) || !direct ||
-          !ProtectedPeer(direct.Get()) || HasField(direct.Get(), L"detour")) return false;
+      if (paths.size() < 2 || !paths.count(preferred->front())) return false;
+      const auto direct_key = std::find_if(paths.begin(), paths.end(), [&](const auto& key) {
+        const auto row = Tagged(rows, key);
+        return row && !HasField(row.Get(), L"detour");
+      });
+      if (direct_key == paths.end()) return false;
+      const auto direct = Tagged(rows, *direct_key);
+      if (!ProtectedPeer(direct.Get())) return false;
       auto remove = paths;
       for (const auto& key : paths) {
-        if (key == preferred->front()) continue;
+        if (key == *direct_key) continue;
         const auto path = Tagged(rows, key);
         if (!path || !ProtectedPeer(path.Get()) || !SameVlessExit(direct.Get(), path.Get())) return false;
         const auto hop = String(path.Get(), L"detour");

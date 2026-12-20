@@ -96,6 +96,11 @@ class AndroidRecoveryAccessTest {
         val single = JSONObject(recovered.config).getJSONArray("outbounds")
         assertEquals(1, single.length())
         assertEquals("chosen", single.getJSONObject(0).getString("tag"))
+        val priority = rows.getJSONObject(rows.length() - 1).getJSONArray("preferred_outbounds")
+        priority.put(0, "missing")
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
+        priority.put(0, "exit")
+        assertEquals(recovered.config, (refresh() as AndroidRecoveryAccess.Result.Fresh).routes.single().config)
         rule.put("outbound", "exit")
         assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
     }

@@ -176,6 +176,12 @@ void TestRecoveryResponse() {
   Expect(recovered.routes.size() == 1 && recovered.routes.front().body.find("chosen") != std::string::npos &&
          recovered.routes.front().body.find("urltest") == std::string::npos,
          "failed single-exit Auto group could not be replaced");
+  mixed.replace(mixed.find("unused", mixed.find("preferred_outbounds")), 6, "missing");
+  Expect(ReadRecoveryUpdate(grant, mixed, fresh_response, 1).routes.empty(), "unknown preferred route accepted");
+  mixed.replace(mixed.rfind("missing"), 7, "exit");
+  const auto via_bridge = ReadRecoveryUpdate(grant, mixed, fresh_response, 1);
+  Expect(via_bridge.routes.size() == 1 && via_bridge.routes.front().body == recovered.routes.front().body,
+         "failed bridge-first group could not be replaced");
   mixed.replace(mixed.find("fixture"), 7, "another");
   Expect(ReadRecoveryUpdate(grant, mixed, fresh_response, 1).routes.empty(), "mixed exits were treated as one");
   grant.review_source = "de";

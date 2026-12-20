@@ -250,12 +250,12 @@ internal class AndroidRecoveryAccess private constructor(
             require(choices.getString(0) == auto.getString("tag") && (0 until choices.length()).all {
                 original.getValue(choices.getString(it)).optString("type") == "urltest"
             })
-            val direct = original.getValue(preferred.getString(0))
-            requireVpn(direct)
-            require(direct.getString("type") == "vless" && !direct.has("detour") && direct.getString("uuid").isNotBlank())
             val members = auto.getJSONArray("outbounds")
             val paths = (0 until members.length()).map { members.getString(it) }.toSet()
-            require(paths.size > 1 && direct.getString("tag") in paths)
+            require(paths.size > 1 && preferred.getString(0) in paths)
+            val direct = original.getValue(paths.single { !original.getValue(it).has("detour") })
+            requireVpn(direct)
+            require(direct.getString("type") == "vless" && direct.getString("uuid").isNotBlank())
             val remove = paths.toMutableSet()
             for (key in paths) {
                 val path = original.getValue(key)
