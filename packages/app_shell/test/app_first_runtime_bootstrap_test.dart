@@ -3148,6 +3148,7 @@ void main() {
     var denied = true;
     var waits = 0;
     var starts = 0;
+    final proofs = <String?>[];
     for (final host in [primary, reserve]) {
       host.listen((request) async {
         await request.drain<void>();
@@ -3155,7 +3156,7 @@ void main() {
         if (request.uri.path == '/api/health') {
           if (host == primary && denied) {
             response.statusCode = HttpStatus.forbidden;
-          } else if (host == primary || waits == 0) {
+          } else if (waits == 0) {
             response.statusCode = HttpStatus.serviceUnavailable;
             response.headers.set('X-POKROV-Error', 'api_pool_unavailable');
           } else {
@@ -3163,9 +3164,16 @@ void main() {
             response.write('{"status":"ok"}');
           }
         } else {
-          expect(host, reserve);
           expect(request.uri.path, '/api/client/session/start-trial');
-          starts++;
+          proofs.add(request.headers.value('X-POKROV-Bootstrap-Proof'));
+          // The cached primary still answers health checks after losing its writer.
+          if (host == primary && proofs.length == 1) {
+            response.statusCode = HttpStatus.serviceUnavailable;
+            response.headers.set('X-POKROV-Error', 'database_writer_unavailable');
+            await response.close();
+            return;
+          }
+          if (host == reserve) starts++;
           response.statusCode = HttpStatus.conflict;
           response.headers.set('X-POKROV-Auth-Error', 'device_recovery_required');
         }
@@ -3187,7 +3195,10 @@ void main() {
     expect(waits, 0);
     denied = false;
     await expectLater(connect(), throwsA(isA<BootstrapFailure>().having((e) => e.code, 'recovery', 'device_recovery_required')));
-    expect(waits, 1);
+    expect(waits, 2);
+    expect(proofs, hasLength(2));
+    expect(proofs.first, isNotEmpty);
+    expect(proofs.last == proofs.first, isTrue);
     expect(starts, 1);
   });
 

@@ -3428,7 +3428,7 @@ class AppFirstRuntimeBootstrapper
   final String apiBaseUrl;
   final ({String boardUrl, String publicKey}) _mtsApiBootstrap;
   final String _managedCatalogClientRelease;
-  final List<String> _apiBaseUrls;
+  List<String> _apiBaseUrls;
   final Future<Directory> Function() _supportDirectoryResolver;
   final HttpClient Function() _httpClientFactory;
   final Future<void> Function(Duration delay) _delayScheduler;
@@ -11354,6 +11354,10 @@ class AppFirstRuntimeBootstrapper
             _ => null,
           };
           final responseCode = _platformErrorCode(response, body: text, legacyDetailCode: smartAccessDenial?.code);
+          if (response.statusCode == HttpStatus.serviceUnavailable &&
+              const {'database_writer_unavailable', 'api_pool_unavailable'}.contains(responseCode)) {
+            _invalidateApiBaseUrl(requestUri);
+          }
           final reason = PortalFailureReason.fromCode(responseCode);
           final accessDenialMessage = switch ((response.statusCode, method, requestUri.path)) {
             (HttpStatus.forbidden, 'GET', '/api/client/profile/managed') =>
@@ -11653,6 +11657,9 @@ class AppFirstRuntimeBootstrapper
         activeUri.host == requestUri.host &&
         activeUri.port == requestUri.port) {
       _activeApiBaseUrl = null;
+      // Health can stay green while this origin cannot serve a real request.
+      // Replace the list so concurrent discovery keeps its own iteration order.
+      _apiBaseUrls = [for (final url in _apiBaseUrls) if (url != active) url, active];
     }
   }
 
