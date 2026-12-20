@@ -6553,7 +6553,7 @@ void main() {
     expect(runtime.activeProbes, isEmpty);
   });
 
-  Future<void> checkUsAuto({bool bridgeDown = false, bool overloaded = false}) async {
+  Future<void> checkUsAuto({HostPlatform os = HostPlatform.windows, bool bridgeDown = false, bool overloaded = false}) async {
     final originalHttpOverrides = HttpOverrides.current;
     HttpOverrides.global = null;
     addTearDown(() => HttpOverrides.global = originalHttpOverrides);
@@ -6576,6 +6576,7 @@ void main() {
     final queries = <Map<String, String>>[];
     Map<String, Object?> leaf(String tag, {String? detour}) => {
       'type': 'vless', 'tag': tag, 'server': 'us.example.invalid', 'server_port': 443,
+      'packet_encoding': 'xudp',
       'uuid': '11111111-1111-4111-8111-111111111111',
       if (detour != null) 'detour': detour,
       'tls': {'enabled': true, 'server_name': 'fixture.invalid',
@@ -6587,6 +6588,7 @@ void main() {
         if (selectedTag == baseTag) ...[
           {'type': 'selector', 'tag': 'proxy', 'outbounds': ['auto'], 'default': 'auto'},
           {'type': 'urltest', 'tag': 'auto', 'outbounds': [baseTag, bridgeTag],
+            'url': 'https://api.pokrov.space/api/public/authenticated-egress-probe', 'interval': '1m',
             'preferred_outbounds': [baseTag], 'interrupt_exist_connections': false},
         ] else
           {'type': 'selector', 'tag': 'proxy', 'outbounds': [selectedTag], 'default': selectedTag},
@@ -6602,7 +6604,7 @@ void main() {
       'protocol': 'vless', 'transport': 'tcp', 'protection': 'reality', 'priority': priority,
       'parameters': {'network': 'tcp', 'flow': '', if (bridge != null) 'bridge_id': bridge},
       'requirements': {'minimum_client_release': bridge == null ? '1.2.0' : '1.5.0+4116',
-        'minimum_core_release': null, 'platforms': ['windows'],
+        'minimum_core_release': null, 'platforms': [os.name],
         'required_features': ['singbox_vless_v1', 'singbox_tls_v1', 'singbox_utls_v1', 'singbox_reality_v1']},
     };
     unawaited(() async {
@@ -6641,7 +6643,7 @@ void main() {
       managedCatalogClientRelease: clientRelease,
       supportDirectoryResolver: () async => directory, maxRequestAttempts: 1,
       allExceptRuRuleSetUrlsResolver: (_) => const []);
-    final runtime = _Runtime(hostPlatform: HostPlatform.windows)
+    final runtime = _Runtime(hostPlatform: os)
       ..supportsCandidates = true
       ..coreVersion = coreRelease
       ..candidateFeatures = const {RuntimeTransportFeature.vless, RuntimeTransportFeature.tls,
@@ -6665,7 +6667,7 @@ void main() {
     await connecting;
     expect(runtime.probedPayloads.map((payload) => payload.materialCandidate?.candidateRef),
         [if (!overloaded) bridgeRef, if (bridgeDown || overloaded) directRef]);
-    expect(runtime.probeTimeouts.first, const Duration(seconds: 8));
+    expect(runtime.probeTimeouts.first, Duration(seconds: os == HostPlatform.android ? 12 : 8));
     expect(manager.status.phase, ConnectionPhase.connected);
     final staged = runtime.stagedPayloads.single;
     expect(staged.materialCandidate?.candidateRef, bridgeDown || overloaded ? directRef : bridgeRef);
@@ -6689,10 +6691,37 @@ void main() {
     expect(queries.first['client_release'], clientRelease);
     expect(queries.first['core_release'], coreRelease);
     expect(runtime.activeProbes, isEmpty);
+    if (bridgeDown || overloaded) {
+      final inputs = ManagedProfileCacheInputs(hostPlatform: os,
+          preferredCountryCode: 'US', routeMode: RouteMode.fullTunnel);
+      await bootstrapper.markManagedProfileProven(inputs, staged.cacheEntryId);
+      final restarted = AppFirstRuntimeBootstrapper(apiBaseUrl: 'http://127.0.0.1:1',
+          managedCatalogClientRelease: clientRelease, supportDirectoryResolver: () async => directory);
+      final offline = _Runtime(hostPlatform: os)
+        ..supportsCandidates = true
+        ..coreVersion = coreRelease
+        ..candidateFeatures = runtime.candidateFeatures;
+      final next = _manager(offline, restarted,
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+      addTearDown(next.dispose);
+      next.restoreConnectionPreferences(experience.saved, const {});
+      await next.connect();
+      expect(next.status.phase, ConnectionPhase.connected, reason: next.headline);
+      expect(offline.probedPayloads, isEmpty);
+      final resumed = offline.stagedPayloads.single;
+      expect(resumed.resumeProven, isTrue);
+      expect(resumed.materialCandidate?.candidateRef, directRef);
+      expect(resumed.candidateMaterials, isEmpty);
+      final paths = jsonDecode(resumed.configPayload)['outbounds'] as List;
+      expect(paths.singleWhere((row) => row['tag'] == 'auto')['preferred_outbounds'],
+          [overloaded ? baseTag : bridgeTag]);
+    }
   }
 
   test('US country Auto proves the exact admitted bridge before trying direct', () => checkUsAuto());
   test('US country Auto proves direct on bridge failure and permits its return', () => checkUsAuto(bridgeDown: true));
+  test('US country Auto proves direct and restores bridge priority from the Android cache',
+      () => checkUsAuto(os: HostPlatform.android, bridgeDown: true));
   test('US country Auto proves direct and keeps priority over a loaded bridge', () => checkUsAuto(overloaded: true));
 
   test('first connection remembers the observed AS for a desktop uplink', () async {

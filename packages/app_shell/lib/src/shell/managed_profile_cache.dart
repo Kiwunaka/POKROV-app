@@ -228,6 +228,7 @@ class ManagedProfileCache {
     required String binding,
     required Set<String> selectedCandidateRefs,
     bool preferProven = false,
+    bool includeResumeBridges = false,
     bool requireFresh = false,
     String whitelist = '',
     String? legacyBinding,
@@ -238,11 +239,32 @@ class ManagedProfileCache {
       final legacy = slot.isEmpty && legacyBinding != null;
       final value = legacy ? root : slot;
       final profiles = <String, Map<String, dynamic>>{};
-      for (final ref in selectedCandidateRefs) {
+      Future<void> readEntry(String ref) async {
         final result = await _readLoadedResult(value, binding: legacy ? legacyBinding : binding,
             preferProven: preferProven, requireFresh: requireFresh, selectedCandidateRef: ref,
             saveObservation: () => _writeProfileSlot(platform, root, legacy ? '' : whitelist, value));
         if (result.payload case final payload?) profiles[ref] = payload;
+      }
+      for (final ref in selectedCandidateRefs) {
+        await readEntry(ref);
+      }
+      // Reuse the same decrypted snapshot. Each bridge still needs its own
+      // binding, catalog and access checks before a proven direct start.
+      final primary = profiles[''];
+      if (primary case {'resume_proven': true, 'transport_catalog': {'candidates': List candidates}}
+          when includeResumeBridges) {
+        final rows = candidates.whereType<Map>();
+        final selected = rows.where((row) => row['candidate_ref'] == _candidateRef(primary)).firstOrNull;
+        if (selected case {'protocol': 'vless', 'priority': int priority, 'parameters': Map params}
+            when params['bridge_id'] == null && selected['warp_mode'] == null) {
+          for (final row in rows) {
+            if (row case {'candidate_ref': String ref, 'parameters': {'bridge_id': String _}, 'priority': int rank}
+                when rank < priority && row['node_code'] == selected['node_code'] &&
+                    row['profile_ref'] == selected['profile_ref']) {
+              await readEntry(ref);
+            }
+          }
+        }
       }
       return profiles;
     } on Object {

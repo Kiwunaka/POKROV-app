@@ -3682,7 +3682,15 @@ class AppFirstRuntimeBootstrapper
     final profiles = await _loadCachedManagedProfiles(inputs,
       candidateRefs: {ref}, preferProven: preferProven,
       runtimeFeatures: runtimeFeatures, coreRelease: coreRelease);
-    return profiles[ref];
+    final primary = profiles[ref];
+    if (primary == null || profiles.length == 1) return primary;
+    // The cached bridge only identifies an existing route. Do not expose it
+    // as a new bundled candidate to service-specific routing or probes.
+    final matched = inputs.withAutoBridgeReserve(primary.copyWith(candidateMaterials: {
+      for (final entry in profiles.entries)
+        if (entry.key != ref && !entry.value.outageProbeOnly) entry.key: entry.value,
+    }), coreRelease);
+    return primary.copyWith(configPayload: matched.configPayload);
   }
 
   @override
@@ -3714,6 +3722,8 @@ class AppFirstRuntimeBootstrapper
         whitelist: inputs.cacheSlot,
         legacyBinding: inputs.whitelist.isEmpty ? null : inputs.binding(state.accountId, state.installId),
         preferProven: preferProven,
+        includeResumeBridges: preferProven && inputs.preferredNodeCode.isEmpty &&
+            inputs.preferredCandidateRef.isEmpty && !inputs.temporary,
         selectedCandidateRefs: candidateRefs,
       );
       if (values.isEmpty) return const {};
