@@ -3354,7 +3354,7 @@ class ConnectionManager extends ChangeNotifier {
           inputs.preferredCountryCode.isEmpty && inputs.preferredCandidateRef.isEmpty,
       selectCandidate: select, selectedCandidateRef: candidateRef, cacheResult: cache,
       waitForVpnNode: initialProfilePreparation && candidateRef.isEmpty &&
-          inputs.routeMode == RouteMode.allExceptRu && _explicitWarpRuntimeConsent != true,
+          _explicitWarpRuntimeConsent != true,
     );
     if (_bootstrapper is AppFirstRuntimeBootstrapper) {
       invitation = await (_bootstrapper as AppFirstRuntimeBootstrapper).openOfflineInvitationProfile(inputs,

@@ -10188,7 +10188,7 @@ void main() {
     expect(manager.status.phase, ConnectionPhase.actionRequired);
   });
 
-  Future<void> checkRussiaDirectCatalogFailure(HostPlatform platform) async {
+  Future<void> checkFirstVpnProfile(HostPlatform platform, {RouteMode mode = RouteMode.allExceptRu}) async {
     final isWindows = platform == HostPlatform.windows;
     final originalHttpOverrides = HttpOverrides.current;
     HttpOverrides.global = null;
@@ -10288,7 +10288,7 @@ void main() {
             'config_payload': {
               'outbounds': [
                 {'type': 'selector', 'tag': 'proxy', 'outbounds': ['test-node'], 'default': 'test-node'},
-                {'type': 'vless', 'tag': 'test-node', 'server': 'vpn.example.invalid', 'server_port': 443,
+                {'type': 'vless', 'tag': 'test-node', 'server': isWindows ? '192.0.2.10' : 'vpn.example.invalid', 'server_port': 443,
                   'uuid': '11111111-1111-4111-8111-111111111111'},
               ],
               'route': {'final': 'proxy'},
@@ -10318,7 +10318,7 @@ void main() {
     final bootstrapper = AppFirstRuntimeBootstrapper(
       apiBaseUrl: 'http://127.0.0.1:${server.port}',
       supportDirectoryResolver: () async => directory,
-      routingCatalogStore: RoutingCatalogStore(enabled: true,
+      routingCatalogStore: RoutingCatalogStore(enabled: mode == RouteMode.allExceptRu,
         verifier: RoutingCatalogVerifier(publicKeysById: {'synthetic': base64Encode(List.filled(32, 1))},
           audience: 'production')),
       allExceptRuRuleSetUrlsResolver: (tag) => ['http://127.0.0.1:${server.port}/rule-sets/$tag.srs'],
@@ -10329,7 +10329,7 @@ void main() {
     final manager = _manager(runtime, bootstrapper,
         authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
     addTearDown(manager.dispose);
-    manager.selectRouteMode(RouteMode.allExceptRu);
+    manager.selectRouteMode(mode);
     final phases = <ConnectionPhase>[];
     manager.addListener(() => phases.add(manager.status.phase));
     await manager.connect();
@@ -10347,10 +10347,11 @@ void main() {
     expect(manager.status.egress.validated, isTrue);
     expect(managedProfileRequests, 2);
     expect(preparationWaits, [const Duration(seconds: 1)]);
-    expect(catalogRequests, greaterThan(0));
     expect(runtime.probedProtocols, ['vless']);
     final staged = runtime.stagedPayloads.single;
-    expect(staged.routeMode, RouteMode.allExceptRu);
+    expect(staged.routeMode, mode);
+    if (mode == RouteMode.fullTunnel) return;
+    expect(catalogRequests, greaterThan(0));
     final config = jsonDecode(staged.configPayload) as Map;
     final route = config['route'] as Map;
     final ruleSets = (route['rule_set'] as List).cast<Map>();
@@ -10403,9 +10404,13 @@ void main() {
   }
 
   test('Windows Russia Direct tolerates a broken optional catalog and retains RU rules',
-      () => checkRussiaDirectCatalogFailure(HostPlatform.windows));
+      () => checkFirstVpnProfile(HostPlatform.windows));
   test('Android Russia Direct tolerates a broken optional catalog and retains RU rules',
-      () => checkRussiaDirectCatalogFailure(HostPlatform.android));
+      () => checkFirstVpnProfile(HostPlatform.android));
+  for (final platform in [HostPlatform.windows, HostPlatform.android]) {
+    test('${platform.name} full tunnel waits for a VPN exit after a WARP-only response without consent',
+        () => checkFirstVpnProfile(platform, mode: RouteMode.fullTunnel));
+  }
 
   test('ordinary SmartDNS delivery reads signed resolver pins and scopes 403 denials', () async {
     final originalHttpOverrides = HttpOverrides.current;
