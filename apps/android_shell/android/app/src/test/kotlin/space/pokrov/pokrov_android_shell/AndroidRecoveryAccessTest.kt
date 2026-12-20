@@ -63,6 +63,33 @@ class AndroidRecoveryAccessTest {
         assertEquals(grant.until, route.untilMillis)
     }
 
+    @Test fun pinnedBridgeWithUnusedDirectCopyCanRecoverDirectly() {
+        val active = JSONObject(config)
+        val rows = active.getJSONArray("outbounds")
+        val exit = rows.getJSONObject(1).put("uuid", "fixture")
+        rows.put(JSONObject(exit.toString()).put("tag", "unused"))
+        rows.put(JSONObject(exit.toString()).put("tag", "hop").put("server", "bridge.invalid"))
+        exit.put("detour", "hop")
+        fun refresh() = grant.decode(reply(), AndroidRecoveryRoute(base.profile, active.toString(), 100),
+            System.currentTimeMillis())
+        val direct = (refresh() as AndroidRecoveryAccess.Result.Fresh).routes.single()
+        val updated = JSONObject(direct.config).getJSONArray("outbounds")
+        assertEquals(2, updated.length())
+        assertEquals("new.invalid", updated.getJSONObject(1).getString("server"))
+        val back = reply()
+        back.getJSONArray("candidate_materials").getJSONObject(0).put("config_payload", active)
+        val restored = grant.decode(back, direct, System.currentTimeMillis()) as AndroidRecoveryAccess.Result.Fresh
+        val restoredRows = JSONObject(restored.routes.single().config).getJSONArray("outbounds")
+        assertEquals(3, restoredRows.length())
+        assertEquals(restoredRows.getJSONObject(1).getString("tag"), restoredRows.getJSONObject(2).getString("detour"))
+        val rule = active.getJSONObject("route").getJSONArray("rules").getJSONObject(0)
+        rule.put("outbound", "unused")
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
+        rule.remove("outbound")
+        rows.getJSONObject(2).put("uuid", "different")
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
+    }
+
     @Test fun refuseWrongCountryInsecureTlsAndExpiredAccess() {
         fun decode(json: String) = grant.decode(JSONObject(json), base, System.currentTimeMillis())
         val raw = reply().toString()

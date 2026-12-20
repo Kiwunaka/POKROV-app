@@ -149,6 +149,25 @@ void TestRecoveryResponse() {
          update.routes.front().body.find("chosen") != std::string::npos &&
          update.routes.front().body.find("local") != std::string::npos &&
          update.routes.front().body.find("remote") == std::string::npos, "response changed local route policy");
+  const std::string pinned = R"({"route":{"final":"chosen"},"outbounds":[
+    {"type":"selector","tag":"chosen","default":"exit","outbounds":["exit"]},
+    {"type":"vless","tag":"unused","server":"192.0.2.3","server_port":443,"uuid":"fixture","tls":{"enabled":true}},
+    {"type":"vless","tag":"exit","server":"192.0.2.3","server_port":443,"uuid":"fixture","detour":"hop","tls":{"enabled":true}},
+    {"type":"vless","tag":"hop","server":"192.0.2.4","server_port":443,"tls":{"enabled":true}}]})";
+  auto bridge_reply = fresh_response;
+  bridge_reply.replace(bridge_reply.find("{\"dns\""), bridge_reply.rfind("}]") - bridge_reply.find("{\"dns\""), pinned);
+  const auto direct = ReadRecoveryUpdate(grant, pinned, fresh_response, 1);
+  const auto bridge = ReadRecoveryUpdate(grant, direct.routes.empty() ? original_exit : direct.routes.front().body,
+                                         bridge_reply, 1);
+  Expect(direct.routes.size() == 1 && direct.routes.front().body.find("unused") == std::string::npos &&
+         bridge.routes.size() == 1 && bridge.routes.front().body.find("192.0.2.4") != std::string::npos,
+         "pinned bridge blocked a direct or bridged recovery");
+  auto different = pinned;
+  different.insert(different.find("\"final\""), R"("rules":[{"outbound":"unused"}],)");
+  Expect(ReadRecoveryUpdate(grant, different, fresh_response, 1).routes.empty(), "referenced exit discarded");
+  different = pinned;
+  different.replace(different.find("fixture"), 7, "another");
+  Expect(ReadRecoveryUpdate(grant, different, fresh_response, 1).routes.empty(), "unrelated exit discarded");
   grant.review_source = "de";
   const auto pending = R"({"exit_continuity":{"source":"de","remaining_seconds":600,"switch_after_seconds":120},)" + fresh_response.substr(1);
   update = ReadRecoveryUpdate(grant, original_exit, pending, 1);

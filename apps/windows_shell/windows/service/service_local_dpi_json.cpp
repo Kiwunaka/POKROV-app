@@ -353,6 +353,7 @@ bool ReadExitGraph(IJsonObject* config, ExitGraph* graph) {
     const auto detour = String(row.Get(), L"detour");
     if (!detour.empty()) detours.insert(detour);
   }
+  UINT32 direct = count;
   for (UINT32 i = 0; i < count; ++i) {
     auto* row = rows[i].Get();
     const auto type = String(row, L"type");
@@ -362,6 +363,9 @@ bool ReadExitGraph(IJsonObject* config, ExitGraph* graph) {
       if (graph->bridge || HasField(row, L"detour")) return false;
       graph->bridge = rows[i];
       graph->bridge_index = i;
+    } else if (!detours.empty() && !HasField(row, L"detour")) {
+      if (direct != count || type != "vless") return false;
+      direct = i;
     } else {
       if (graph->exit) return false;
       graph->exit = rows[i];
@@ -370,6 +374,37 @@ bool ReadExitGraph(IJsonObject* config, ExitGraph* graph) {
   }
   if (!graph->exit) return false;
   const auto via = String(graph->exit.Get(), L"detour");
+  if (direct != count) {
+    // A pinned bridge may retain an unused direct copy of the same exit.
+    auto* copy = rows[direct].Get();
+    auto* exit = graph->exit.Get();
+    const auto tag = String(copy, L"tag");
+    const auto route = Object(config, L"route");
+    HString port;
+    double value = 0;
+    if (!graph->bridge || !route || String(route.Get(), L"final") == tag ||
+        String(exit, L"type") != "vless" || String(copy, L"uuid").empty() ||
+        String(copy, L"uuid") != String(exit, L"uuid") || String(copy, L"server") != String(exit, L"server") ||
+        !port.Set(L"server_port") || FAILED(copy->GetNamedNumber(port.value, &value)) ||
+        !Number(exit, L"server_port", value)) return false;
+    for (const auto& row : rows) {
+      if (String(row.Get(), L"default") == tag) return false;
+      if (!HasField(row.Get(), L"outbounds")) continue;
+      const auto members = Strings(Array(row.Get(), L"outbounds").Get());
+      if (!members || std::find(members->begin(), members->end(), tag) != members->end()) return false;
+    }
+    for (const auto& rule : Rows(Array(route.Get(), L"rules").Get()))
+      if (String(rule.Get(), L"outbound") == tag) return false;
+    for (const auto& rule : Rows(Array(route.Get(), L"rule_set").Get()))
+      if (String(rule.Get(), L"download_detour") == tag) return false;
+    if (const auto dns = Object(config, L"dns")) {
+      for (const auto& server : Rows(Array(dns.Get(), L"servers").Get()))
+        if (String(server.Get(), L"detour") == tag) return false;
+    }
+    if (FAILED(graph->rows->RemoveAt(direct))) return false;
+    if (graph->exit_index > direct) --graph->exit_index;
+    if (graph->bridge_index > direct) --graph->bridge_index;
+  }
   return graph->bridge ? via == String(graph->bridge.Get(), L"tag") : via.empty();
 }
 

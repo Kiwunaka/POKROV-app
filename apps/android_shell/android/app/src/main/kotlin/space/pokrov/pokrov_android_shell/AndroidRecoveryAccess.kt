@@ -250,8 +250,28 @@ internal class AndroidRecoveryAccess private constructor(
         }
         val tag = previous.getString("tag")
         val rows = JSONArray()
+        var skippedDirect = false
         for ((key, entry) in original) {
             if (key == tag || key == oldDetour) continue
+            // Pinned bridge materials retain the direct copy used for location selection.
+            if (!skippedDirect && oldDetour.isNotEmpty() && entry.optString("type") == "vless") {
+                requireVpn(entry)
+                require(!entry.has("detour") && previous.getString("uuid").isNotBlank() &&
+                    listOf("type", "uuid", "server", "server_port").all { entry.get(it) == previous.get(it) })
+                require(original.values.none { row ->
+                    val members = row.optJSONArray("outbounds")
+                    row.optString("default") == key || row.optString("detour") == key ||
+                        members != null && (0 until members.length()).any { members.getString(it) == key }
+                })
+                fun referenced(rows: JSONArray?, field: String) = rows != null &&
+                    (0 until rows.length()).any { rows.getJSONObject(it).optString(field) == key }
+                val route = config.getJSONObject("route")
+                require(!referenced(route.optJSONArray("rules"), "outbound") &&
+                    !referenced(route.optJSONArray("rule_set"), "download_detour") &&
+                    !referenced(config.optJSONObject("dns")?.optJSONArray("servers"), "detour"))
+                skippedDirect = true
+                continue
+            }
             require(entry.getString("type") in setOf("selector", "urltest", "direct", "block", "dns"))
             rows.put(entry)
         }
