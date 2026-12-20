@@ -403,7 +403,10 @@ bool RuntimeDispatcher::RecoverExit(const CheckInterruption& interrupted, bool r
       const auto delay = status.switch_after
           ? std::clamp(*status.switch_after, 15U, 300U)
           : (std::max)(30U, status.retry_seconds);
-      session.next_review = ::GetTickCount64() + delay * 1000ULL;
+      const auto now = ::GetTickCount64();
+      session.next_review = now + delay * 1000ULL;
+      // Continuity and recovery share the device's profile-read limit.
+      if (status.rate_limited) session.next_read = now + status.retry_seconds * 1000ULL;
       if (status.stable || status.reboot) session.prepared.reset();
     };
     schedule(update);

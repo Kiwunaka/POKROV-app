@@ -251,12 +251,13 @@ int RunRecoveryClient(DWORD pid) {
   return 0;
 }
 
-enum class RecoveryCase { Switch, Stop, Retry, Refresh, RetryRefresh, Revoke, DirectWhileRetrying, Continuity, Rejoined, Reboot, Withdrawn };
+enum class RecoveryCase { Switch, Stop, Retry, Refresh, RetryRefresh, Revoke, DirectWhileRetrying, Continuity, Rejoined, Reboot, Withdrawn, Throttle };
 void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, RecoveryCase scenario) {
   const bool direct = scenario == RecoveryCase::DirectWhileRetrying;
   const bool retry = scenario == RecoveryCase::Retry;
   const bool reboot = scenario == RecoveryCase::Reboot || scenario == RecoveryCase::Withdrawn;
-  const bool review = reboot || scenario == RecoveryCase::Continuity || scenario == RecoveryCase::Rejoined;
+  const bool review = reboot || scenario == RecoveryCase::Continuity || scenario == RecoveryCase::Rejoined ||
+      scenario == RecoveryCase::Throttle;
   const bool retry_refresh = scenario == RecoveryCase::RetryRefresh;
   const bool refresh = review || retry_refresh || scenario == RecoveryCase::Refresh || scenario == RecoveryCase::Revoke;
   auto core = std::make_unique<ProbeCore>();
@@ -368,6 +369,7 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
     RuntimeDispatcherRetryTestAccess::SetFetch(dispatcher,
         [&](const RecoveryAccess& request, bool backup, const std::string& binding, const CheckInterruption&) {
           ++reads;
+          if (scenario == RecoveryCase::Throttle) return RecoveryResponse{429, 19, false, {}};
           if (retry_refresh) observed->release = false;
           if (review) {
             if (request.review_source != (reboot ? "es" : "de") || binding != "physical-fixture") return RecoveryResponse{};
@@ -395,6 +397,15 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
   ::CloseHandle(pipe);
   Expect(::WaitForSingleObject(process.hProcess, 3000) == WAIT_OBJECT_0, "client did not terminate");
   ::CloseHandle(process.hProcess);
+  if (scenario == RecoveryCase::Throttle) {
+    Expect(wait_for([&] { return reads == 1; }), "missing scheduled review");
+    const auto before = health->calls.load();
+    health->mode = 2;
+    Expect(wait_for([&] { return health->calls >= before + 3; }) && reads == 1,
+           "outage ignored Retry-After from scheduled review");
+    Expect(call(Command::kDisconnect).status == Status::kOk, "throttled session did not stop");
+    return;
+  }
   if (scenario == RecoveryCase::Revoke) {
     Expect(wait_for([&] {
       const auto status = call(Command::kStatus).body;
@@ -894,6 +905,7 @@ int main(int argc, char** argv) {
     TestDetachedRecovery(root / "detached-withdrawn", stop, RecoveryCase::Withdrawn);
     TestDetachedRecovery(root / "detached-rejoin", stop, RecoveryCase::Rejoined);
     TestDetachedRecovery(root / "detached-revoke", stop, RecoveryCase::Revoke);
+    TestDetachedRecovery(root / "detached-throttle", stop, RecoveryCase::Throttle);
     TestPeriodicEgressSchedule();
     TestDetachedRecovery(root / "detached", stop, RecoveryCase::Switch);
     TestDetachedRecovery(root / "detached-stop", stop, RecoveryCase::Stop);

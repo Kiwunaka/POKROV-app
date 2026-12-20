@@ -2131,7 +2131,12 @@ RecoveryUpdate RefreshRecoveryRoutes(const RecoveryAccess& access, const std::st
     if (response.status == 401 || response.status == 403)
       return {{}, 30, response.denied};
     if (!access.review_source.empty() && response.status == 204) return {{}, 300, false, {}, true};
-    if (response.status == 202 || response.status == 429) return {{}, response.retry_seconds, false};
+    if (response.status == 202 || response.status == 429) {
+      RecoveryUpdate wait;
+      wait.retry_seconds = response.retry_seconds;
+      wait.rate_limited = response.status == 429;
+      return wait;
+    }
     if (response.status != 200) continue;
     auto update = ReadRecoveryUpdate(access, bundle.profile, response.body, now);
     if (update.denied || update.retry_seconds) return update;

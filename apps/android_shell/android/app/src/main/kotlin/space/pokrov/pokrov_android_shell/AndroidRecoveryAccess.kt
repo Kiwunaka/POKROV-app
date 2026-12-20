@@ -52,7 +52,7 @@ internal class AndroidRecoveryAccess private constructor(
     sealed interface Result {
         class Fresh(val routes: List<AndroidRecoveryRoute>, val switchAfter: Long? = null) : Result
         object Stable : Result
-        class Wait(val seconds: Long) : Result
+        class Wait(val seconds: Long, val rateLimited: Boolean = false) : Result
         object Denied : Result
         object Unavailable : Result
     }
@@ -110,7 +110,7 @@ internal class AndroidRecoveryAccess private constructor(
                     timer.schedule(object : TimerTask() {
                         override fun run() = connection.disconnect()
                     }, 6500L)
-                    when (connection.responseCode) {
+                    when (val status = connection.responseCode) {
                         401, 403 -> when (connection.getHeaderField("X-POKROV-Error")) {
                             "runtime_profile_unavailable", "active_access_required", "device_revoked",
                             "device_credential_changed", "account_unavailable" -> Result.Denied
@@ -118,7 +118,7 @@ internal class AndroidRecoveryAccess private constructor(
                         }
                         204 -> if (review) Result.Stable else Result.Unavailable
                         202, 429 -> Result.Wait((connection.getHeaderField("Retry-After")?.toLongOrNull() ?: 5)
-                            .coerceIn(1, 3600))
+                            .coerceIn(1, 3600), rateLimited = status == 429)
                         200 -> connection.inputStream.use { input ->
                             val bytes = java.io.ByteArrayOutputStream()
                             val buffer = ByteArray(16384)

@@ -203,6 +203,26 @@ class AndroidRecoveryAccessTest {
         assertTrue(active.profile.canStartFromQuickSettings())
     }
 
+    @Test fun reviewRateLimitAlsoAppliesAfterAnOutage() {
+        var elapsed = 0L
+        val pool = AndroidServiceRecovery({ 1L }, { elapsed })
+        val owner = base.profile.configDigest
+        val primary = AndroidRecoveryRoute(base.profile.copy(displayNodeCode = "de-1", recoveryUntil = 60_000),
+            config, 60_000)
+        val reserve = AndroidRecoveryRoute(primary.profile.copy(configDigest = "e".repeat(64),
+            displayNodeCode = "de-2"), config, 60_000)
+        pool.install(primary, listOf(reserve))
+        assertTrue(pool.attach(owner, grant))
+        val review = checkNotNull(pool.beginReview(owner, 1))
+        pool.review(review, grant.fetch(primary, { true }, review = true) { Response(it, 429) })
+        pool.finish(review)
+        val outage = checkNotNull(pool.begin(owner, 2))
+        assertSame(reserve, outage.routes.single())
+        assertFalse(pool.mayFetch(outage))
+        elapsed = 19_000
+        assertTrue(pool.mayFetch(outage))
+    }
+
     @Test fun refusalBackoffAndStaleOwnerNeverTryAnotherHost() {
         for (status in listOf(401, 429, 202, 200)) {
             var calls = 0

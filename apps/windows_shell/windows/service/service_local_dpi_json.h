@@ -73,6 +73,7 @@ struct RecoveryUpdate {
   std::optional<unsigned> switch_after;
   bool stable = false;
   bool reboot = false;
+  bool rate_limited = false;
 };
 RecoveryUpdate ReadRecoveryUpdate(const RecoveryAccess& grant, const std::string& base,
                                   const std::string& response, std::uint64_t now);

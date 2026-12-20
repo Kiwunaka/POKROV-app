@@ -123,7 +123,11 @@ internal class AndroidServiceRecovery(
             is AndroidRecoveryAccess.Result.Wait -> result.seconds.coerceAtLeast(30L)
             else -> fresh?.switchAfter?.coerceIn(30L, 300L) ?: 60L
         }
-        nextReview = elapsed() + wait * 1000
+        val now = elapsed()
+        nextReview = now + wait * 1000
+        // Continuity and recovery share the device's profile-read limit.
+        if (result is AndroidRecoveryAccess.Result.Wait && result.rateLimited)
+            nextFetch = now + result.seconds * 1000
         if (fresh?.switchAfter == null) return emptyList()
         return fresh.routes.filter { valid(it.untilMillis) &&
             it.profile.displayNodeCode != check.primary.profile.displayNodeCode }.also { check.refreshed = it }
