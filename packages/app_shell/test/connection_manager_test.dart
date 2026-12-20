@@ -5106,6 +5106,47 @@ void main() {
     await manager.disconnect();
   });
 
+  for (final protocol in [false, true]) {
+    test('live exit failure waits for consent before changing ${protocol ? "protocol" : "country"}', () async {
+      final platform = protocol ? HostPlatform.windows : HostPlatform.android;
+      final original = germanRoute('de', 0);
+      final other = protocol ? _CachedBootstrapper.alternatives.last : germanRoute('nl', 1, country: 'NL');
+      final service = _Bootstrapper(catalog: true, bundle: true)..candidates = [original, other];
+      final runtime = _Runtime(hostPlatform: platform)..supportsCandidates = true..guardPeriodicEgressFailure = true;
+      final preferences = _ExperienceStore()..saved = const PokrovClientExperienceState.empty().copyWith(
+          interfaceMode: PokrovInterfaceMode.advanced, preferredCountryCode: 'DE',
+          preferredCandidateRef: protocol ? original.candidateRef : '');
+      final manager = _manager(runtime, service, experienceStore: preferences,
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+      addTearDown(manager.dispose);
+      manager.restoreConnectionPreferences(preferences.saved, const {});
+      manager.updateLocationsCatalog(ClientLocationsCatalog.fromJson({'countries': [
+        {'code': 'NL', 'cities': [{'code': 'nl', 'latencyMs': 40}]},
+      ]}));
+      await manager.connect();
+      expect(manager.status.phase, ConnectionPhase.connected);
+      expect(runtime.stagedProfile, original.candidateRef);
+      final watch = Stopwatch()..start();
+      runtime.failedProbeProfiles.add(original.candidateRef);
+      runtime.warpEgressFailure = true;
+      while ((manager.routeAlternative == null || manager.busy) && watch.elapsed.inSeconds < 6) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(runtime.handoffProfiles, isEmpty);
+      expect(runtime.calls, isNot(contains('disconnect')));
+      final offer = manager.routeAlternative;
+      expect(offer?.label, protocol ? 'Подключиться через Hysteria2' : 'Подключиться через Нидерланды');
+      expect(manager.snapshot?.protectionRetained, isTrue);
+      await offer!.connect();
+      expect(manager.status.phase, ConnectionPhase.connected);
+      expect(runtime.handoffProfiles, [other.candidateRef]);
+      expect(runtime.calls, isNot(contains('disconnect')));
+      expect(preferences.saved.preferredCountryCode, 'DE');
+      expect(preferences.saved.preferredCandidateRef, protocol ? original.candidateRef : '');
+      await manager.disconnect();
+    });
+  }
+
   test('temporary protocol change stays in the same country and preserves the pin', () async {
     final original = germanRoute('de', 0);
     final alternative = _CachedBootstrapper.alternatives.last;
