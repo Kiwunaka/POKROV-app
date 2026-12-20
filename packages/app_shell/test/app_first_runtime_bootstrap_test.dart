@@ -3136,6 +3136,61 @@ void main() {
       ManagedProfileOfflineState.captivePortal);
   });
 
+  test('first activation resumes on a recovered API host but stops on denial', () async {
+    final directory = await Directory.systemTemp.createTemp('pokrov-origin-');
+    final primary = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final reserve = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() async {
+      await primary.close(force: true);
+      await reserve.close(force: true);
+      await directory.delete(recursive: true);
+    });
+    var denied = true;
+    var waits = 0;
+    var starts = 0;
+    for (final host in [primary, reserve]) {
+      host.listen((request) async {
+        await request.drain<void>();
+        final response = request.response;
+        if (request.uri.path == '/api/health') {
+          if (host == primary && denied) {
+            response.statusCode = HttpStatus.forbidden;
+          } else if (host == primary || waits == 0) {
+            response.statusCode = HttpStatus.serviceUnavailable;
+            response.headers.set('X-POKROV-Error', 'api_pool_unavailable');
+          } else {
+            response.headers.contentType = ContentType.json;
+            response.write('{"status":"ok"}');
+          }
+        } else {
+          expect(host, reserve);
+          expect(request.uri.path, '/api/client/session/start-trial');
+          starts++;
+          response.statusCode = HttpStatus.conflict;
+          response.headers.set('X-POKROV-Auth-Error', 'device_recovery_required');
+        }
+        await response.close();
+      });
+    }
+    final runtime = AppFirstRuntimeBootstrapper(
+      apiBaseUrl: 'http://127.0.0.1:${primary.port}/',
+      apiFallbackBaseUrls: ['http://127.0.0.1:${reserve.port}/'],
+      supportDirectoryResolver: () async => directory,
+      sessionSecretStore: MemoryAppFirstSessionSecretStore(),
+      delayScheduler: (_) async { waits++; },
+    );
+    Future<void> connect() async {
+      await runtime.resolveManagedProfile(hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel,
+        onAccessWaiting: (_) {});
+    }
+    await expectLater(connect(), throwsA(isA<BootstrapFailure>().having((e) => e.observedHttpStatus, 'denial', 403)));
+    expect(waits, 0);
+    denied = false;
+    await expectLater(connect(), throwsA(isA<BootstrapFailure>().having((e) => e.code, 'recovery', 'device_recovery_required')));
+    expect(waits, 1);
+    expect(starts, 1);
+  });
+
   test('managed profile deadline and cancellation stop retry backoff', () async {
     final activationProofs = <String?>[];
     final directory = await Directory.systemTemp.createTemp('pokrov-profile-retry-');

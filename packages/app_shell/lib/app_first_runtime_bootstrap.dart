@@ -4200,9 +4200,12 @@ class AppFirstRuntimeBootstrapper
                   throw ManagedProfileTimeout(deadlineOperation, preparation: deadlinePreparation)),
             ]));
           } on BootstrapFailure catch (failure) {
-            if (onAccessWaiting == null || failure.operation != 'POST /api/client/session/start-trial' ||
-                failure.statusCode != HttpStatus.serviceUnavailable ||
-                !const {'database_writer_unavailable', 'api_pool_unavailable'}.contains(failure.code)) rethrow;
+            final startUnavailable = failure.operation == 'POST /api/client/session/start-trial' &&
+                failure.statusCode == HttpStatus.serviceUnavailable &&
+                const {'database_writer_unavailable', 'api_pool_unavailable'}.contains(failure.code);
+            final discoveryUnavailable = failure.operationalCode == 'API-002' &&
+                failure.code == 'api_pool_unavailable' && state.refreshToken.isEmpty;
+            if (onAccessWaiting == null || !(startUnavailable || discoveryUnavailable)) rethrow;
             activationPending();
             await waitForRetry(const Duration(seconds: 2));
             final current = await requests.wait(_loadState(hostPlatform));
@@ -11449,6 +11452,7 @@ class AppFirstRuntimeBootstrapper
     int? lastOsErrorCode;
     String? securityFailureKind;
     int? securityHttpStatus;
+    var poolUnavailable = false;
     var lastProxyConnectFailure = false;
     for (final candidate in _apiBaseUrls) {
       int? observedHttpStatus;
@@ -11481,6 +11485,10 @@ class AppFirstRuntimeBootstrapper
           lastHttpStatus = observedHttpStatus;
           lastOsErrorCode = null;
           lastProxyConnectFailure = false;
+          if (response.statusCode == HttpStatus.serviceUnavailable &&
+              response.headers.value('X-POKROV-Error') == 'api_pool_unavailable') {
+            poolUnavailable = true;
+          }
           if (response.statusCode == HttpStatus.unauthorized ||
               response.statusCode == HttpStatus.forbidden) {
             securityFailureKind = 'origin_http_status';
@@ -11527,6 +11535,7 @@ class AppFirstRuntimeBootstrapper
     throw BootstrapFailure(
       'Не удалось связаться с сервисом. Проверь сеть и попробуй ещё раз.',
       operationalCode: 'API-002',
+      code: securityFailureKind == null && poolUnavailable ? 'api_pool_unavailable' : '',
       apiFailureKind: securityFailureKind ?? lastFailureKind,
       observedHttpStatus: securityFailureKind != null ? securityHttpStatus : lastHttpStatus,
       osErrorCode: securityFailureKind != null ? null : lastOsErrorCode,
