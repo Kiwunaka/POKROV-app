@@ -262,6 +262,54 @@ class ManagedProfileCacheInputs {
   // Keep the original proven profile intact while the temporary route is active.
   String get cacheSlot => temporary && whitelist.isEmpty ? 'temporary_route' : whitelist;
 
+  static const autoBridgeTag = 'pokrov-bridge-auto';
+
+  // Probe the chosen bridge in isolation. Only the live tunnel may fall back
+  // to the matching direct VLESS exit without a new API request.
+  ManagedProfilePayload withAutoBridgeReserve(ManagedProfilePayload payload, String? coreVersion) {
+    final bridge = payload.materialCandidate;
+    if (bridge == null || bridge.bridgeId == null || bridge.bridgeId == 'rf2-awg-de2' ||
+        bridge.protocol != 'vless' || bridge.warpMode != null || bridge.usesWhitelistTransport ||
+        preferredCandidateRef.isNotEmpty || preferredNodeCode.isNotEmpty || temporary ||
+        payload.outageProbeOnly || !const {HostPlatform.android, HostPlatform.windows}.contains(hostPlatform)) {
+      return payload;
+    }
+    // Core 1.2.4 introduced preferred_outbounds.
+    final version = RegExp(r'^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:[+-].*)?$').firstMatch(coreVersion ?? '');
+    if (version == null) return payload;
+    final release = (int.parse(version[1]!), int.parse(version[2]!), int.parse(version[3]!));
+    if (release case (0, _, _) || (1, < 2, _) || (1, 2, < 4)) return payload;
+    if (!payload.transportCatalog!.candidates.any((row) =>
+        row.nodeCode == bridge.nodeCode && row.profileRef == bridge.profileRef &&
+        row.bridgeId == null && row.warpMode == null && row.deliveryEndpointId == null &&
+        row.protocol == bridge.protocol && row.transport == bridge.transport &&
+        row.protection == bridge.protection && !row.usesWhitelistTransport)) return payload;
+
+    final config = jsonDecode(payload.configPayload) as Map<String, dynamic>;
+    final rows = (config['outbounds'] as List).cast<Map<String, dynamic>>();
+    final byTag = {for (final row in rows) row['tag']: row};
+    final selector = byTag[config['route']?['final']];
+    const tag = autoBridgeTag;
+    if (selector == null || selector['type'] != 'selector' || byTag.containsKey(tag)) return payload;
+    final via = byTag[selector['default']];
+    if (via == null || via['type'] != 'vless' || via['detour'] == null || via['uuid'] == null ||
+        via['tls']?['enabled'] != true) return payload;
+    final direct = rows.where((row) => row['type'] == 'vless' && row['detour'] == null &&
+        row['tag'] != via['detour'] && row['tls']?['enabled'] == true &&
+        const ['server', 'server_port', 'uuid', 'flow'].every((key) => via[key] == row[key]) &&
+        row['tls']?['reality']?['enabled'] == via['tls']?['reality']?['enabled'] &&
+        row['transport']?['type'] == via['transport']?['type']).singleOrNull;
+    if (direct == null) return payload;
+    rows.add({
+      'type': 'urltest', 'tag': tag, 'url': _androidCoreEgressProbeUrl, 'interval': '1m',
+      'outbounds': [via['tag'], direct['tag']], 'preferred_outbounds': [via['tag']],
+      'interrupt_exist_connections': false,
+    });
+    selector['outbounds'] = [tag];
+    selector['default'] = tag;
+    return payload.copyWith(configPayload: jsonEncode(config));
+  }
+
   /// Use the admitted catalog to interpret a manual selection. An opaque ref
   /// alone cannot establish the country, transport or type of ingress.
   TransportCandidate? manualRoute(TransportCandidateCatalog catalog, {TransportCandidate? proven}) {

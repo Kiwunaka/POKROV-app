@@ -810,7 +810,11 @@ class ConnectionManager extends ChangeNotifier {
         _confirmedCandidate!.generation != _connectionCoordinator.operationGeneration) return null;
     final confirmed = _confirmedCandidate!;
     final transport = _candidateTransport(confirmed.candidate);
-    // Legacy VLESS Auto can keep both direct and bridged leaves in one profile.
+    // Core can change ingress without changing the staged profile digest.
+    if (_stagedCandidateVariant?.autoBridge == true &&
+        _stagedCandidateVariant?.candidateRef == confirmed.candidate.candidateRef) {
+      return (transport: transport, throughBridge: null);
+    }
     final throughBridge = confirmed.candidate.bridgeId != null ? true
         : confirmed.candidate.deliveryEndpointId != null ||
             const {'awg', 'hysteria2'}.contains(confirmed.candidate.protocol) ? false : null;
@@ -1552,7 +1556,7 @@ class ConnectionManager extends ChangeNotifier {
   String _resolvedProfileVariantId = 'direct';
   String _stagedNodeCode = '';
   String _stagedVariantId = 'direct';
-  ({int generation, String candidateRef, String variant})? _stagedCandidateVariant;
+  ({int generation, String candidateRef, String variant, bool autoBridge})? _stagedCandidateVariant;
   int _runtimeStatsSnapshotAttempt = 0;
   String _stagedTcpFallbackFromRevision = '';
   String _tcpFallbackFromRevision = '';
@@ -1757,6 +1761,7 @@ class ConnectionManager extends ChangeNotifier {
       generation: generation,
       candidateRef: candidate.candidateRef,
       variant: _materialBridgeVariant(payload),
+      autoBridge: payload.configPayload.contains('"${ManagedProfileCacheInputs.autoBridgeTag}"'),
     );
   }
 
@@ -4284,6 +4289,9 @@ class ConnectionManager extends ChangeNotifier {
           _clientExperience.firstRouteScopeMode == _selectedRouteMode &&
           !catalogAppScopeRequired,
     );
+    if (!recoveryOnly && !warpRuntimeAttemptEnabled && _pendingFirstProviderQaAdmissionId == null) {
+      runtimePayload = connectionPreference.withAutoBridgeReserve(runtimePayload, _runtimeSnapshot?.coreVersion);
+    }
     late final ManagedProfilePayload configuredPayload;
     var catalogUsingCache = false;
     try {

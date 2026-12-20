@@ -5294,6 +5294,48 @@ void main() {
     expect({base.binding('a', 'i'), country.binding('a', 'i'), pinned.binding('a', 'i')}, hasLength(3));
   });
 
+  test('Auto stages a bridge-first group only for an admitted direct copy of the same exit', () async {
+    final bridge = TransportCandidate(candidateRef: 'de:profile_0:bridge_mini', profileRef: 'profile_0',
+        nodeCode: 'de', countryCode: 'DE', protocol: 'vless', transport: 'tcp', protection: 'reality',
+        priority: 0, network: 'tcp', flow: '', minimumClientRelease: '1.2.0', minimumCoreRelease: null,
+        platforms: {HostPlatform.windows}, requiredFeatures: const {}, bridgeId: 'mini');
+    final bootstrapper = _StatsBootstrapper(bundle: true)..candidates = [bridge, _candidates.first]
+      ..materialConfigPayload = '''{"inbounds":[{"type":"tun","tag":"tun-in"}],"outbounds":[
+        {"type":"selector","tag":"proxy","outbounds":["via"],"default":"via"},
+        {"type":"vless","tag":"via","server":"192.0.2.1","server_port":443,"uuid":"test","detour":"hop","tls":{"enabled":true}},
+        {"type":"vless","tag":"exit","server":"192.0.2.1","server_port":443,"uuid":"test","tls":{"enabled":true}},
+        {"type":"vless","tag":"hop","server":"192.0.2.2","server_port":443,"uuid":"hop","tls":{"enabled":true}},
+        {"type":"direct","tag":"direct"}],"route":{"final":"proxy"}}''';
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows)
+      ..supportsCandidates = true
+      ..coreVersion = '1.2.10'
+      ..profileDigest = 'a' * 64
+      ..profileSource = const RuntimeProfileSource(revision: 'test',
+          origin: RuntimeProfileSourceOrigin.managedManifest, protocol: 'vless')
+      ..heldProbeProfiles.add(_candidates.first.candidateRef);
+    final manager = _manager(runtime, bootstrapper,
+        authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+    addTearDown(manager.dispose);
+    await manager.connect();
+    expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
+    final staged = runtime.stagedPayloads.single;
+    final rows = jsonDecode(staged.configPayload)['outbounds'] as List;
+    final selector = rows.singleWhere((o) => o['tag'] == 'proxy');
+    final group = rows.singleWhere((o) => o['tag'] == selector['default']);
+    expect(group['type'], 'urltest');
+    expect(group['preferred_outbounds'], ['via']);
+    expect(group['outbounds'], ['via', 'exit']);
+    expect(group['interrupt_exist_connections'], false);
+    expect(manager.confirmedConnectionForDiagnostics(manager.snapshot)!.throughBridge, isNull);
+    final isolated = runtime.probedPayloads.firstWhere((p) => p.materialCandidate?.bridgeId == 'mini');
+    expect(isolated.configPayload, isNot(contains('preferred_outbounds')));
+    const manual = ManagedProfileCacheInputs(hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel,
+        preferredNodeCode: 'de', preferredVariantId: 'mini');
+    expect(manual.withAutoBridgeReserve(isolated, '1.2.10'), same(isolated));
+    const auto = ManagedProfileCacheInputs(hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel);
+    expect(auto.withAutoBridgeReserve(isolated, '1.2.3'), same(isolated));
+  });
+
   test('Auto uses the winning material node when the bundle keeps the initial resolved hint', () async {
     final initial = TransportCandidate(candidateRef: 'pl:profile_0', profileRef: 'profile_0',
       nodeCode: 'pl', countryCode: 'PL', protocol: 'vless', transport: 'tcp',
@@ -6623,9 +6665,15 @@ void main() {
     expect(staged.materialCandidate?.countryCode, 'US');
     expect(staged.resolvedNodeCode, 'us');
     final material = jsonDecode(staged.configPayload) as Map;
-    final selected = (material['outbounds'] as List).cast<Map>().singleWhere((row) => row['tag'] == 'proxy');
-    expect(selected['default'], bridgeTag);
-    expect(selected['outbounds'], [bridgeTag]);
+    final probe = jsonDecode(runtime.probedPayloads.single.configPayload) as Map;
+    final isolated = (probe['outbounds'] as List).cast<Map>().singleWhere((row) => row['tag'] == 'proxy');
+    expect(isolated['default'], bridgeTag);
+    expect(isolated['outbounds'], [bridgeTag]);
+    final rows = (material['outbounds'] as List).cast<Map>();
+    final selected = rows.singleWhere((row) => row['tag'] == 'proxy');
+    final group = rows.singleWhere((row) => row['tag'] == selected['default']);
+    expect(group['outbounds'], [bridgeTag, baseTag]);
+    expect(group['preferred_outbounds'], [bridgeTag]);
     final chosen = (material['outbounds'] as List).cast<Map>().singleWhere((row) => row['tag'] == bridgeTag);
     expect(chosen['detour'], detourTag);
     expect((experience.saved.preferredCountryCode, experience.saved.preferredNodeCode,
