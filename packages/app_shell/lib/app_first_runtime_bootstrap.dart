@@ -90,6 +90,14 @@ const _attemptTransports = {
   'vless_dnstt_noise', 'vless_slipstream_tls', 'vless_mts_noise', 'vless_avito_openflux', 'vless_vk_reality',
   'bitrix_hy2', 'vk_teams_hy2', 'yandex_board_hy2', 'mtslink_vless', 'ktalk_vless', 'naive', 'hysteria2', 'awg31', 'warp',
 };
+String _catalogFeatures(HostPlatform platform, Iterable<RuntimeTransportFeature> features) {
+  final names = [
+    for (final feature in features) feature.wireName,
+    if (platform == HostPlatform.android || platform == HostPlatform.windows) 'pokrov_device_vless_v1',
+  ]..sort();
+  return names.join(',');
+}
+
 const _additionalCatalogFeatures = {
   RuntimeTransportFeature.slipstreamVless,
   RuntimeTransportFeature.mtsVless,
@@ -6055,12 +6063,12 @@ class AppFirstRuntimeBootstrapper
         capability: capability, until: until, accessState: accessState,
         country: inputs.preferredCountryCode.trim().toUpperCase(), node: inputs.preferredNodeCode,
         clientRelease: _managedCatalogClientRelease, coreRelease: coreRelease ?? '',
-        features: (features.where((feature) => const {
+        features: _catalogFeatures(platform, features.where((feature) => const {
           RuntimeTransportFeature.vless, RuntimeTransportFeature.reality,
           RuntimeTransportFeature.tls, RuntimeTransportFeature.utls,
           RuntimeTransportFeature.grpc, RuntimeTransportFeature.xhttp,
           RuntimeTransportFeature.hysteria2,
-        }.contains(feature)).map((feature) => feature.wireName).toList()..sort()).join(','),
+        }.contains(feature))),
       );
       return (access: grant, review: (source, country, cancelled) => _reviewExit(inputs, grant,
           state.accountId, state.installId, source, country, features, coreRelease, cancelled));
@@ -8203,9 +8211,8 @@ class AppFirstRuntimeBootstrapper
         'candidate_material_limit': selectedCandidateRef.isNotEmpty && !includeReserves ? '1'
             : '${6 + runtimeFeatures.intersection(_additionalCatalogFeatures).length}',
         'client_release': _managedCatalogClientRelease,
-        'runtime_features': (runtimeFeatures
-            .where((feature) => feature != RuntimeTransportFeature.vkVless && feature != RuntimeTransportFeature.avitoVless)
-            .map((feature) => feature.wireName).toList()..sort()).join(','),
+        'runtime_features': _catalogFeatures(hostPlatform, runtimeFeatures.where(
+            (feature) => feature != RuntimeTransportFeature.vkVless && feature != RuntimeTransportFeature.avitoVless)),
         if (coreRelease != null && coreRelease.isNotEmpty) 'core_release': coreRelease,
         if (selectedCandidateRef.isNotEmpty) 'selected_candidate_ref': selectedCandidateRef,
         if (preferredNodeCode.isNotEmpty && selectedCandidateRef.isEmpty && manualWhitelistProfile.isEmpty)
