@@ -6153,7 +6153,7 @@ void main() {
                   'platforms': ['android', 'windows'], 'required_features': ['singbox_hysteria2_v1']},
               }],
             },
-            'provisioning': {'status': 'ready', 'sync_ok': true},
+            'provisioning': {'status': 'ready', 'sync_ok': true, 'device_credential_version': 3},
             'access': {'access_state': 'paid_unlimited', 'expiry_at': expiry.toIso8601String(),
               if (!hy2) 'outage_probe': true},
             'config_payload': hy2 ? {
@@ -6225,6 +6225,7 @@ void main() {
     var proven = await onlineBootstrapper.loadCachedManagedProfile(inputs, preferProven: true,
         runtimeFeatures: onlineRuntime.value(onlineRuntime.phase).transportCapabilities!.features);
     expect(proven?.provenNetworkSelectionKey, 'network-b');
+    expect(jsonDecode(protectedValues['pokrov-managed-profile-windows-v1']!)['device_credential_version'], 3);
     final provenEntryId = proven?.cacheEntryId;
     final readyDeadline = DateTime.now().add(const Duration(seconds: 6));
     ManagedProfilePayload? alternate;

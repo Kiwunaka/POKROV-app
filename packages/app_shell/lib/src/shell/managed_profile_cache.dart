@@ -101,6 +101,7 @@ class ManagedProfileCache {
 
   Future<void> saveDownloaded({
     required String platform,
+    int deviceCredentialVersion = 0,
     required String binding,
     required String revision,
     required DateTime verifiedAt,
@@ -116,6 +117,15 @@ class ManagedProfileCache {
             expectedGeneration == generation(platform)) && (isCurrent?.call() ?? true);
         if (!current()) return;
         final root = await _load(platform);
+        final previousVersion = root['device_credential_version'] as int? ?? 0;
+        if (deviceCredentialVersion < previousVersion) return;
+        if (deviceCredentialVersion > previousVersion) {
+          // Replace the entire old credential set in the same protected write,
+          // including proven routes, other networks and manual transport slots.
+          if (candidateOnly) return;
+          root.clear();
+          root['device_credential_version'] = deviceCredentialVersion;
+        }
         final value = _profileSlot(root, whitelist);
         String? pending;
         void stage(String revision, DateTime verifiedAt, Map<String, Object?> payload, {required bool candidateOnly}) {

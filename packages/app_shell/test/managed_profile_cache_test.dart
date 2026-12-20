@@ -122,6 +122,26 @@ void main() {
     expect(await read(), isNull);
   });
 
+  test('a device profile replaces shared routes and fences late downloads across restart', () async {
+    const binding = 'account-A/install-A/route-A';
+    await save('shared');
+    await cache.markProven(platform: 'android', binding: binding, entryId: 'shared');
+    await cache.saveDownloaded(platform: 'android', binding: binding, revision: 'same', verifiedAt: now,
+        whitelist: 'manual', payload: {'cache_entry_id': 'shared-reserve'});
+    Future<void> update(int version) => cache.saveDownloaded(platform: 'android', binding: binding,
+        deviceCredentialVersion: version, revision: 'same', verifiedAt: now,
+        payload: {'cache_entry_id': 'device-$version'});
+    await update(1);
+    expect(values.values.single, isNot(contains('shared')));
+    await cache.markProven(platform: 'android', binding: binding, entryId: 'device-1');
+    cache = ManagedProfileCache(now: () => now);
+    await save('late-shared');
+    expect((await read())?['cache_entry_id'], 'device-1');
+    await update(2);
+    await update(1);
+    expect((await read(preferProven: true))?['cache_entry_id'], 'device-2');
+  });
+
   test('failed new profile keeps the earlier proven record and its original age', () async {
     await save('a');
     await cache.markProven(platform: 'android', binding: 'account-A/install-A/route-A', entryId: 'a',

@@ -3827,6 +3827,7 @@ class AppFirstRuntimeBootstrapper
       requests.requireActive();
       await _managedProfileCache.saveDownloaded(
         platform: inputs.hostPlatform.name,
+        deviceCredentialVersion: _readInt(_readMap(primary.manifest.response['provisioning'])['device_credential_version']),
         binding: inputs.storageBinding(current.accountId, current.installId),
         whitelist: inputs.cacheSlot,
         revision: selected.revision, verifiedAt: selected.verifiedAt,
@@ -8221,6 +8222,10 @@ class AppFirstRuntimeBootstrapper
         'relay_catalog': 'true',
       };
       requestPath += '${requestPath.contains('?') ? '&' : '?'}${Uri(queryParameters: query).query}';
+    } else if (!transportManifestEnabled &&
+        (hostPlatform == HostPlatform.android || hostPlatform == HostPlatform.windows)) {
+      requestPath += '${requestPath.contains('?') ? '&' : '?'}runtime_features=pokrov_device_vless_v1'
+          '&client_platform=${hostPlatform.name}';
     }
     requestPath += '${requestPath.contains('?') ? '&' : '?'}report_run_id=$_runtimeReportRunId';
     String? carrierHeader;
