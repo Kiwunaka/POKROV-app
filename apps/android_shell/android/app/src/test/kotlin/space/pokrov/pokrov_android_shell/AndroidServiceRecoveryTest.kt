@@ -72,12 +72,39 @@ class AndroidServiceRecoveryTest {
         assertNull(pool.begin(updated.profile.configDigest, 2))
     }
 
+    private fun exit(id: Char): AndroidRecoveryRoute {
+        val row = route(id, until = 1_000_000L)
+        return AndroidRecoveryRoute(row.profile.copy(displayNodeCode = "de-$id"), row.config, row.untilMillis)
+    }
+
+    @Test
+    fun preparedExitCanRecoverAgainIfTheOwnerFailsBeforeTheScheduledMove() {
+        val primary = exit('a')
+        val standby = exit('b')
+        val direct = exit('c')
+        val owner = primary.profile.configDigest
+        pool.install(primary, listOf(direct))
+        assertTrue(pool.attach(owner, recoveryGrant(2_000_000L)))
+        val review = checkNotNull(pool.beginReview(owner, 1))
+        pool.review(review, AndroidRecoveryAccess.Result.Fresh(listOf(standby), 90L))
+        pool.rememberProbe(review, standby)
+        pool.finish(review)
+        val fail = checkNotNull(pool.begin(owner, 1))
+        assertSame(standby, fail.routes.first())
+        assertTrue(pool.owns(fail, standby, owner, 1))
+        val next = standby.profile.configDigest
+        pool.finish(fail, next)
+        assertTrue(pool.canRestart(next))
+        val second = checkNotNull(pool.begin(next, 2))
+        assertTrue(direct in second.routes)
+        assertFalse(standby in second.routes)
+        pool.finish(second)
+        elapsed = 90_000
+        assertSame(standby, pool.beginReview(next, 2)?.primary)
+    }
+
     @Test
     fun reviewPreparesWithoutTakingOwnershipAndCanBeCancelled() {
-        fun exit(id: Char): AndroidRecoveryRoute {
-            val row = route(id, until = 1_000_000L)
-            return AndroidRecoveryRoute(row.profile.copy(displayNodeCode = "de-$id"), row.config, row.untilMillis)
-        }
         val original = exit('a')
         val next = exit('b')
         val owner = original.profile.configDigest

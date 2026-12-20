@@ -180,7 +180,17 @@ internal class AndroidServiceRecovery(
         current(check, owner, network) && route in (check.refreshed ?: check.routes) &&
             valid(route.untilMillis) && (check.refreshed != null || route === prepared || check.primary === template || valid(check.primary.untilMillis))
 
-    @Synchronized fun finish(check: Attempt) {
-        if (check === attempt) attempt = null
+    @Synchronized fun finish(check: Attempt, activeDigest: String? = null) {
+        if (check !== attempt) return
+        val standby = prepared
+        // A failure can promote a preflighted exit before its scheduled move.
+        // Keep the new owner for later reviews and retries, even if Core failed to reload.
+        if (standby != null && standby in check.routes && activeDigest == standby.profile.configDigest) {
+            val reserves = routes.filter { it.profile.configDigest != activeDigest && valid(it.untilMillis) }
+                .sortedBy { it === check.primary }
+            routes = listOf(standby) + reserves.take(4)
+            prepared = null
+        }
+        attempt = null
     }
 }

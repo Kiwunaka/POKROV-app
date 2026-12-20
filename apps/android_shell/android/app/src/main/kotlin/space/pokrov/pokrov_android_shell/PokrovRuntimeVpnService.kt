@@ -1014,7 +1014,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
         fun eligible(route: AndroidRecoveryRoute): Boolean =
             current() && recovery.owns(attempt, route, digest, network)
         fun finish() {
-            recovery.finish(attempt)
+            recovery.finish(attempt, activeStartupProfileDigest)
             if (review && recoveryPending(digest)) {
                 AndroidRuntimeDispatchPolicy.dispatch(runtimeExecutor, { ownsRuntimeSession(session) }) {
                     recoverWithoutUi()
