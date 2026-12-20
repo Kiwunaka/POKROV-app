@@ -8302,9 +8302,17 @@ class AppFirstRuntimeBootstrapper
         );
       }
       final retrySeconds = response['retry_after_seconds'];
-      final defaultWait = onlyLocalWarp && attempt == 0 ? 1 : 2;
-      final seconds = retrySeconds is int ? retrySeconds.clamp(1, 5) : defaultWait;
-      await (waitForRetry ?? _delayScheduler)(Duration(seconds: seconds));
+      var delay = const Duration(seconds: 2);
+      if (retrySeconds is int) {
+        delay = Duration(seconds: retrySeconds.clamp(1, 5));
+      } else if (onlyLocalWarp && attempt == 0) {
+        // The API may already have waited for the first exit before sending WARP.
+        final serverMs = _readMap(_readMap(response['provisioning'])['first_connect'])['server_ms'];
+        delay = serverMs is int && serverMs >= 1000
+            ? const Duration(milliseconds: 250)
+            : const Duration(seconds: 1);
+      }
+      await (waitForRetry ?? _delayScheduler)(delay);
     }
     onMaterialize?.call();
     try {

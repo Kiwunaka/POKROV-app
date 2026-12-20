@@ -2319,7 +2319,10 @@ void main() {
           final initial = request.headers.value('X-POKROV-First-Connect') == '1';
           if (initial && pendingPulls > 0) {
             if (pendingPulls-- == pendingCount) {
-              request.response.write('{"transport_catalog":{"candidates":[{"candidate_ref":"warp:warp_free:warp_direct"}]}}');
+              request.response.write(jsonEncode({
+                'provisioning': {'first_connect': {'ready_exits': 0, 'ready_bridges': 0, 'server_ms': 2100}},
+                'transport_catalog': {'candidates': [{'candidate_ref': 'warp:warp_free:warp_direct'}]},
+              }));
               await request.response.close();
               continue;
             }
@@ -2482,7 +2485,7 @@ void main() {
       routeMode: inputs.routeMode, runtimeFeatures: features, timeout: const Duration(seconds: 40),
       selectCandidate: false, cacheResult: false, onFirstConnect: (value) => timing = value,
       waitForVpnNode: true, onAccessWaiting: waits.add);
-    expect(delays.first, const Duration(seconds: 1));
+    expect(delays.first, const Duration(milliseconds: 250));
     expect(delays.skip(1), everyElement(const Duration(seconds: 2)));
     expect(waits.where((waiting) => waiting), hasLength(pendingCount));
     expect(waits.last, isFalse);
