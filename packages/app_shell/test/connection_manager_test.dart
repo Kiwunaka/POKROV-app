@@ -198,6 +198,8 @@ class _CachedBootstrapper extends _Bootstrapper implements CachedManagedProfileB
   final refreshedInputs = <ManagedProfileCacheInputs>[];
   final refreshedFeatures = <Set<RuntimeTransportFeature>>[];
   TransportCandidateCatalog? cachedCatalog;
+  String? invalidReserve;
+  String? expiredReserve;
   TransportCandidateCatalog? refreshedCatalog;
   static final alternatives = [
     _candidates.first,
@@ -219,7 +221,7 @@ class _CachedBootstrapper extends _Bootstrapper implements CachedManagedProfileB
     for (final ref in candidateRefs) {
       final profile = await loadCachedManagedProfile(inputs, selectedCandidateRef: ref,
           runtimeFeatures: runtimeFeatures, coreRelease: coreRelease);
-      if (profile != null) profiles[ref] = profile;
+      if (profile != null) profiles[ref] = ref == invalidReserve ? profile.copyWith(configPayload: '{}') : profile;
     }
     return profiles;
   }
@@ -238,7 +240,8 @@ class _CachedBootstrapper extends _Bootstrapper implements CachedManagedProfileB
     return ManagedProfilePayload(profileName: selected.candidateRef, cacheEntryId: selected.candidateRef,
       materialCandidateRef: selected.candidateRef,
       resumeProven: preferProven && alreadyProven,
-      recoveryUntil: alreadyProven ? DateTime.now().toUtc().add(const Duration(hours: 1)) : null,
+      recoveryUntil: alreadyProven ? DateTime.now().toUtc().add(
+          Duration(hours: selected.candidateRef == expiredReserve ? -1 : 1)) : null,
       freeProfileAccess: alreadyProven ? FreeProfileAccess.tryParse(access: {'access_state': 'paid_unlimited'}) : null,
       transportCatalog: cachedCatalog ?? TransportCandidateCatalog(revision: 'cached',
           selectedCandidateRef: selected.candidateRef, candidates: alternatives),
@@ -1832,6 +1835,35 @@ void main() {
   });
 
   for (final platform in [HostPlatform.android, HostPlatform.windows]) {
+    test('${platform.name} keeps direct recovery past an invalid bridge and an expired direct route', () async {
+      final runtime = _RecoveryRuntime(hostPlatform: platform)..supportsCandidates = true..profileDigest = 'a' * 64;
+      TransportCandidate bridge(String id, int priority) => TransportCandidate(
+          candidateRef: 'de:profile_0:bridge_$id', profileRef: 'profile_0', nodeCode: 'de',
+          countryCode: 'DE', protocol: 'vless', transport: 'tcp', protection: 'reality',
+          priority: priority, network: 'tcp', flow: '', minimumClientRelease: '1.2.0',
+          minimumCoreRelease: null, platforms: {platform}, requiredFeatures: const {}, bridgeId: id);
+      final primary = bridge('runode', 0);
+      final backup = bridge('lampa', 1);
+      final expired = _candidates[2];
+      final direct = _candidates[3];
+      final cache = _CachedBootstrapper()
+        ..alreadyProven = true
+        ..invalidReserve = backup.candidateRef
+        ..expiredReserve = expired.candidateRef
+        ..cachedCatalog = TransportCandidateCatalog(revision: 'cached',
+            selectedCandidateRef: primary.candidateRef, candidates: [primary, backup, expired, direct]);
+      final manager = _manager(runtime, cache,
+          authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+      addTearDown(manager.dispose);
+      manager.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+          preferredCountryCode: 'DE', firstRouteScopeConfirmed: true, firstRouteScopeMode: RouteMode.fullTunnel), const {});
+      await manager.connect();
+      expect(manager.presentation.isVerified, isTrue, reason: manager.headline);
+      final profiles = await runtime.offered.future.timeout(const Duration(seconds: 2));
+      expect(profiles.single.materialCandidateRef, direct.candidateRef);
+      expect(runtime.stagedPayloads.single.materialCandidateRef, primary.candidateRef);
+    });
+
     test('${platform.name} gives the service eligible cached routes without staging a second profile', () async {
       final runtime = _RecoveryRuntime(hostPlatform: platform)..supportsCandidates = true..profileDigest = 'a' * 64;
       final cache = _CachedBootstrapper()..alreadyProven = true;

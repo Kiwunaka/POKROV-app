@@ -6294,15 +6294,23 @@ class ConnectionManager extends ChangeNotifier {
           candidateRefs: allowed.map((candidate) => candidate.candidateRef).toSet(),
           runtimeFeatures: snapshot.availableTransportFeatures, coreRelease: snapshot.coreVersion);
       if (!current()) return;
-      final alternatives = inputs.reserves(selected,
-          allowed.where((candidate) => materials.containsKey(candidate.candidateRef)), catalog, proven: selected);
+      final alternatives = inputs.reserves(selected, allowed.where((candidate) {
+        final row = materials[candidate.candidateRef];
+        return row != null && row.recoveryUntil?.isAfter(now) == true &&
+            row.freeProfileAccess?.accessState == primary.freeProfileAccess?.accessState &&
+            row.transportCatalog?.revision == primary.transportCatalog?.revision;
+      }), catalog, proven: selected);
       for (final candidate in alternatives) {
         final row = materials[candidate.candidateRef]!;
-        if (row.recoveryUntil?.isAfter(now) != true ||
-            row.freeProfileAccess?.accessState != primary.freeProfileAccess?.accessState ||
-            row.transportCatalog?.revision != primary.transportCatalog?.revision) continue;
-        final prepared = await _prepareManagedProfile(row, offline: true, suppressWarpRuntime: true,
-            ownerGeneration: generation, recoveryOnly: true);
+        final ManagedProfilePayload prepared;
+        try {
+          prepared = await _prepareManagedProfile(row, offline: true, suppressWarpRuntime: true,
+              ownerGeneration: generation, recoveryOnly: true);
+        } on FormatException {
+          // A malformed route must not discard the other independent reserve.
+          if (!current()) return;
+          continue;
+        }
         if (!current()) return;
         if (_preparedCatalogPolicies[prepared] == null && _preparedSmartAccessGrants[prepared] == null &&
             prepared.catalogAppSigners.isEmpty && prepared.coreEgressProbeRequired) {
