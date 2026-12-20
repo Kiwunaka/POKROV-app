@@ -176,7 +176,7 @@ class _ManagedProfileCancelled implements Exception {
 final _managedRequestOwners = Expando<_ManagedProfileRequests>();
 
 class _ManagedProfileRequests {
-  _ManagedProfileRequests(Future<void>? cancelled) {
+  _ManagedProfileRequests(Future<void>? cancelled, {this.whitelistPrefetch = false}) {
     if (cancelled != null) {
       unawaited(cancelled.then((_) {
         _cancelled = true;
@@ -193,6 +193,7 @@ class _ManagedProfileRequests {
     }
   }
 
+  final bool whitelistPrefetch;
   bool _cancelled = false;
   final _cancelledSignal = Completer<void>();
   final _clients = <HttpClient>{};
@@ -4199,7 +4200,7 @@ class AppFirstRuntimeBootstrapper
     Future<void>? cancelled,
     bool includeCandidateReserves = false,
   }) async {
-    final requests = _ManagedProfileRequests(cancelled);
+    final requests = _ManagedProfileRequests(cancelled, whitelistPrefetch: whitelistPrefetch);
     var cacheGeneration = _managedProfileCache.generation(hostPlatform.name);
     if (routeMode == RouteMode.selectiveServices &&
         (!_routingCatalogStore.available ||
@@ -11390,6 +11391,12 @@ class AppFirstRuntimeBootstrapper
             code: responseCode,
             requestId: requestId,
           );
+          if (managedProfileRequest && response.statusCode == HttpStatus.serviceUnavailable &&
+              responseCode == 'profile_no_compatible_route' &&
+              _managedRequestOwners[client]?.whitelistPrefetch == true) {
+            // The next catalog refresh will try this optional profile again.
+            throw failure;
+          }
           if (!retryable ||
               !_shouldRetryStatus(response.statusCode) ||
               attempt >= attemptLimit - 1) {

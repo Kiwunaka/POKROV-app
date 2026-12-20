@@ -5971,6 +5971,12 @@ void main() {
         } else if (request.uri.path == '/api/client/profile/managed') {
           final profile = request.uri.queryParameters['whitelist_profile']!;
           downloads.add(profile);
+          if (profile == teams.$2 && downloads.where((p) => p == profile).length == 1) {
+            request.response.statusCode = HttpStatus.serviceUnavailable;
+            request.response.headers.set('X-POKROV-Error', 'profile_no_compatible_route');
+            await request.response.close();
+            continue;
+          }
           final available = [...catalog, if (dual && request.uri.queryParameters['relay_catalog'] == 'true') secondDns];
           final entries = available.where((entry) => entry.$2 ==
               (profile == 'none' ? ordinary.$2 : profile)).toList();
@@ -6011,7 +6017,7 @@ void main() {
     AppFirstRuntimeBootstrapper bootstrapper({bool offline = false}) => AppFirstRuntimeBootstrapper(
       apiBaseUrl: 'http://127.0.0.1:${server.port}', apiFallbackBaseUrls: ['http://localhost:${server.port}'],
       managedCatalogClientRelease: '2.1.8+4310',
-      supportDirectoryResolver: () async => directory, maxRequestAttempts: 1,
+      supportDirectoryResolver: () async => directory, maxRequestAttempts: offline ? 1 : 3,
       httpClientFactory: () => HttpClient()..connectionFactory = offline
           ? (uri, proxyHost, proxyPort) async => throw const SocketException('fixture API unavailable') : null,
     );
@@ -6027,6 +6033,9 @@ void main() {
     expect(await onlineManager.refreshTransportCatalog(force: true), isTrue);
     expect(downloads.where((profile) => profile != 'none'),
         unorderedEquals([bitrix.$2, mts.$2, dns.$2, teams.$2, board.$2, link.$2, talk.$2]));
+    final firstRefresh = downloads.length;
+    expect(await onlineManager.refreshTransportCatalog(force: true), isTrue);
+    expect(downloads.skip(firstRefresh).where((profile) => profile != 'none'), [teams.$2]);
 
     ConnectionManager offlineManager(_Runtime runtime) {
       final manager = _manager(runtime, bootstrapper(offline: true),
