@@ -10131,21 +10131,24 @@ class AppFirstRuntimeBootstrapper
     final definitions = <_ClientRuleSetDefinition>[];
     final domainRuleSetTags = <String>[];
     final ipRuleSetTags = <String>[];
-    for (final spec in _allExceptRuRuleSetSpecs()) {
-      final definition = await _resolveCachedRuleSetDefinition(
+    final specs = _allExceptRuRuleSetSpecs().toList();
+    final resolved = await Future.wait([
+      for (final spec in specs) _resolveCachedRuleSetDefinition(
         spec: spec,
         cacheDirectory: cacheDirectory,
         hostPlatform: hostPlatform,
         client: client,
-      );
+      ),
+    ]);
+    for (final (index, definition) in resolved.indexed) {
       if (definition == null) {
         continue;
       }
       definitions.add(definition);
-      if (spec.appliesToDns) {
-        domainRuleSetTags.add(spec.tag);
+      if (specs[index].appliesToDns) {
+        domainRuleSetTags.add(definition.tag);
       } else {
-        ipRuleSetTags.add(spec.tag);
+        ipRuleSetTags.add(definition.tag);
       }
     }
 
@@ -10243,19 +10246,26 @@ class AppFirstRuntimeBootstrapper
     required HostPlatform hostPlatform,
     required HttpClient client,
   }) async {
+    final owner = _managedRequestOwners[client] ?? _ManagedProfileRequests(null);
     for (final url in spec.urls) {
       final uri = Uri.tryParse(url);
       if (uri == null) {
         continue;
       }
+      // Each mirror gets one attempt. A stalled feed must not close the API connection.
+      final download = owner.attach(_createHttpClient(hostPlatform));
       try {
-        return await _requestBytes(
-          uri: uri,
-          hostPlatform: hostPlatform,
-          client: client,
-        );
+        final bytes = await _requestRuleSet(download, uri, hostPlatform)
+            .timeout(const Duration(milliseconds: 750));
+        if (bytes.isNotEmpty) return bytes;
+      } on IOException {
+        owner.requireActive();
+      } on TimeoutException {
+        owner.requireActive();
       } on BootstrapFailure {
         continue;
+      } finally {
+        owner.close(download);
       }
     }
     return null;
@@ -10990,92 +11000,13 @@ class AppFirstRuntimeBootstrapper
         .toList(growable: true);
   }
 
-  Future<List<int>> _requestBytes({
-    required Uri uri,
-    required HostPlatform hostPlatform,
-    required HttpClient client,
-  }) async {
-    BootstrapFailure? lastFailure;
-    for (var attempt = 0; attempt < maxRequestAttempts; attempt += 1) {
-      try {
-        final request = await client.openUrl(
-          'GET',
-          uri,
-        );
-        request.headers.set(HttpHeaders.acceptHeader, '*/*');
-        request.headers.set(
-          HttpHeaders.userAgentHeader,
-          _userAgent(hostPlatform),
-        );
-        final response = await request.close().timeout(requestTimeout);
-        final bytes = await _readBoundedResponseBytes(
-          response,
-          maxBytes: _maxRuleSetResponseBytes,
-        );
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          final failure = BootstrapFailure(
-            _errorMessageForResponse(
-              utf8.decode(bytes, allowMalformed: true),
-              response.statusCode,
-            ),
-            statusCode: response.statusCode,
-          );
-          if (!_shouldRetryStatus(response.statusCode) ||
-              attempt >= maxRequestAttempts - 1) {
-            throw failure;
-          }
-          lastFailure = failure;
-          await _delayScheduler(_retryDelayForAttempt(attempt));
-          continue;
-        }
-        if (bytes.isEmpty) {
-          throw BootstrapFailure(
-            'POKROV получил пустое обновление правил от ${uri.host}.',
-          );
-        }
-        return bytes;
-      } on SocketException {
-        const failure = BootstrapFailure(
-          'Не удалось обновить правила. Проверь интернет и попробуй ещё раз.',
-        );
-        if (attempt >= maxRequestAttempts - 1) {
-          throw failure;
-        }
-        lastFailure = failure;
-      } on HttpException {
-        const failure = BootstrapFailure(
-          'Не удалось обновить правила. Проверь интернет и попробуй ещё раз.',
-        );
-        if (attempt >= maxRequestAttempts - 1) {
-          throw failure;
-        }
-        lastFailure = failure;
-      } on HandshakeException {
-        const failure = BootstrapFailure(
-          'Не удалось безопасно обновить правила. Проверь дату, время и интернет.',
-        );
-        if (attempt >= maxRequestAttempts - 1) {
-          throw failure;
-        }
-        lastFailure = failure;
-      } on TimeoutException {
-        const failure = BootstrapFailure(
-          'Обновление правил заняло слишком много времени. Попробуй ещё раз.',
-          statusCode: HttpStatus.gatewayTimeout,
-        );
-        if (attempt >= maxRequestAttempts - 1) {
-          throw failure;
-        }
-        lastFailure = failure;
-      }
-
-      await _delayScheduler(_retryDelayForAttempt(attempt));
-    }
-
-    throw lastFailure ??
-        const BootstrapFailure(
-          'Не удалось обновить правила. Проверь интернет и попробуй ещё раз.',
-        );
+  Future<List<int>> _requestRuleSet(HttpClient client, Uri uri, HostPlatform platform) async {
+    final request = await client.getUrl(uri);
+    request.headers.set(HttpHeaders.acceptHeader, '*/*');
+    request.headers.set(HttpHeaders.userAgentHeader, _userAgent(platform));
+    final response = await request.close().timeout(requestTimeout);
+    if (response.statusCode != HttpStatus.ok) return const [];
+    return _readBoundedResponseBytes(response, maxBytes: _maxRuleSetResponseBytes);
   }
 
   static Future<int?>? _apiLoopbackProxy;

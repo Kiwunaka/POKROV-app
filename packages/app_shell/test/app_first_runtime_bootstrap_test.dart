@@ -601,6 +601,54 @@ void main() {
       throwsA(isA<RoutingCatalogFailure>().having((error) => error.code, 'code', 'catalog_selected_service_unsupported')));
   });
 
+  test('slow RU rule feeds keep a bounded startup and the last usable files', () async {
+    final directory = await Directory.systemTemp.createTemp('pokrov-rule-deadline-');
+    addTearDown(() => directory.delete(recursive: true));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final base = 'http://127.0.0.1:${server.port}';
+    var cold = true;
+    final mirrors = <String>{};
+    server.listen((request) async {
+      await request.drain<void>();
+      final path = request.uri.path;
+      if (path.endsWith('.srs')) {
+        // The primary accepts the request but never sends headers.
+        if (!path.startsWith('/mirror/')) return;
+        mirrors.add(path);
+        if (cold && path.endsWith('ip-country.srs')) {
+          request.response.add([1, 2, 3]);
+        } else {
+          request.response.statusCode = HttpStatus.notFound;
+        }
+      } else {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(switch (path) {
+          '/api/client/session/start-trial' => {'session': {'session_token': 'synthetic-session',
+            'account_id': 'synthetic-account'}, 'provisioning': {'status': 'ready', 'sync_ok': true}},
+          '/api/client/profile/managed' => _readyManagedProfile('slow-rules'),
+          _ => {'ok': true},
+        }));
+      }
+      await request.response.close();
+    });
+    final bootstrapper = AppFirstRuntimeBootstrapper(apiBaseUrl: base,
+      allExceptRuRuleSetUrlsResolver: (tag) => ['$base/$tag.srs', '$base/mirror/$tag.srs'],
+      allExceptRuRuleSetCacheMaxAge: Duration.zero, maxRequestAttempts: 1,
+      supportDirectoryResolver: () async => directory, sessionSecretStore: MemoryAppFirstSessionSecretStore());
+    for (final first in [true, false]) {
+      cold = first;
+      mirrors.clear();
+      final watch = Stopwatch()..start();
+      final profile = await bootstrapper.resolveManagedProfile(hostPlatform: HostPlatform.android,
+          routeMode: RouteMode.allExceptRu);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 3)));
+      expect(mirrors, hasLength(4));
+      final route = jsonDecode(profile.configPayload)['route'];
+      expect((route['rule_set'] as List).map((rule) => rule['tag']), contains('pokrov-ru-ip-country'));
+    }
+  });
+
   test('Android supplied DNS compiles from fresh profiles and authorized cache', () async {
     final directory = await Directory.systemTemp.createTemp('pokrov-android-catalog-dns-');
     addTearDown(() => directory.delete(recursive: true));
