@@ -51,6 +51,7 @@ constexpr std::uint64_t kCapabilityRecoveryProfiles = 1ULL << 24;
 constexpr std::uint64_t kCapabilityRecoveryAccess = 1ULL << 25;
 constexpr std::uint64_t kCapabilityExitContinuity = 1ULL << 26;
 constexpr std::uint64_t kCapabilityTemporaryCountry = 1ULL << 27;
+constexpr std::uint64_t kCapabilityRecoveryNodes = 1ULL << 28;
 
 struct RecoveryAccess {
   std::string digest, capability;
@@ -73,6 +74,7 @@ struct RecoveryProfiles {
   std::vector<RecoveryProfile> routes;
 };
 std::optional<RecoveryProfiles> DecodeRecoveryProfiles(const std::string& body);
+std::string LegacyRecoveryProfiles(const std::string& body);
 
 struct NetworkObservationRequest {
   std::string host;

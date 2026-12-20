@@ -63,11 +63,15 @@ class ProbeCore final : public CoreRuntime {
     // Model native Close/join: cancellation cannot settle before teardown.
     ::Sleep(15);
     --active;
+    if (!cancelled && request.config == R"({"server":"192.0.2.2"})") {
+      ++failed_reserves;
+      return R"({"success":false,"failure_kind":"timeout","duration_ms":15})";
+    }
     // Match the current Core DTO, including its always-emitted setup timings.
     return cancelled ? R"({"success":false,"failure_kind":"cancelled","duration_ms":15,"stage":"http_204","stage_started_ms":5,"parse_duration_ms":0,"create_duration_ms":0,"certificate_duration_ms":0,"probe_error":{"operation":"read_headers","cause":"closed","cancel_state":"cancelled","target":"owned_reserve","request":"egress_204","elapsed_ms":10,"stage_started_ms":5,"duration_ms":15,"primary_error":{"operation":"read_headers","cause":"timeout","cancel_state":"deadline","target":"owned_api","request":"egress_204","elapsed_ms":3,"stage_started_ms":1,"duration_ms":4}}})"
                      : "{\"success\":true,\"failure_kind\":\"\",\"duration_ms\":15}";
   }
-  std::atomic<int> active{0}, entered{0}, invalid{0};
+  std::atomic<int> active{0}, entered{0}, invalid{0}, failed_reserves{0};
   std::atomic<int> starts{0}, stops{0};
   int smart_probes = 0;
   std::atomic<bool> release{false};
@@ -263,7 +267,20 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
   const auto row = [](const std::string& profile, std::string until = "4102444800000") {
     return "\n" + until + "\n" + std::to_string(profile.size()) + "\n" + profile;
   };
-  const auto bundle = ProfileDigest(primary) + row(primary) + row("0\n{\"expired\":true}", "1") + row(reserve);
+  const auto legacy = ProfileDigest(primary) + row(primary) + row("0\n{\"expired\":true}", "1") + row(reserve);
+  auto bundle = legacy;
+  if (scenario == RecoveryCase::Switch) {
+    const std::string failed = "0\n{\"server\":\"192.0.2.2\"}";
+    bundle = ProfileDigest(primary) + "\n@de" + row(primary) + row("0\n{\"expired\":true}", "1") +
+             "\n@de2" + row(failed) + "\n@xb" + row(reserve);
+    const auto decoded = DecodeRecoveryProfiles(bundle);
+    Expect(decoded && decoded->routes.size() == 4 && decoded->routes[2].node == "de2" &&
+           decoded->routes.back().node == "xb" && decoded->routes.back().body == reserve &&
+           !DecodeRecoveryProfiles(ProfileDigest(primary) + "\n@bad/code" + row(primary)),
+           "recovery route identity was lost or invalid");
+    Expect(LegacyRecoveryProfiles(bundle) == legacy.substr(0, legacy.size() - row(reserve).size()) +
+           row(failed) + row(reserve), "legacy service received node metadata or a changed profile");
+  }
   Expect(!DecodeRecoveryProfiles(bundle.substr(0, bundle.size() - 1)) &&
          !DecodeRecoveryProfiles(ProfileDigest(reserve) + row(primary)), "invalid recovery identity accepted");
   Expect(call(Command::kStageProfile, primary).status == Status::kOk &&
@@ -367,6 +384,8 @@ void TestDetachedRecovery(const std::filesystem::path& root, HANDLE stop, Recove
                 << " checks " << health->calls << " reads " << reads << '\n';
     }
     Expect(verified, "replacement not verified");
+    if (scenario == RecoveryCase::Switch)
+      Expect(observed->failed_reserves == 1, "failed reserve was skipped or retried before direct recovery");
     Expect(observed->starts == (retry ? 3 : 2) && observed->stops == (retry ? 2 : 1) &&
            observed->invalid == 0,
            "unexpected profile, binding or duplicate replacement");

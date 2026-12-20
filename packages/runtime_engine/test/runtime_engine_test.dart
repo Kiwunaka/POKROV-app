@@ -624,7 +624,7 @@ void main() {
     await windows.stageManagedProfile(payload);
     await windows.configureRecoveryProfiles(digest, [
       payload.copyWith(routeMode: RouteMode.selectedApps),
-      payload.copyWith(configPayload: payload.configPayload.replaceAll('node', 'резерв')),
+      payload.copyWith(resolvedNodeCode: 'de2', configPayload: payload.configPayload.replaceAll('node', 'резерв')),
     ], until);
     final bundle = offers.last['bundle'] as String;
     final bytes = utf8.encode(bundle);
@@ -638,6 +638,7 @@ void main() {
     expect(line(), digest);
     for (final tag in ['node', 'резерв']) {
       if (tag != 'node') expect(line(), isEmpty);
+      expect(line(), tag == 'node' ? '@de' : '@de2');
       expect(int.parse(line()), until.millisecondsSinceEpoch);
       final length = int.parse(line());
       final config = jsonDecode(utf8.decode(bytes.sublist(offset + 2, offset + length))) as Map;

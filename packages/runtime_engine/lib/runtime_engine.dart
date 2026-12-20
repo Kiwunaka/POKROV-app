@@ -4234,7 +4234,9 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
         if (windows) {
           final body = '${profile.disableMemoryLimit ? 1 : 0}\n${await _buildWindowsServiceProfileBundle(config) ?? config}';
           final length = utf8.encode(body).length;
-          final header = '\n${until.millisecondsSinceEpoch}\n$length\n';
+          final node = profile.resolvedNodeCode.trim().toLowerCase();
+          final source = RegExp(r'^[a-z0-9][a-z0-9_-]{0,19}$').hasMatch(node) ? '@$node\n' : '';
+          final header = '\n$source${until.millisecondsSinceEpoch}\n$length\n';
           if (length > _windowsServiceMaximumStageBodyBytes || size + header.length + length > 1024 * 1024) continue;
           bundle..write(header)..write(body);
           size += header.length + length;

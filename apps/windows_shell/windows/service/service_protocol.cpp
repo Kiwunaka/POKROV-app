@@ -350,6 +350,14 @@ std::optional<RecoveryProfiles> DecodeRecoveryProfiles(const std::string& body) 
   std::size_t offset = 64;
   while (offset < body.size()) {
     if (profiles.routes.size() == 5 || body[offset++] != '\n') return std::nullopt;
+    std::string node;
+    if (offset < body.size() && body[offset] == '@') {
+      const auto end = body.find('\n', ++offset);
+      if (end == std::string::npos || end - offset > 20) return std::nullopt;
+      node = body.substr(offset, end - offset);
+      if (!IsRecoveryNode(node)) return std::nullopt;
+      offset = end + 1;
+    }
     const auto number = [&](std::uint64_t* value) {
       const auto end = body.find('\n', offset);
       if (end == std::string::npos) return false;
@@ -362,10 +370,20 @@ std::optional<RecoveryProfiles> DecodeRecoveryProfiles(const std::string& body) 
     auto profile = body.substr(offset, static_cast<std::size_t>(size));
     if (!IsBoundedProfile(profile) || (profiles.routes.empty() && ProfileDigest(profile) != profiles.digest))
       return std::nullopt;
-    profiles.routes.push_back({until, std::move(profile)});
+    profiles.routes.push_back({until, std::move(profile), std::move(node)});
     offset += static_cast<std::size_t>(size);
   }
   return profiles;
+}
+
+std::string LegacyRecoveryProfiles(const std::string& body) {
+  const auto profiles = DecodeRecoveryProfiles(body);
+  if (!profiles) return {};
+  std::string legacy = profiles->digest;
+  for (const auto& route : profiles->routes) {
+    legacy += "\n" + std::to_string(route.until_ms) + "\n" + std::to_string(route.body.size()) + "\n" + route.body;
+  }
+  return legacy;
 }
 
 bool IsConnectCommand(Command command) {
