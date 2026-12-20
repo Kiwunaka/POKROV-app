@@ -7738,6 +7738,9 @@ class AppFirstRuntimeBootstrapper
           'install_id': effectiveState.installId,
           'device_name': await _deviceName(hostPlatform),
           'platform': hostPlatform.name,
+          if (!transportManifestEnabled &&
+              (hostPlatform == HostPlatform.android || hostPlatform == HostPlatform.windows))
+            'prepare_device_vless': true,
           if (hostPlatform == HostPlatform.windows && !transportManifestEnabled) ...{
             'prepare_awg31': true,
             'prepare_hy2': true,

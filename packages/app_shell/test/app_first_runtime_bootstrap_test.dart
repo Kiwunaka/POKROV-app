@@ -2337,6 +2337,7 @@ void main() {
       routeMode: inputs.routeMode, preferredCountryCode: inputs.preferredCountryCode,
       runtimeFeatures: features, selectCandidate: false);
     expect(trialRequest?['prepare_awg31'], true);
+    expect(trialRequest?['prepare_device_vless'], true);
     expect(trialRequest?['prepare_hy2'], true);
     expect(queries.single['selected_country_code'], 'DE');
     expect(int.parse(queries.single['candidate_material_limit']!), inInclusiveRange(2, 10));
