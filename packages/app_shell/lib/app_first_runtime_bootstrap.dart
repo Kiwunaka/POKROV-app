@@ -267,9 +267,9 @@ class ManagedProfileCacheInputs {
   // Probe the chosen bridge in isolation. Only the live tunnel may fall back
   // to the matching direct VLESS exit without a new API request.
   ManagedProfilePayload withAutoBridgeReserve(ManagedProfilePayload payload, String? coreVersion) {
-    final bridge = payload.materialCandidate;
-    if (bridge == null || bridge.bridgeId == null || bridge.bridgeId == 'rf2-awg-de2' ||
-        bridge.protocol != 'vless' || bridge.warpMode != null || bridge.usesWhitelistTransport ||
+    final selected = payload.materialCandidate;
+    if (selected == null || selected.bridgeId == 'rf2-awg-de2' || selected.deliveryEndpointId != null ||
+        selected.protocol != 'vless' || selected.warpMode != null || selected.usesWhitelistTransport ||
         preferredCandidateRef.isNotEmpty || preferredNodeCode.isNotEmpty || temporary ||
         payload.outageProbeOnly || !const {HostPlatform.android, HostPlatform.windows}.contains(hostPlatform)) {
       return payload;
@@ -279,11 +279,23 @@ class ManagedProfileCacheInputs {
     if (version == null) return payload;
     final release = (int.parse(version[1]!), int.parse(version[2]!), int.parse(version[3]!));
     if (release case (0, _, _) || (1, < 2, _) || (1, 2, < 4)) return payload;
-    if (!payload.transportCatalog!.candidates.any((row) =>
-        row.nodeCode == bridge.nodeCode && row.profileRef == bridge.profileRef &&
-        row.bridgeId == null && row.warpMode == null && row.deliveryEndpointId == null &&
-        row.protocol == bridge.protocol && row.transport == bridge.transport &&
-        row.protection == bridge.protection && !row.usesWhitelistTransport)) return payload;
+    final peers = payload.transportCatalog!.candidates.where((row) =>
+        row.nodeCode == selected.nodeCode && row.profileRef == selected.profileRef &&
+        row.warpMode == null && row.deliveryEndpointId == null &&
+        row.protocol == selected.protocol && row.transport == selected.transport &&
+        row.protection == selected.protection && !row.usesWhitelistTransport);
+    if (selected.bridgeId == null) {
+      // Only bridges ranked ahead of direct have admission headroom. Keep the
+      // proven direct path first at startup until Core gets a live bridge probe.
+      final materials = payload.candidateMaterials;
+      final bridges = peers.where((row) => row.bridgeId != null && row.bridgeId != 'rf2-awg-de2' &&
+          row.priority < selected.priority &&
+          materials[row.candidateRef]?.materialCandidate?.candidateRef == row.candidateRef).toList()
+        ..sort((a, b) => a.priority.compareTo(b.priority));
+      if (bridges.isEmpty) return payload;
+      return _preferReturningBridge(payload, bridges.map((row) => materials[row.candidateRef]!));
+    }
+    if (!peers.any((row) => row.bridgeId == null)) return payload;
 
     final config = jsonDecode(payload.configPayload) as Map<String, dynamic>;
     final rows = (config['outbounds'] as List).cast<Map<String, dynamic>>();
@@ -308,6 +320,32 @@ class ManagedProfileCacheInputs {
     selector['outbounds'] = [tag];
     selector['default'] = tag;
     return payload.copyWith(configPayload: jsonEncode(config));
+  }
+
+  ManagedProfilePayload _preferReturningBridge(
+      ManagedProfilePayload payload, Iterable<ManagedProfilePayload> bridges) {
+    final config = jsonDecode(payload.configPayload) as Map<String, dynamic>;
+    final rows = (config['outbounds'] as List).cast<Map<String, dynamic>>();
+    final byTag = {for (final row in rows) row['tag']: row};
+    final selector = byTag[config['route']?['final']];
+    final group = byTag[selector?['default']];
+    if (selector?['type'] != 'selector' || group == null || group['type'] != 'urltest' ||
+        group['preferred_outbounds'] is! List || group['outbounds'] is! List) return payload;
+    final direct = byTag[(group['preferred_outbounds'] as List).singleOrNull];
+    if (direct == null || direct['type'] != 'vless' || direct['detour'] != null) return payload;
+    for (final peer in bridges) {
+      if (peer.transportCatalog?.revision != payload.transportCatalog!.revision) continue;
+      final source = jsonDecode(peer.configPayload) as Map<String, dynamic>;
+      final via = (source['outbounds'] as List).whereType<Map>()
+          .where((row) => row['type'] == 'vless' && row['detour'] != null).singleOrNull;
+      if (via == null || !(group['outbounds'] as List).contains(via['tag'])) continue;
+      final path = byTag[via['tag']];
+      if (path == null || path['detour'] != via['detour'] ||
+          !const ['server', 'server_port', 'uuid'].every((key) => path[key] == direct[key] && path[key] == via[key])) continue;
+      group['preferred_outbounds'] = [via['tag']];
+      return payload.copyWith(configPayload: jsonEncode(config));
+    }
+    return payload;
   }
 
   /// Use the admitted catalog to interpret a manual selection. An opaque ref

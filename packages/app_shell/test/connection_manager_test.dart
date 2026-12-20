@@ -6553,7 +6553,7 @@ void main() {
     expect(runtime.activeProbes, isEmpty);
   });
 
-  test('US country Auto proves the exact admitted bridge before trying direct', () async {
+  Future<void> checkUsAuto({bool bridgeDown = false, bool overloaded = false}) async {
     final originalHttpOverrides = HttpOverrides.current;
     HttpOverrides.global = null;
     addTearDown(() => HttpOverrides.global = originalHttpOverrides);
@@ -6584,7 +6584,12 @@ void main() {
     };
     Map<String, Object?> graph(String selectedTag) => {
       'outbounds': [
-        {'type': 'selector', 'tag': 'proxy', 'outbounds': [selectedTag], 'default': selectedTag},
+        if (selectedTag == baseTag) ...[
+          {'type': 'selector', 'tag': 'proxy', 'outbounds': ['auto'], 'default': 'auto'},
+          {'type': 'urltest', 'tag': 'auto', 'outbounds': [baseTag, bridgeTag],
+            'preferred_outbounds': [baseTag], 'interrupt_exist_connections': false},
+        ] else
+          {'type': 'selector', 'tag': 'proxy', 'outbounds': [selectedTag], 'default': selectedTag},
         leaf(baseTag), leaf(bridgeTag, detour: detourTag),
         {...leaf(detourTag), 'server': 'mini.example.invalid',
           'uuid': '22222222-2222-4222-8222-222222222222'},
@@ -6616,7 +6621,7 @@ void main() {
             'transport_profile': profile, 'transport_kind': 'reality', 'config_payload': graph(baseTag),
             'transport_catalog': {'schema_version': 'pokrov-transport-catalog-v1',
               'revision': 'us-bridge-fixture', 'selected_candidate_ref': directRef,
-              'candidates': [candidate(directRef, 1), candidate(bridgeRef, 0, bridge: 'mini')]},
+              'candidates': [candidate(directRef, 1), candidate(bridgeRef, overloaded ? 2 : 0, bridge: 'mini')]},
             'candidate_materials': [for (final ref in [directRef, bridgeRef]) {
               'candidate_ref': ref, 'transport_kind': 'reality',
               'config_format': 'singbox-json', 'config_payload': graph(ref == directRef ? baseTag : bridgeTag),
@@ -6641,7 +6646,8 @@ void main() {
       ..coreVersion = coreRelease
       ..candidateFeatures = const {RuntimeTransportFeature.vless, RuntimeTransportFeature.tls,
         RuntimeTransportFeature.utls, RuntimeTransportFeature.reality}
-      ..heldProbeCandidates.add(bridgeRef);
+      ..heldProbeCandidates.add(overloaded ? directRef : bridgeRef);
+    if (bridgeDown) runtime.failedProbeCandidates.add(bridgeRef);
     final experience = _ExperienceStore();
     final manager = _manager(runtime, bootstrapper, experienceStore: experience,
       authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
@@ -6653,27 +6659,28 @@ void main() {
     await Future.any([runtime.probeStarted.future, connecting]);
     expect(manager.status.phase, ConnectionPhase.probing,
       reason: experience.saved.protectionEvents.map((event) => event.detail).join('; '));
-    expect(runtime.probedPayloads.map((payload) => payload.materialCandidate?.candidateRef), [bridgeRef],
-      reason: 'the admitted bridge must settle before a direct route can start');
+    expect(runtime.probedPayloads.map((payload) => payload.materialCandidate?.candidateRef),
+        [overloaded ? directRef : bridgeRef]);
     runtime.probeRelease.complete();
     await connecting;
-    expect(runtime.probedPayloads.map((payload) => payload.materialCandidate?.candidateRef), [bridgeRef]);
-    expect(runtime.probeTimeouts.single, const Duration(seconds: 8));
+    expect(runtime.probedPayloads.map((payload) => payload.materialCandidate?.candidateRef),
+        [if (!overloaded) bridgeRef, if (bridgeDown || overloaded) directRef]);
+    expect(runtime.probeTimeouts.first, const Duration(seconds: 8));
     expect(manager.status.phase, ConnectionPhase.connected);
     final staged = runtime.stagedPayloads.single;
-    expect(staged.materialCandidate?.candidateRef, bridgeRef);
+    expect(staged.materialCandidate?.candidateRef, bridgeDown || overloaded ? directRef : bridgeRef);
     expect(staged.materialCandidate?.countryCode, 'US');
     expect(staged.resolvedNodeCode, 'us');
     final material = jsonDecode(staged.configPayload) as Map;
-    final probe = jsonDecode(runtime.probedPayloads.single.configPayload) as Map;
+    final probe = jsonDecode(runtime.probedPayloads.first.configPayload) as Map;
     final isolated = (probe['outbounds'] as List).cast<Map>().singleWhere((row) => row['tag'] == 'proxy');
-    expect(isolated['default'], bridgeTag);
-    expect(isolated['outbounds'], [bridgeTag]);
+    expect(isolated['default'], overloaded ? 'auto' : bridgeTag);
+    expect(isolated['outbounds'], [overloaded ? 'auto' : bridgeTag]);
     final rows = (material['outbounds'] as List).cast<Map>();
     final selected = rows.singleWhere((row) => row['tag'] == 'proxy');
     final group = rows.singleWhere((row) => row['tag'] == selected['default']);
-    expect(group['outbounds'], [bridgeTag, baseTag]);
-    expect(group['preferred_outbounds'], [bridgeTag]);
+    expect(group['outbounds'], unorderedEquals([bridgeTag, baseTag]));
+    expect(group['preferred_outbounds'], [overloaded ? baseTag : bridgeTag]);
     final chosen = (material['outbounds'] as List).cast<Map>().singleWhere((row) => row['tag'] == bridgeTag);
     expect(chosen['detour'], detourTag);
     expect((experience.saved.preferredCountryCode, experience.saved.preferredNodeCode,
@@ -6682,7 +6689,11 @@ void main() {
     expect(queries.first['client_release'], clientRelease);
     expect(queries.first['core_release'], coreRelease);
     expect(runtime.activeProbes, isEmpty);
-  });
+  }
+
+  test('US country Auto proves the exact admitted bridge before trying direct', () => checkUsAuto());
+  test('US country Auto proves direct on bridge failure and permits its return', () => checkUsAuto(bridgeDown: true));
+  test('US country Auto proves direct and keeps priority over a loaded bridge', () => checkUsAuto(overloaded: true));
 
   test('first connection remembers the observed AS for a desktop uplink', () async {
     final runtime = _Runtime(hostPlatform: HostPlatform.windows)..supportsCandidates = true;
