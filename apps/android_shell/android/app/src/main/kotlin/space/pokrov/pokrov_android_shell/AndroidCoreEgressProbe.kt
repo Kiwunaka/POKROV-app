@@ -61,6 +61,7 @@ internal class AndroidCoreEgressMonitor(
     private var lastResult = AndroidCoreEgressProbeResult.HEALTHY
     private var lastTrafficTotal: Long? = null
     private var lastDownlinkTotal: Long? = null
+    private var lastTunnel = AndroidTunnelTrafficSnapshot.unavailable
     private var suspectedFailure = false
     private var checkScheduled = false
     private var confirmingTimeout = false
@@ -87,7 +88,10 @@ internal class AndroidCoreEgressMonitor(
         startProbe(token, periodic)
     }
 
-    @Synchronized fun onTraffic(uplinkTotal: Long?, downlinkTotal: Long?) {
+    @Synchronized fun onTraffic(
+        uplinkTotal: Long?, downlinkTotal: Long?,
+        tunnel: AndroidTunnelTrafficSnapshot = AndroidTunnelTrafficSnapshot.unavailable,
+    ) {
         if (networkGeneration() != probeNetwork) {
             onNetworkChanged()
             return
@@ -96,12 +100,20 @@ internal class AndroidCoreEgressMonitor(
         val total = uplinkTotal + downlinkTotal
         val previous = lastTrafficTotal
         val previousDownlink = lastDownlinkTotal
+        val previousTunnel = lastTunnel
+        lastTunnel = tunnel
         lastTrafficTotal = total
         lastDownlinkTotal = downlinkTotal
-        if (previous == null || total <= previous || !periodic) return
-        // Outgoing packets with no replies warrant a proof, even without a link change.
-        if (downlinkTotal == previousDownlink) {
+        if (!periodic) return
+        // Direct downloads can mask a stalled VPN. A first upload with zero
+        // replies also needs a proof, even if no second packet ever arrives.
+        val tunnelStalled = (tunnel.uplinkTotalBytes ?: 0L) > (previousTunnel.uplinkTotalBytes ?: 0L) &&
+            tunnel.downlinkTotalBytes == (previousTunnel.downlinkTotalBytes ?: 0L)
+        val trafficChanged = total > (previous ?: 0L)
+        if (tunnelStalled || (trafficChanged && downlinkTotal == (previousDownlink ?: 0L))) {
             onSuspectedFailure()
+        } else if (!trafficChanged) {
+            return
         } else if (suspectedFailure) {
             checkSuspectedFailure()
         } else if (clockMillis() - lastProbeAt >= INTERVAL_MILLIS) start()

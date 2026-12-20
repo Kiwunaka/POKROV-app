@@ -323,6 +323,40 @@ class AndroidCoreEgressProbeTest {
     }
 
     @Test
+    fun unansweredUploadSchedulesProofOnFirstSampleAndDuringDirectDownloads() {
+        var now = 0L
+        val started = mutableListOf<Long>()
+        val scheduled = mutableListOf<Pair<Long, () -> Unit>>()
+        val monitor = AndroidCoreEgressMonitor(
+            isCurrent = { true }, canRepeat = { true }, clockMillis = { now },
+            scheduleCheck = { delay, check -> scheduled.add(now + delay to check) },
+            startProbe = { token, _ -> started += token }, publish = { _, _ -> },
+        )
+        monitor.start()
+        monitor.complete(started.single(), AndroidCoreEgressProbeResult.HEALTHY)
+        now = 1_000L
+        monitor.onTraffic(128, 0)
+        assertEquals(5_000L, scheduled.single().first)
+        now = 5_000L
+        scheduled.removeAt(0).second()
+        assertEquals(2, started.size)
+        monitor.complete(started.last(), AndroidCoreEgressProbeResult.HEALTHY)
+        fun sample(up: Long, down: Long) = AndroidTunnelTrafficSnapshot(
+            state = AndroidTunnelTrafficSampleState.AVAILABLE, uplinkTotalBytes = up, downlinkTotalBytes = down)
+        now = 6_000L
+        monitor.onTraffic(256, 4096, sample(128, 512))
+        monitor.onTraffic(256, 6144, sample(128, 512))
+        assertTrue(scheduled.isEmpty())
+        now = 7_000L
+        monitor.onTraffic(384, 8192, sample(256, 512))
+        assertEquals("Direct replies must not hide a stalled tunnel", 10_000L, scheduled.single().first)
+        now = 10_000L
+        scheduled.removeAt(0).second()
+        assertEquals(3, started.size)
+        monitor.cancel()
+    }
+
+    @Test
     fun networkSuspicionSchedulesOneRecheckEvenWhenTrafficStops() {
         var now = 0L
         val started = mutableListOf<Long>()

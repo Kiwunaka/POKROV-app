@@ -616,12 +616,13 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 if (ownsRuntimeSession(scope)) {
                     val localDpiSummary = activeLocalDpi?.observationSummary() ?: localDpiFallbackSummary
                     AndroidRuntimeState.updateLocalDpiObservation(scope.generation, localDpiSummary)
-                    coreEgressMonitor?.onTraffic(snapshot.uplinkTotalBytes, snapshot.downlinkTotalBytes)
+                    val health = coreEgressMonitor
                     val counters = if (snapshot.available && server != null && commandServer === server) {
                         runCatching { readTunnel?.invoke(server) as? StatusMessage }.getOrNull()
                     } else null
                     val filtered = if (counters == null) tracker.unavailable() else tracker.update(
                         counters.getTrafficAvailable(), counters.getUplinkTotal(), counters.getDownlinkTotal())
+                    health?.onTraffic(snapshot.uplinkTotalBytes, snapshot.downlinkTotalBytes, filtered)
                     AndroidRuntimeState.updateTunnelTraffic(scope.generation, filtered)
                 }
             },
