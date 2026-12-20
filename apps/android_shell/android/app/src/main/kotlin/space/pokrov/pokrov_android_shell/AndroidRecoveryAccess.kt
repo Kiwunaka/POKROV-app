@@ -229,7 +229,56 @@ internal class AndroidRecoveryAccess private constructor(
             val tls = row.getJSONObject("tls")
             require(tls.opt("enabled") == true && (!tls.has("insecure") || tls.opt("insecure") == false))
         }
-        val original = graph(config)
+        val original = graph(config).toMutableMap()
+        val route = config.getJSONObject("route")
+        val finalTag = route.getString("final")
+        fun referenced(tags: Set<String>): Boolean {
+            fun uses(rows: JSONArray?, field: String) = rows != null &&
+                (0 until rows.length()).any { rows.getJSONObject(it).optString(field) in tags }
+            return uses(route.optJSONArray("rules"), "outbound") ||
+                uses(route.optJSONArray("rule_set"), "download_detour") ||
+                uses(config.optJSONObject("dns")?.optJSONArray("servers"), "detour")
+        }
+        // A failed Auto group can be replaced as a unit only when its paths
+        // all represent the same exit. Scheduled moves still require an exact leaf.
+        val selector = original.getValue(finalTag)
+        val auto = original[selector.optString("default")]
+        val preferred = auto?.optJSONArray("preferred_outbounds")
+        if (!review && selector.optString("type") == "selector" && auto?.optString("type") == "urltest" &&
+            preferred?.length() == 1) {
+            val choices = selector.getJSONArray("outbounds")
+            require(choices.getString(0) == auto.getString("tag") && (0 until choices.length()).all {
+                original.getValue(choices.getString(it)).optString("type") == "urltest"
+            })
+            val direct = original.getValue(preferred.getString(0))
+            requireVpn(direct)
+            require(direct.getString("type") == "vless" && !direct.has("detour") && direct.getString("uuid").isNotBlank())
+            val members = auto.getJSONArray("outbounds")
+            val paths = (0 until members.length()).map { members.getString(it) }.toSet()
+            require(paths.size > 1 && direct.getString("tag") in paths)
+            val remove = paths.toMutableSet()
+            for (key in paths) {
+                val path = original.getValue(key)
+                if (path === direct) continue
+                requireVpn(path)
+                require(listOf("type", "uuid", "server", "server_port").all { path.get(it) == direct.get(it) })
+                val hop = path.getString("detour")
+                val bridge = original.getValue(hop)
+                requireVpn(bridge)
+                require(hop !in paths && !bridge.has("detour"))
+                remove.add(hop)
+            }
+            for ((key, group) in original) if (group.optString("type") == "urltest") {
+                val targets = group.getJSONArray("outbounds")
+                require((0 until targets.length()).all { targets.getString(it) in paths })
+                remove.add(key)
+            }
+            require(!referenced(remove) && original.none { (key, entry) ->
+                key != finalTag && key !in remove && entry.optString("type") !in setOf("direct", "block", "dns")
+            })
+            original.keys.removeAll(remove)
+            original[finalTag] = direct.put("tag", finalTag)
+        }
         val replacement = graph(JSONObject(fresh.toString()))
         val previous = leaf(config, original)
         val target = leaf(fresh, replacement)
@@ -263,12 +312,7 @@ internal class AndroidRecoveryAccess private constructor(
                     row.optString("default") == key || row.optString("detour") == key ||
                         members != null && (0 until members.length()).any { members.getString(it) == key }
                 })
-                fun referenced(rows: JSONArray?, field: String) = rows != null &&
-                    (0 until rows.length()).any { rows.getJSONObject(it).optString(field) == key }
-                val route = config.getJSONObject("route")
-                require(!referenced(route.optJSONArray("rules"), "outbound") &&
-                    !referenced(route.optJSONArray("rule_set"), "download_detour") &&
-                    !referenced(config.optJSONObject("dns")?.optJSONArray("servers"), "detour"))
+                require(!referenced(setOf(key)))
                 skippedDirect = true
                 continue
             }

@@ -88,6 +88,16 @@ class AndroidRecoveryAccessTest {
         rule.remove("outbound")
         rows.getJSONObject(2).put("uuid", "different")
         assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
+        rows.put(JSONObject("""{"type":"urltest","tag":"auto","outbounds":["unused","exit"],"preferred_outbounds":["unused"]}"""))
+        rows.getJSONObject(0).put("default", "auto").getJSONArray("outbounds").put(0, "auto")
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
+        rows.getJSONObject(2).put("uuid", "fixture")
+        val recovered = (refresh() as AndroidRecoveryAccess.Result.Fresh).routes.single()
+        val single = JSONObject(recovered.config).getJSONArray("outbounds")
+        assertEquals(1, single.length())
+        assertEquals("chosen", single.getJSONObject(0).getString("tag"))
+        rule.put("outbound", "exit")
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
     }
 
     @Test fun refuseWrongCountryInsecureTlsAndExpiredAccess() {

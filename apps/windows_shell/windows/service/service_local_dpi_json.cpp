@@ -339,7 +339,28 @@ struct ExitGraph {
   UINT32 exit_index = 0, bridge_index = 0;
 };
 
-bool ReadExitGraph(IJsonObject* config, ExitGraph* graph) {
+bool SameVlessExit(IJsonObject* copy, IJsonObject* exit) {
+  HString port;
+  double value = 0;
+  return String(copy, L"type") == "vless" && String(exit, L"type") == "vless" &&
+      !String(copy, L"uuid").empty() && String(copy, L"uuid") == String(exit, L"uuid") &&
+      String(copy, L"server") == String(exit, L"server") && port.Set(L"server_port") &&
+      SUCCEEDED(copy->GetNamedNumber(port.value, &value)) && Number(exit, L"server_port", value);
+}
+
+bool UsesExitTags(IJsonObject* config, IJsonObject* route, const std::set<std::string>& tags) {
+  for (const auto& rule : Rows(Array(route, L"rules").Get()))
+    if (tags.count(String(rule.Get(), L"outbound"))) return true;
+  for (const auto& rule : Rows(Array(route, L"rule_set").Get()))
+    if (tags.count(String(rule.Get(), L"download_detour"))) return true;
+  if (const auto dns = Object(config, L"dns")) {
+    for (const auto& server : Rows(Array(dns.Get(), L"servers").Get()))
+      if (tags.count(String(server.Get(), L"detour"))) return true;
+  }
+  return false;
+}
+
+bool ReadExitGraph(IJsonObject* config, ExitGraph* graph, bool failed_owner = false) {
   if (!config || HasField(config, L"endpoints")) return false;
   const auto array = Array(config, L"outbounds");
   const auto rows = Rows(array.Get());
@@ -352,6 +373,60 @@ bool ReadExitGraph(IJsonObject* config, ExitGraph* graph) {
     if (tag.empty() || !tags.insert(tag).second) return false;
     const auto detour = String(row.Get(), L"detour");
     if (!detour.empty()) detours.insert(detour);
+  }
+  const auto route = Object(config, L"route");
+  if (failed_owner && route) {
+    const auto selector = Tagged(rows, String(route.Get(), L"final"));
+    const auto group = selector && String(selector.Get(), L"type") == "selector"
+        ? Tagged(rows, String(selector.Get(), L"default")) : ComPtr<IJsonObject>{};
+    if (group && String(group.Get(), L"type") == "urltest" && HasField(group.Get(), L"preferred_outbounds")) {
+      // Only a failed, single-exit Auto policy can be replaced as a unit.
+      const auto choices = Strings(Array(selector.Get(), L"outbounds").Get());
+      if (!choices || choices->empty() || choices->front() != String(group.Get(), L"tag")) return false;
+      for (const auto& choice : *choices) {
+        const auto target = Tagged(rows, choice);
+        if (!target || String(target.Get(), L"type") != "urltest") return false;
+      }
+      const auto preferred = Strings(Array(group.Get(), L"preferred_outbounds").Get());
+      const auto members = Strings(Array(group.Get(), L"outbounds").Get());
+      if (!preferred || preferred->size() != 1 || !members) return false;
+      const std::set<std::string> paths(members->begin(), members->end());
+      const auto direct = Tagged(rows, preferred->front());
+      if (paths.size() < 2 || !paths.count(preferred->front()) || !direct ||
+          !ProtectedPeer(direct.Get()) || HasField(direct.Get(), L"detour")) return false;
+      auto remove = paths;
+      for (const auto& key : paths) {
+        if (key == preferred->front()) continue;
+        const auto path = Tagged(rows, key);
+        if (!path || !ProtectedPeer(path.Get()) || !SameVlessExit(direct.Get(), path.Get())) return false;
+        const auto hop = String(path.Get(), L"detour");
+        const auto bridge = Tagged(rows, hop);
+        if (!bridge || paths.count(hop) || !ProtectedPeer(bridge.Get()) || HasField(bridge.Get(), L"detour")) return false;
+        remove.insert(hop);
+      }
+      for (const auto& row : rows) {
+        if (String(row.Get(), L"type") != "urltest") continue;
+        const auto targets = Strings(Array(row.Get(), L"outbounds").Get());
+        if (!targets || !std::all_of(targets->begin(), targets->end(),
+            [&](const auto& target) { return paths.count(target); })) return false;
+        remove.insert(String(row.Get(), L"tag"));
+      }
+      if (UsesExitTags(config, route.Get(), remove)) return false;
+      UINT32 kept = 0;
+      for (const auto& row : rows) {
+        const auto type = String(row.Get(), L"type");
+        if (remove.count(String(row.Get(), L"tag"))) {
+          if (FAILED(graph->rows->RemoveAt(kept))) return false;
+          continue;
+        }
+        if (row.Get() == selector.Get()) {
+          graph->exit = selector;
+          graph->exit_index = kept;
+        } else if (type != "direct" && type != "block" && type != "dns") return false;
+        ++kept;
+      }
+      return graph->exit != nullptr;
+    }
   }
   UINT32 direct = count;
   for (UINT32 i = 0; i < count; ++i) {
@@ -379,27 +454,13 @@ bool ReadExitGraph(IJsonObject* config, ExitGraph* graph) {
     auto* copy = rows[direct].Get();
     auto* exit = graph->exit.Get();
     const auto tag = String(copy, L"tag");
-    const auto route = Object(config, L"route");
-    HString port;
-    double value = 0;
     if (!graph->bridge || !route || String(route.Get(), L"final") == tag ||
-        String(exit, L"type") != "vless" || String(copy, L"uuid").empty() ||
-        String(copy, L"uuid") != String(exit, L"uuid") || String(copy, L"server") != String(exit, L"server") ||
-        !port.Set(L"server_port") || FAILED(copy->GetNamedNumber(port.value, &value)) ||
-        !Number(exit, L"server_port", value)) return false;
+        !SameVlessExit(copy, exit) || UsesExitTags(config, route.Get(), {tag})) return false;
     for (const auto& row : rows) {
       if (String(row.Get(), L"default") == tag) return false;
       if (!HasField(row.Get(), L"outbounds")) continue;
       const auto members = Strings(Array(row.Get(), L"outbounds").Get());
       if (!members || std::find(members->begin(), members->end(), tag) != members->end()) return false;
-    }
-    for (const auto& rule : Rows(Array(route.Get(), L"rules").Get()))
-      if (String(rule.Get(), L"outbound") == tag) return false;
-    for (const auto& rule : Rows(Array(route.Get(), L"rule_set").Get()))
-      if (String(rule.Get(), L"download_detour") == tag) return false;
-    if (const auto dns = Object(config, L"dns")) {
-      for (const auto& server : Rows(Array(dns.Get(), L"servers").Get()))
-        if (String(server.Get(), L"detour") == tag) return false;
     }
     if (FAILED(graph->rows->RemoveAt(direct))) return false;
     if (graph->exit_index > direct) --graph->exit_index;
@@ -411,7 +472,7 @@ bool ReadExitGraph(IJsonObject* config, ExitGraph* graph) {
 std::string UpdatedExit(const std::string& base, IJsonObject* source, IJsonObject* candidate, bool review) {
   const auto config = ParseObject(base);
   ExitGraph local, remote;
-  if (!ReadExitGraph(config.Get(), &local) || !ReadExitGraph(source, &remote)) return {};
+  if (!ReadExitGraph(config.Get(), &local, !review) || !ReadExitGraph(source, &remote)) return {};
   const auto tls = Object(remote.exit.Get(), L"tls");
   const bool reality = Enabled(Object(tls.Get(), L"reality").Get(), L"enabled");
   if (String(remote.exit.Get(), L"type") != String(candidate, L"protocol") ||

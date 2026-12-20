@@ -168,6 +168,16 @@ void TestRecoveryResponse() {
   different = pinned;
   different.replace(different.find("fixture"), 7, "another");
   Expect(ReadRecoveryUpdate(grant, different, fresh_response, 1).routes.empty(), "unrelated exit discarded");
+  auto mixed = pinned;
+  const std::string selection = R"("default":"exit","outbounds":["exit"]})";
+  mixed.replace(mixed.find(selection), selection.size(), R"("default":"auto","outbounds":["auto"]},
+    {"type":"urltest","tag":"auto","outbounds":["unused","exit"],"preferred_outbounds":["unused"]})");
+  const auto recovered = ReadRecoveryUpdate(grant, mixed, fresh_response, 1);
+  Expect(recovered.routes.size() == 1 && recovered.routes.front().body.find("chosen") != std::string::npos &&
+         recovered.routes.front().body.find("urltest") == std::string::npos,
+         "failed single-exit Auto group could not be replaced");
+  mixed.replace(mixed.find("fixture"), 7, "another");
+  Expect(ReadRecoveryUpdate(grant, mixed, fresh_response, 1).routes.empty(), "mixed exits were treated as one");
   grant.review_source = "de";
   const auto pending = R"({"exit_continuity":{"source":"de","remaining_seconds":600,"switch_after_seconds":120},)" + fresh_response.substr(1);
   update = ReadRecoveryUpdate(grant, original_exit, pending, 1);
