@@ -4176,21 +4176,43 @@ class AppFirstRuntimeBootstrapper
     }
     var timer = timeout == null ? null : Timer(timeout - preparationClock.elapsed, expireProfile);
 
+    void activationPending() {
+      requests.requireActive();
+      if (timedOut) throw ManagedProfileTimeout(deadlineOperation, preparation: deadlinePreparation);
+      onAccessWaiting?.call(true);
+      if (timeout != null) {
+        timer?.cancel();
+        timer = Timer(timeout, expireProfile);
+      }
+    }
+
     try {
       for (var attempt = 0; attempt < 2; attempt += 1) {
         requests.requireActive();
         accessPreparing = false;
-        if (!state.hasSession) {
+        while (!state.hasSession) {
+          requests.requireActive();
           currentOperation = null;
-          state = await requests.wait(Future.any([
-            _startTrial(
-              state: state,
-              hostPlatform: hostPlatform,
-              client: client,
-            ),
-            preparationExpired.future.then<_StoredBootstrapState>((_) =>
-                throw ManagedProfileTimeout(deadlineOperation, preparation: deadlinePreparation)),
-          ]));
+          try {
+            state = await requests.wait(Future.any([
+              _startTrial(state: state, hostPlatform: hostPlatform, client: client),
+              preparationExpired.future.then<_StoredBootstrapState>((_) =>
+                  throw ManagedProfileTimeout(deadlineOperation, preparation: deadlinePreparation)),
+            ]));
+          } on BootstrapFailure catch (failure) {
+            if (onAccessWaiting == null || failure.operation != 'POST /api/client/session/start-trial' ||
+                failure.statusCode != HttpStatus.serviceUnavailable ||
+                failure.code != 'database_writer_unavailable') rethrow;
+            activationPending();
+            await waitForRetry(const Duration(seconds: 2));
+            final current = await requests.wait(_loadState(hostPlatform));
+            if (current == null || current.installId != state.installId || current.accountId != state.accountId ||
+                current.hasSession || current.expectsSecureSessionToken || current.refreshToken.isNotEmpty) {
+              throw const BootstrapFailure('Сессия изменилась. Повтори вход.', code: 'session_changed');
+            }
+            continue;
+          }
+          onAccessWaiting?.call(false);
           // Node confirms a new key after the trial request returns. Give the
           // profile its normal deadline from that point, not from trial start.
           if (timeout != null) {
@@ -4242,15 +4264,7 @@ class AppFirstRuntimeBootstrapper
             profileTimeout: timeout,
             waitForRetry: waitForRetry,
             onAccessPreparing: () => accessPreparing = true,
-            onActivationPending: onAccessWaiting == null ? null : () {
-              requests.requireActive();
-              if (timedOut) throw ManagedProfileTimeout(deadlineOperation, preparation: deadlinePreparation);
-              onAccessWaiting(true);
-              if (timeout != null) {
-                timer?.cancel();
-                timer = Timer(timeout, expireProfile);
-              }
-            },
+            onActivationPending: onAccessWaiting == null ? null : activationPending,
             onProgress: progress,
             onMaterialize: () {
               if (accessPreparing) onAccessWaiting?.call(false);

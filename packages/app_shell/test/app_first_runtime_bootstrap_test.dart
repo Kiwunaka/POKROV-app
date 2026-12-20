@@ -3137,6 +3137,7 @@ void main() {
   });
 
   test('managed profile deadline and cancellation stop retry backoff', () async {
+    final activationProofs = <String?>[];
     final directory = await Directory.systemTemp.createTemp('pokrov-profile-retry-');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     Completer<void>? retryStarted;
@@ -3154,6 +3155,14 @@ void main() {
         await request.drain<void>();
         request.response.headers.contentType = ContentType.json;
         if (request.uri.path == '/api/client/session/start-trial') {
+          activationProofs.add(request.headers.value('X-POKROV-Bootstrap-Proof'));
+          if (activationProofs.length <= 4) {
+            request.response.statusCode = HttpStatus.serviceUnavailable;
+            request.response.headers.set('X-POKROV-Error', 'database_writer_unavailable');
+            request.response.write('{}');
+            await request.response.close();
+            continue;
+          }
           request.response.write(jsonEncode({
             'session': {'access_token': 'retry-fixture-token', 'account_id': 'retry-fixture-account'},
           }));
@@ -3186,7 +3195,20 @@ void main() {
       },
     );
     const inputs = ManagedProfileCacheInputs(hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel);
-    final original = await bootstrapper.resolveManagedProfile(hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode);
+    final cancelTrial = Completer<void>();
+    await expectLater(bootstrapper.resolveManagedProfile(hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode,
+      cancelled: cancelTrial.future, onAccessWaiting: (waiting) {
+        if (waiting && !cancelTrial.isCompleted) cancelTrial.complete();
+      }), throwsA(isA<Exception>().having((e) => e.toString(), 'cancellation', 'managed_profile_cancelled')));
+    await pumpEventQueue();
+    expect(activationProofs, hasLength(2));
+    final activationWaits = <bool>[];
+    final original = await bootstrapper.resolveManagedProfile(hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode,
+      onAccessWaiting: activationWaits.add);
+    expect(activationWaits, containsAllInOrder([true, false]));
+    expect(activationProofs, hasLength(5));
+    expect(activationProofs.toSet().single, isNotNull);
+    retryWaits = 0;
     Future<ManagedProfilePayload> resolve({Duration? timeout, Future<void>? cancelled}) =>
         bootstrapper.resolveManagedProfile(hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode,
             timeout: timeout, cancelled: cancelled);
