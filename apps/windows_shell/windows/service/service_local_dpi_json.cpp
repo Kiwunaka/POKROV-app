@@ -474,9 +474,58 @@ bool ReadExitGraph(IJsonObject* config, ExitGraph* graph, bool failed_owner = fa
   return graph->bridge ? via == String(graph->bridge.Get(), L"tag") : via.empty();
 }
 
+// Only the app-generated video paths can be retired independently. Their
+// credentials cannot be carried forward from the failed profile.
+bool RetireVideoPaths(IJsonObject* config, bool* retired) {
+  const auto array = Array(config, L"outbounds");
+  const auto rows = Rows(array.Get());
+  const auto group = Tagged(rows, "pokrov-youtube");
+  if (!group || String(group.Get(), L"type") != "pokrov-youtube") return true;
+  const auto route = Object(config, L"route");
+  const auto paths = Strings(Array(group.Get(), L"outbounds").Get());
+  if (!route || String(route.Get(), L"final") == "pokrov-youtube" || !paths || paths->size() < 2) return false;
+  const auto primary = Tagged(rows, paths->front());
+  if (!primary || !ProtectedPeer(primary.Get())) return false;
+  std::set<std::string> obsolete;
+  for (size_t i = 1; i < paths->size(); ++i) {
+    const auto key = "pokrov-youtube-path-" + std::to_string(i);
+    const auto path = Tagged(rows, key);
+    if ((*paths)[i] != key || !path || String(path.Get(), L"type") != "vless" || !ProtectedPeer(path.Get())) return false;
+    obsolete.insert(key);
+    if (HasField(path.Get(), L"detour")) {
+      const auto hop = String(path.Get(), L"detour");
+      const auto relay = Tagged(rows, hop);
+      if (hop != key + "-bridge" || !relay || String(relay.Get(), L"type") != "vless" ||
+          !ProtectedPeer(relay.Get()) || HasField(relay.Get(), L"detour")) return false;
+      obsolete.insert(hop);
+    }
+  }
+  if (obsolete.count(paths->front()) || obsolete.count(String(route.Get(), L"final")) ||
+      UsesExitTags(config, route.Get(), obsolete)) return false;
+  for (const auto& row : rows) {
+    if (row.Get() == group.Get() || obsolete.count(String(row.Get(), L"tag"))) continue;
+    if (obsolete.count(String(row.Get(), L"detour"))) return false;
+    if (!HasField(row.Get(), L"outbounds")) continue;
+    const auto members = Strings(Array(row.Get(), L"outbounds").Get());
+    if (!members || std::any_of(members->begin(), members->end(),
+        [&](const auto& member) { return obsolete.count(member); })) return false;
+  }
+  obsolete.insert("pokrov-youtube");
+  ComPtr<JsonVector> entries;
+  UINT32 count = 0;
+  if (!Size(array.Get(), &count) || rows.size() != count || FAILED(array.As(&entries))) return false;
+  for (UINT32 i = count; i > 0; --i) {
+    if (obsolete.count(String(rows[i - 1].Get(), L"tag")) && FAILED(entries->RemoveAt(i - 1))) return false;
+  }
+  *retired = true;
+  return true;
+}
+
 std::string UpdatedExit(const std::string& base, IJsonObject* source, IJsonObject* candidate, bool review) {
   const auto config = ParseObject(base);
   ExitGraph local, remote;
+  bool video = false;
+  if (!config || !RetireVideoPaths(config.Get(), &video)) return {};
   if (!ReadExitGraph(config.Get(), &local, !review) || !ReadExitGraph(source, &remote)) return {};
   const auto tls = Object(remote.exit.Get(), L"tls");
   const bool reality = Enabled(Object(tls.Get(), L"reality").Get(), L"enabled");
@@ -505,9 +554,22 @@ std::string UpdatedExit(const std::string& base, IJsonObject* source, IJsonObjec
   if (local.bridge && FAILED(local.rows->RemoveAt(local.bridge_index))) return {};
   if (remote.bridge) {
     const auto bridge = String(remote.bridge.Get(), L"tag");
+    if (video && bridge == "pokrov-youtube") return {};
     if (Tagged(Rows(Array(config.Get(), L"outbounds").Get()), bridge)) return {};
     ComPtr<IJsonValue> value;
     if (FAILED(remote.bridge.As(&value)) || FAILED(local.rows->Append(value.Get()))) return {};
+  }
+  if (video) {
+    // Keep local rules intact, now pointing only to the refreshed VPN exit.
+    const auto alias = ParseObject(R"({"type":"selector","tag":"pokrov-youtube","outbounds":[]})");
+    ComPtr<JsonVector> members;
+    ComPtr<IJsonValue> value;
+    ComPtr<JsonMap> properties;
+    if (!alias || !name.Set(L"default") || FAILED(alias.As(&properties)) ||
+        FAILED(properties->Insert(name.value, tag.Get(), &replaced))) return {};
+    const auto children = Array(alias.Get(), L"outbounds");
+    if (!children || FAILED(children.As(&members)) || FAILED(members->Append(tag.Get())) ||
+        FAILED(alias.As(&value)) || FAILED(local.rows->Append(value.Get()))) return {};
   }
   return Encode(config.Get());
 }

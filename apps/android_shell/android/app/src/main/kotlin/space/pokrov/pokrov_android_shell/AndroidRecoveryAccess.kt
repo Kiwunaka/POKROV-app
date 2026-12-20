@@ -239,6 +239,40 @@ internal class AndroidRecoveryAccess private constructor(
                 uses(route.optJSONArray("rule_set"), "download_detour") ||
                 uses(config.optJSONObject("dns")?.optJSONArray("servers"), "detour")
         }
+        // A refreshed exit carries no grant for the old YouTube reserves.
+        // Keep the app's rule target but bind it to the new protected leaf.
+        val videoTag = "pokrov-youtube"
+        val video = original[videoTag]?.takeIf { it.optString("type") == videoTag }
+        if (video != null) {
+            val paths = video.getJSONArray("outbounds")
+            require(paths.length() >= 2 && finalTag != videoTag)
+            requireVpn(original.getValue(paths.getString(0)))
+            val obsolete = mutableSetOf<String>()
+            for (i in 1 until paths.length()) {
+                val key = "pokrov-youtube-path-$i"
+                require(paths.getString(i) == key)
+                val path = original.getValue(key)
+                requireVpn(path)
+                require(path.getString("type") == "vless")
+                obsolete.add(key)
+                if (path.has("detour")) {
+                    val hop = path.getString("detour")
+                    require(hop == "$key-bridge")
+                    val relay = original.getValue(hop)
+                    requireVpn(relay)
+                    require(relay.getString("type") == "vless" && !relay.has("detour"))
+                    obsolete.add(hop)
+                }
+            }
+            require(!referenced(obsolete) && paths.getString(0) !in obsolete && finalTag !in obsolete)
+            for ((key, row) in original) if (key != videoTag && key !in obsolete) {
+                require(row.optString("detour") !in obsolete)
+                val members = row.optJSONArray("outbounds") ?: continue
+                require((0 until members.length()).none { members.getString(it) in obsolete })
+            }
+            original.keys.removeAll(obsolete)
+            original.remove(videoTag)
+        }
         // A failed Auto group can be replaced as a unit only when its paths
         // all represent the same exit. Scheduled moves still require an exact leaf.
         val selector = original.getValue(finalTag)
@@ -329,6 +363,10 @@ internal class AndroidRecoveryAccess private constructor(
             target.put("detour", detour)
         }
         rows.put(target.put("tag", tag))
+        if (video != null) {
+            rows.put(JSONObject().put("type", "selector").put("tag", videoTag)
+                .put("default", tag).put("outbounds", JSONArray().put(tag)))
+        }
         config.put("outbounds", rows).toString()
     }.getOrNull()
 }

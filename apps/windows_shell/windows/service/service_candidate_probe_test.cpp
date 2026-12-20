@@ -149,6 +149,19 @@ void TestRecoveryResponse() {
          update.routes.front().body.find("chosen") != std::string::npos &&
          update.routes.front().body.find("local") != std::string::npos &&
          update.routes.front().body.find("remote") == std::string::npos, "response changed local route policy");
+  auto video = original_exit;
+  video.insert(video.find("\"final\":\"chosen\""), R"("rules":[{"outbound":"pokrov-youtube"}],)");
+  video.insert(video.rfind(']'), R"(,{"type":"vless","tag":"pokrov-youtube-path-1","server":"192.0.2.9",
+    "server_port":443,"tls":{"enabled":true}},
+    {"type":"pokrov-youtube","tag":"pokrov-youtube","outbounds":["chosen","pokrov-youtube-path-1"]})");
+  const auto renewed = ReadRecoveryUpdate(grant, video, fresh_response, 1);
+  Expect(renewed.routes.size() == 1 &&
+         renewed.routes.front().body.find("pokrov-youtube-path-1") == std::string::npos &&
+         renewed.routes.front().body.find(R"("default":"chosen")") != std::string::npos &&
+         renewed.routes.front().body.find(R"("outbound":"pokrov-youtube")") != std::string::npos,
+         "video rules lost the refreshed protected exit");
+  video.insert(video.find("pokrov-youtube") + std::string("pokrov-youtube").size(), "-path-1");
+  Expect(ReadRecoveryUpdate(grant, video, fresh_response, 1).routes.empty(), "shared video path discarded");
   const std::string pinned = R"({"route":{"final":"chosen"},"outbounds":[
     {"type":"selector","tag":"chosen","default":"exit","outbounds":["exit"]},
     {"type":"vless","tag":"unused","server":"192.0.2.3","server_port":443,"uuid":"fixture","tls":{"enabled":true}},

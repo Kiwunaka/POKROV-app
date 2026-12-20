@@ -63,6 +63,27 @@ class AndroidRecoveryAccessTest {
         assertEquals(grant.until, route.untilMillis)
     }
 
+    @Test fun refreshKeepsVideoRulesOnTheNewExitWithoutReusingOldKeys() {
+        val active = JSONObject(config)
+        val rows = active.getJSONArray("outbounds")
+        val reserve = "pokrov-youtube-path-1"
+        rows.put(JSONObject(rows.getJSONObject(1).toString()).put("tag", reserve))
+        rows.put(JSONObject("""{"type":"pokrov-youtube","tag":"pokrov-youtube","outbounds":["exit","$reserve"]}"""))
+        val rule = JSONObject().put("outbound", "pokrov-youtube")
+        active.getJSONObject("route").getJSONArray("rules").put(rule)
+        fun refresh() = grant.decode(reply(), AndroidRecoveryRoute(base.profile, active.toString(), 100),
+            System.currentTimeMillis())
+        val updated = (refresh() as AndroidRecoveryAccess.Result.Fresh).routes.single()
+        val result = JSONObject(updated.config)
+        assertEquals(active.getJSONObject("route").toString(), result.getJSONObject("route").toString())
+        assertFalse(updated.config.contains(reserve) || updated.config.contains("old.invalid"))
+        val alias = result.getJSONArray("outbounds").getJSONObject(2)
+        assertEquals("pokrov-youtube", alias.getString("tag"))
+        assertEquals("exit", alias.getString("default"))
+        rule.put("outbound", reserve)
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
+    }
+
     @Test fun pinnedBridgeWithUnusedDirectCopyCanRecoverDirectly() {
         val active = JSONObject(config)
         val rows = active.getJSONArray("outbounds")
