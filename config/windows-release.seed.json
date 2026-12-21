@@ -50,7 +50,7 @@
       "OpenFlux-LICENSE.txt",
       "SCTP-LICENSE.txt"
     ],
-    "release_tag": "v1.2.23",
+    "release_tag": "v1.2.24",
     "desktop_abi": 2
   },
   "app_local_msvc_runtime": {
