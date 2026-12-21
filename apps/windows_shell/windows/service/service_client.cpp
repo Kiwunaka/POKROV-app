@@ -382,6 +382,7 @@ ExchangeResult Exchange(Command command, const std::string& body,
   }
   const DWORD ipc_wait_ms = command == Command::kConfigureBoundSmartAccessRuntimeControl ? kBoundRuntimeControlIpcWaitMs
       : recovery_read ? kRecoveryReadIpcWaitMs
+      : command == Command::kCheckServices ? 30000
       : command == Command::kConnectionSpeedTest ? 75000
       : command == Command::kObserveNetworkContext ? 7000 : short_control ? 3000
       : (command == Command::kConnect || command == Command::kReplaceManagedProfile) ? kStandardConnectIpcWaitMs
@@ -1041,7 +1042,7 @@ ServiceRuntimeSnapshot InvokeService(Command command, const std::string& body,
     }
     return result;
   }
-  if (command == Command::kConnectionSpeedTest) {
+  if (command == Command::kConnectionSpeedTest || command == Command::kCheckServices) {
     if (result.command_accepted && exchange.response->body.size() <= 256) {
       result.connection_speed_json = exchange.response->body;
     }

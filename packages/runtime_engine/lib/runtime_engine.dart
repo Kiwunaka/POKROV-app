@@ -3299,7 +3299,7 @@ String _materializePokrovCoreConfig(
     if (policy.transport == WarpRuntimeTransport.masqueH2) 'mode': 'masque_h2',
     'unique_identifier': policy.id.trim().isEmpty ? 'p1' : policy.id.trim(),
     'profile': profile,
-    'mtu': 1280,
+    if (!warpDirect || policy.transport != WarpRuntimeTransport.wireguard) 'mtu': 1280,
     if (helperDomainResolver != null) 'domain_resolver': helperDomainResolver,
     if (warpOverProxy && proxyTag != null)
       'detour': proxyTag
@@ -3317,9 +3317,9 @@ String _materializePokrovCoreConfig(
       !const {'auto', 'auto4', 'auto6', 'default', 'random'}
           .contains(cleanIp.toLowerCase())) {
     endpoint['server'] = cleanIp;
-    if (policy.cleanPort > 0 && policy.cleanPort <= 65535) {
-      endpoint['server_port'] = policy.cleanPort;
-    }
+  }
+  if (policy.cleanPort > 0 && policy.cleanPort <= 65535) {
+    endpoint['server_port'] = policy.cleanPort;
   }
   final noiseCount = policy.noise.trim().isEmpty && warpDirect
       ? '1-3'
@@ -4631,6 +4631,26 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     return response == null
         ? const RuntimeLiveStats.unavailable()
         : RuntimeLiveStats.fromMap(response);
+  }
+
+  Future<Map<String, int>?> checkServices(String profileDigest) async {
+    if (hostPlatform != HostPlatform.android && hostPlatform != HostPlatform.windows) return null;
+    try {
+      final raw = await _runtimeChannel.invokeMethod<String>(
+        'runtimeEngine.checkServices', {'profileDigest': profileDigest},
+      );
+      if (raw == null || raw.isEmpty) return null;
+      final data = jsonDecode(raw);
+      if (data is! Map<String, dynamic> || data.isEmpty ||
+          !data.values.every((v) => v is int && (v == 0 || v >= 100 && v <= 599))) return null;
+      return Map<String, int>.from(data);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    } on FormatException {
+      return null;
+    }
   }
 
   Future<RuntimeConnectionSpeed?> measureConnectionSpeed(String profileDigest) async {

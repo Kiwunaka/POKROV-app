@@ -2731,7 +2731,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             return true
         }
 
-        internal fun connectionSpeedTest(profile: String, hostActive: () -> Boolean): String? {
+        internal fun checkRoute(profile: String, services: Boolean, hostActive: () -> Boolean): String? {
             val owner = runtimeOwner ?: return null
             val server = owner.commandServer ?: return null
             val session = owner.activeRuntimeSession ?: return null
@@ -2747,7 +2747,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             if (cancelled.isCancelled() || !speedTestRunning.compareAndSet(false, true)) return null
             return try {
                 val measured = CommandServer::class.java
-                    .getMethod("connectionSpeedTest", RuntimeProbeCancellation::class.java)
+                    .getMethod(if (services) "checkServices" else "connectionSpeedTest", RuntimeProbeCancellation::class.java)
                     .invoke(server, cancelled) as? String
                 measured?.takeUnless { cancelled.isCancelled() }
             } catch (_: ReflectiveOperationException) {

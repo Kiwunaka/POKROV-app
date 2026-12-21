@@ -48,6 +48,8 @@ class _ConnectionSpeedController extends ChangeNotifier {
     _SpeedTestRoute route
   })? lastTest;
   bool running = false;
+  bool checkingServices = false;
+  int revision = 0;
   bool _disposed = false;
   String? message;
 
@@ -55,6 +57,7 @@ class _ConnectionSpeedController extends ChangeNotifier {
     final route = readRoute();
     if (route == _lastRoute) return;
     _lastRoute = route;
+    revision++;
     if (lastTest != null && lastTest!.route != route) {
       lastTest = null;
       message = 'Подключение изменилось. Запусти новый тест.';
@@ -64,9 +67,23 @@ class _ConnectionSpeedController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<Map<String, int>?> checkServices(_SpeedTestRoute route) async {
+    if (running || checkingServices || readRoute() != route) return null;
+    checkingServices = true;
+    final startRevision = revision;
+    notifyListeners();
+    try {
+      final result = await route.engine.checkServices(route.profile);
+      return !_disposed && revision == startRevision && readRoute() == route ? result : null;
+    } finally {
+      checkingServices = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<void> start() async {
     final route = readRoute();
-    if (route == null || running) return;
+    if (route == null || running || checkingServices) return;
     _lastRoute = route;
     running = true;
     message = null;
@@ -119,7 +136,7 @@ class _ConnectionSpeedCard extends StatelessWidget {
                   if (route != null || controller.running)
                     FilledButton.tonalIcon(
                       key: const ValueKey('home-speed-test'),
-                      onPressed: route != null && !controller.running ? controller.start : null,
+                      onPressed: route != null && !controller.running && !controller.checkingServices ? controller.start : null,
                       icon: controller.running
                           ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.speed_rounded, size: 20),
@@ -145,6 +162,7 @@ class _ConnectionSpeedCard extends StatelessWidget {
                 ]),
                 Text(_speedTestTime(last.time), style: secondary),
               ],
+              if (route != null) _ServiceCheckButton(controller, route),
               if (controller.message case final message?)
                 Semantics(liveRegion: true, child: Text(message, style: secondary)),
             ]);
@@ -194,7 +212,7 @@ class _ConnectionSpeedCard extends StatelessWidget {
                   const SizedBox(height: 4),
                   TextButton.icon(
                     key: const ValueKey('connection-speed-start'),
-                    onPressed: route == null || controller.running
+                    onPressed: route == null || controller.running || controller.checkingServices
                         ? null
                         : controller.start,
                     icon: controller.running
@@ -206,6 +224,7 @@ class _ConnectionSpeedCard extends StatelessWidget {
                         controller.running ? 'Измеряем…' : 'Измерить скорость'),
                   ),
                 ],
+                if (route != null) _ServiceCheckButton(controller, route),
                 if (controller.message case final message?)
                   Semantics(
                       liveRegion: true,
@@ -222,3 +241,96 @@ String _speedMbps(double value) =>
 
 String _speedTestTime(DateTime time) =>
     '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+
+class _ServiceCheckButton extends StatelessWidget {
+  const _ServiceCheckButton(this.controller, this.route);
+
+  final _ConnectionSpeedController controller;
+  final _SpeedTestRoute route;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerLeft,
+    child: TextButton.icon(
+      key: const ValueKey('check-services'),
+      icon: const Icon(Icons.public_rounded, size: 19),
+      label: Text(controller.checkingServices ? 'Проверяем сайты…' : 'Проверить сервисы'),
+      onPressed: controller.running || controller.checkingServices ? null : () {
+        final revision = controller.revision;
+        final check = controller.checkServices(route);
+        showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Доступ через VPN'),
+            content: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, _) {
+                    if (controller.revision != revision || controller.readRoute() != route) {
+                      return const Text('Подключение изменилось. Повтори проверку.');
+                    }
+                    return FutureBuilder<Map<String, int>?>(
+                      future: check,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState != ConnectionState.done) {
+                          return const Column(mainAxisSize: MainAxisSize.min, children: [
+                            LinearProgressIndicator(),
+                            SizedBox(height: 16),
+                            Text('Проверяем ответы сайтов…'),
+                          ]);
+                        }
+                        final statuses = snapshot.data;
+                        if (statuses == null) return const Text('Проверка не завершена. Проверь подключение и повтори попытку.');
+                        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          for (final name in const ['YouTube', 'Telegram', 'Instagram', 'ChatGPT', 'Gemini', 'Discord', 'TikTok'])
+                            _ServiceStatus(name, statuses[name.toLowerCase()]),
+                          const SizedBox(height: 12),
+                          Text('Проверяем главные страницы. Для входа и просмотра контента могут действовать другие ограничения.',
+                            style: Theme.of(context).textTheme.bodySmall),
+                        ]);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Закрыть'))],
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class _ServiceStatus extends StatelessWidget {
+  const _ServiceStatus(this.name, this.status);
+
+  final String name;
+  final int? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, icon) = switch (status ?? -1) {
+      >= 200 && < 300 => ('Открывается', Icons.check_circle_outline),
+      >= 300 && < 400 => ('Перенаправление', Icons.redo_rounded),
+      401 => ('Нужен вход', Icons.lock_outline),
+      403 || 451 => ('Доступ закрыт', Icons.block),
+      429 => ('Лимит запросов', Icons.schedule),
+      0 => ('Нет ответа', Icons.cloud_off_outlined),
+      -1 => ('Нет данных', Icons.help_outline),
+      _ => ('Ошибка HTTP $status', Icons.error_outline),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(children: [
+        Icon(icon, size: 18, color: status != null && status! >= 200 && status! < 300
+            ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.onSurfaceVariant),
+        const SizedBox(width: 8),
+        Expanded(flex: 4, child: Text(name)),
+        Expanded(flex: 6, child: Text(label, textAlign: TextAlign.end)),
+      ]),
+    );
+  }
+}

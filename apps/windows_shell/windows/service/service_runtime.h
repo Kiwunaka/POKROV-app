@@ -54,7 +54,7 @@ class CoreRuntime {
                                     const CheckInterruption& interrupted) {
     return "";
   }
-  virtual ConnectionSpeedTest PrepareConnectionSpeedTest() { return {}; }
+  virtual ConnectionSpeedTest PrepareRouteCheck(bool /*services*/) { return {}; }
   virtual std::string ReadTunnelTraffic() { return {}; }
   virtual void SetOperationalEventSink(ServiceEventSink* events) {}
   virtual FirstOwnedDnsState FirstOwnedDnsObservation() const {
@@ -209,10 +209,10 @@ class RuntimeHost {
   CoreRuntime* RunningTrafficCore() {
     return phase_ == Phase::kRunning && !TransitionGuardArmed() ? core_.get() : nullptr;
   }
-  ConnectionSpeedTest PrepareConnectionSpeedTest(const std::string& profile) {
+  ConnectionSpeedTest PrepareRouteCheck(const std::string& profile, bool services) {
     if (phase_ != Phase::kRunning || !core_egress_validated_ ||
         effective_profile_digest_ != profile || TransitionGuardArmed()) return {};
-    return core_->PrepareConnectionSpeedTest();
+    return core_->PrepareRouteCheck(services);
   }
   bool TransitionGuardArmed() const { return transition_guard_ && transition_guard_->IsArmed(); }
   RuntimeResult AcknowledgeSmartAccessRestrictions(const std::string& digest);

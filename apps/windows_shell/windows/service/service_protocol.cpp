@@ -179,6 +179,7 @@ bool IsKnownCommand(Command command) {
     case Command::kConfigureRecoveryProfiles:
     case Command::kObserveNetworkContext:
     case Command::kConnectionSpeedTest:
+    case Command::kCheckServices:
     case Command::kReadTunnelTraffic:
       return true;
   }
@@ -241,6 +242,7 @@ bool IsValidFrame(const Frame& frame) {
                   : (frame.command == Command::kStageProfile || frame.command == Command::kStageBoundProfile || frame.command == Command::kReplaceManagedProfile)
                   ? IsBoundedProfile(frame.body)
                    : (frame.command == Command::kConnect || frame.command == Command::kConnectionSpeedTest ||
+                          frame.command == Command::kCheckServices ||
                           frame.command == Command::kRevokeRoutingCatalog ||
                          frame.command == Command::kAcknowledgeSmartAccessRestrictions || frame.command == Command::kReadSmartAccessLeases
                          ? IsProfileDigest(frame.body)

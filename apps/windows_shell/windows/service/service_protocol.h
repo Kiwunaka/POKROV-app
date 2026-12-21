@@ -208,6 +208,7 @@ enum class Command : std::uint16_t {
   kReadTunnelTraffic = 34,
   kConfigureRecoveryProfiles = 35,
   kConfigureRecoveryAccess = 36,
+  kCheckServices = 37,
 };
 
 bool IsConnectCommand(Command command);

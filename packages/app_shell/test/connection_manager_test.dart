@@ -2111,6 +2111,11 @@ void main() {
     var active = 'a' * 64;
     var tests = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'runtimeEngine.checkServices') {
+        expect(call.arguments['profileDigest'], active);
+        return jsonEncode({'youtube': 200, 'telegram': 302, 'instagram': 403,
+          'chatgpt': 0, 'gemini': 200, 'discord': 200, 'tiktok': 429});
+      }
       if (call.method == 'runtimeEngine.connectionSpeedTest') {
         tests++;
         expect(call.arguments['profileDigest'], active);
@@ -2159,8 +2164,17 @@ void main() {
     }
     await resume();
     expect(result, findsOneWidget);
+    final services = find.byKey(const ValueKey('check-services'));
+    await tester.ensureVisible(services);
+    await tester.tap(services);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Доступ закрыт'), findsOneWidget);
+    expect(find.text('Нет ответа'), findsOneWidget);
+    expect(find.text('Открывается'), findsNWidgets(3));
     active = 'b' * 64;
     await resume();
+    expect(find.text('Подключение изменилось. Повтори проверку.'), findsOneWidget);
     expect(result, findsNothing);
     expect(tests, 1);
   });

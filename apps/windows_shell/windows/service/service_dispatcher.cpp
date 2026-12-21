@@ -616,14 +616,15 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
     auto totals = core->ReadTunnelTraffic();
     return {totals.empty() ? Status::kNotReady : Status::kOk, std::move(totals)};
   }
-  if (request.command == Command::kConnectionSpeedTest) {
+  if (request.command == Command::kConnectionSpeedTest || request.command == Command::kCheckServices) {
+    const bool services = request.command == Command::kCheckServices;
     std::unique_lock<std::mutex> speed_test(speed_test_lock_, std::try_to_lock);
     if (!speed_test.owns_lock()) return {Status::kNotReady, "speed_test_busy"};
     ConnectionSpeedTest test;
     {
       std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
       WaitForEgressRead(execution, deadline);
-      if (execution.owns_lock()) test = runtime_->PrepareConnectionSpeedTest(request.body);
+      if (execution.owns_lock()) test = runtime_->PrepareRouteCheck(request.body, services);
     }
     if (!test) return {Status::kNotReady, "speed_test_unavailable"};
     const auto network = candidate_network_();
@@ -640,7 +641,7 @@ RuntimeResult RuntimeDispatcher::Execute(const Frame& request, HANDLE stop_event
     std::unique_lock<std::mutex> execution(execution_lock_, std::try_to_lock);
     if (!result.empty()) WaitForEgressRead(execution, deadline);
     if (result.empty() || !execution.owns_lock() || interrupted() != OperationInterruption::kNone ||
-        !runtime_->PrepareConnectionSpeedTest(request.body)) return {Status::kNotReady, "speed_test_incomplete"};
+        !runtime_->PrepareRouteCheck(request.body, services)) return {Status::kNotReady, "speed_test_incomplete"};
     return {Status::kOk, std::move(result)};
   }
   if (request.command == Command::kProbeCandidate) return ProbeCandidate(request, stop_event, deadline, client_pipe);

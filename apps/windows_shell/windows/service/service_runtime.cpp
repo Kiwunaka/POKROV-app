@@ -663,6 +663,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
     smart_access_probe_version_ = 0;
     probe_selected_outbound_ = nullptr;
     probe_runtime_egress_ = nullptr;
+    check_services_ = nullptr;
     connection_speed_test_ = nullptr;
     tunnel_traffic_ = nullptr;
     routing_catalog_control_version_ = 0;
@@ -695,6 +696,8 @@ class InstalledCoreRuntime final : public CoreRuntime {
         ::GetProcAddress(module_, "pokrovCoreStartInterruptibleV1"));
     probe_candidate_ = reinterpret_cast<ProbeCandidateFunction>(
         ::GetProcAddress(module_, "pokrovCoreProbeCandidateV1"));
+    check_services_ = reinterpret_cast<ConnectionSpeedTestFunction>(
+        ::GetProcAddress(module_, "pokrovCoreCheckServicesV1"));
     connection_speed_test_ = reinterpret_cast<ConnectionSpeedTestFunction>(
         ::GetProcAddress(module_, "pokrovCoreConnectionSpeedTestV1"));
     tunnel_traffic_ = reinterpret_cast<TunnelTrafficFunction>(
@@ -978,10 +981,11 @@ class InstalledCoreRuntime final : public CoreRuntime {
     return std::to_string(up) + ";" + std::to_string(down) + ";" + std::to_string(since);
   }
 
-  ConnectionSpeedTest PrepareConnectionSpeedTest() override {
-    if (connection_speed_test_ == nullptr || free_string_ == nullptr) return {};
+  ConnectionSpeedTest PrepareRouteCheck(bool services) override {
+    const auto test = services ? check_services_ : connection_speed_test_;
+    if (test == nullptr || free_string_ == nullptr) return {};
     // The verified Core module stays loaded for the life of this process.
-    return [test = connection_speed_test_, release = free_string_](const CheckInterruption& stop) {
+    return [test, release = free_string_](const CheckInterruption& stop) {
       char* value = test(CheckCoreInterruption, const_cast<CheckInterruption*>(&stop));
       if (value == nullptr) return std::string{};
       std::string result(value);
@@ -1180,6 +1184,7 @@ class InstalledCoreRuntime final : public CoreRuntime {
   ProbeCandidateFunction probe_candidate_ = nullptr;
   ProbeSelectedOutboundFunction probe_selected_outbound_ = nullptr;
   ProbeRuntimeEgressFunction probe_runtime_egress_ = nullptr;
+  ConnectionSpeedTestFunction check_services_ = nullptr;
   ConnectionSpeedTestFunction connection_speed_test_ = nullptr;
   TunnelTrafficFunction tunnel_traffic_ = nullptr;
   StopFunction stop_ = nullptr;

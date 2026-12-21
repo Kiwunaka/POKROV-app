@@ -455,7 +455,7 @@ bool FlutterWindow::QueueRuntime(pokrov::service::Command command, std::string b
        command == Command::kStageBoundProfile ||
        command == Command::kInvalidateProfile || command == Command::kInitialize)) return false;
   const bool diagnostic = command == Command::kDiagnosticState || command == Command::kObserveNetworkContext ||
-                          command == Command::kConnectionSpeedTest;
+                          command == Command::kConnectionSpeedTest || command == Command::kCheckServices;
   if (diagnostic && !diagnostic_tasks_) {
     const HWND window = GetHandle();
     diagnostic_tasks_ = std::make_unique<RuntimeTaskRunner>([window] {
@@ -1463,15 +1463,16 @@ bool FlutterWindow::OnCreate() {
           }
           return;
         }
-        if (call.method_name() == "runtimeEngine.connectionSpeedTest") {
+        if (call.method_name() == "runtimeEngine.connectionSpeedTest" || call.method_name() == "runtimeEngine.checkServices") {
+          const bool services = call.method_name() == "runtimeEngine.checkServices";
           const auto* profile = StringArgument(MapArguments(call), "profileDigest");
           if (profile == nullptr || !pokrov::service::IsProfileDigest(*profile)) {
             reply->Error("speed_test_unavailable", "A current tunnel profile is required.");
             return;
           }
-          if (!QueueRuntime(Command::kConnectionSpeedTest, *profile, [reply](auto snapshot) {
+          if (!QueueRuntime(services ? Command::kCheckServices : Command::kConnectionSpeedTest, *profile, [reply](auto snapshot) {
                 if (snapshot.connection_speed_json.empty()) {
-                  reply->Error("speed_test_incomplete", "Connection speed was not measured.");
+                  reply->Error("route_check_incomplete", "Connection check did not finish.");
                 } else {
                   reply->Success(flutter::EncodableValue(snapshot.connection_speed_json));
                 }
