@@ -320,6 +320,7 @@ extension ConnectionChanges on ConnectionManager {
     if (candidate.isNotEmpty &&
         candidate != _clientExperience.preferredCandidateRef &&
         !(_transportCatalog?.candidates.any((c) => c.candidateRef == candidate) ?? false) &&
+        !(_requestedCountryCatalog?.candidates.any((c) => c.candidateRef == candidate) ?? false) &&
         !whitelistCandidates.any((c) => isAutomaticWhitelistPreference(candidate)
             ? c.profileRef == whitelistProfile(candidate)
             : c.candidateRef == candidate)) {

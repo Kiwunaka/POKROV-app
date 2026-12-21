@@ -4923,7 +4923,7 @@ class _PokrovSeedShellState extends State<PokrovSeedShell>
             onBack: _closePage,
             preferredCountryCode: draft.profile.preferredCountryCode,
             preferredCandidateRef: draft.profile.preferredCandidateRef,
-            transportCatalog: _connectionManager.transportCatalog,
+            transportCatalog: _connectionManager.locationTransportCatalog,
             onPreferredCountrySelected: _connectionManager.chooseCountry,
             onPreferredCandidateSelected: _connectionManager.chooseProtocol,
             selectedRouteMode: _selectedRouteMode,
