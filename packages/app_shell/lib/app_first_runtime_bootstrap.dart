@@ -11565,7 +11565,7 @@ class AppFirstRuntimeBootstrapper
       int? observedHttpStatus;
       try {
         final request = await client.getUrl(
-          Uri.parse(candidate).resolve('/api/health'),
+          Uri.parse(candidate).resolve('/api/health/ready'),
         );
         request.headers.set(HttpHeaders.acceptHeader, 'application/json');
         request.headers.set(
@@ -11592,9 +11592,15 @@ class AppFirstRuntimeBootstrapper
           lastHttpStatus = observedHttpStatus;
           lastOsErrorCode = null;
           lastProxyConnectFailure = false;
-          if (response.statusCode == HttpStatus.serviceUnavailable &&
-              response.headers.value('X-POKROV-Error') == 'api_pool_unavailable') {
-            poolUnavailable = true;
+          if (response.statusCode == HttpStatus.serviceUnavailable) {
+            if (response.headers.value('X-POKROV-Error') == 'api_pool_unavailable') {
+              poolUnavailable = true;
+            } else if (contentType?.mimeType == 'application/json') {
+              final status = jsonDecode(utf8.decode(bytes));
+              if (status is Map && status['database'] == 'unavailable') {
+                poolUnavailable = true;
+              }
+            }
           }
           if (response.statusCode == HttpStatus.unauthorized ||
               response.statusCode == HttpStatus.forbidden) {
@@ -11606,6 +11612,13 @@ class AppFirstRuntimeBootstrapper
         final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
         if (decoded is! Map) {
           lastFailureKind = 'origin_json_not_object';
+          lastHttpStatus = observedHttpStatus;
+          lastOsErrorCode = null;
+          lastProxyConnectFailure = false;
+          continue;
+        }
+        if (decoded['status'] != 'ok' || decoded['database'] != 'ok') {
+          lastFailureKind = 'origin_not_ready';
           lastHttpStatus = observedHttpStatus;
           lastOsErrorCode = null;
           lastProxyConnectFailure = false;

@@ -26,12 +26,13 @@ class _Response extends Stream<List<int>> implements HttpClientResponse {
   final int statusCode;
   @override
   final HttpHeaders headers = _Headers();
+  static const body = '{"status":"ok","database":"ok"}';
   @override
-  int get contentLength => 2;
+  int get contentLength => body.length;
   @override
   StreamSubscription<List<int>> listen(void Function(List<int>)? onData,
       {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
-      Stream<List<int>>.value(utf8.encode('{}')).listen(onData,
+      Stream<List<int>>.value(utf8.encode(body)).listen(onData,
           onError: onError, onDone: onDone, cancelOnError: cancelOnError);
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -120,7 +121,7 @@ void main() {
     final client = _Client((proxy, _, __) => proxy ? null : const SocketException('offline'));
     await _post(_bootstrapper(() => client, preflight: true));
     expect(client.routes.where((route) => !route.proxy).map((route) => route.path),
-        ['/api/health', '/api/health']);
+        ['/api/health/ready', '/api/health/ready']);
     expect(client.routes.where((route) => route.method == 'POST').map((route) => route.proxy), [true]);
     expect(starts, 1);
   });

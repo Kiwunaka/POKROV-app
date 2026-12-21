@@ -3153,15 +3153,19 @@ void main() {
       host.listen((request) async {
         await request.drain<void>();
         final response = request.response;
-        if (request.uri.path == '/api/health') {
+        if (request.uri.path == '/api/health/ready') {
           if (host == primary && denied) {
             response.statusCode = HttpStatus.forbidden;
-          } else if (waits == 0) {
+          } else if (waits == 0 && denied) {
             response.statusCode = HttpStatus.serviceUnavailable;
             response.headers.set('X-POKROV-Error', 'api_pool_unavailable');
+          } else if (waits == 0) {
+            response.statusCode = HttpStatus.serviceUnavailable;
+            response.headers.contentType = ContentType.json;
+            response.write('{"status":"unavailable","database":"unavailable"}');
           } else {
             response.headers.contentType = ContentType.json;
-            response.write('{"status":"ok"}');
+            response.write('{"status":"ok","database":"ok"}');
           }
         } else {
           expect(request.uri.path, '/api/client/session/start-trial');

@@ -5779,7 +5779,9 @@ void main() {
       await for (final request in server) {
         await utf8.decoder.bind(request).join();
         request.response.headers.contentType = ContentType.json;
-        request.response.write(jsonEncode(request.uri.path == '/api/client/session/start-trial'
+        request.response.write(jsonEncode(request.uri.path == '/api/health/ready'
+            ? {'status': 'ok', 'database': 'ok'}
+            : request.uri.path == '/api/client/session/start-trial'
             ? {'session': {'session_token': 'awg-test-session', 'account_id': 'awg-test-account'},
                 'provisioning': {'status': 'ready', 'sync_ok': true}}
             : request.uri.path == '/api/client/profile/managed' ? {
@@ -5965,7 +5967,9 @@ void main() {
         await utf8.decoder.bind(request).join();
         request.response.headers.contentType = ContentType.json;
         var response = <String, Object?>{'ok': true};
-        if (request.uri.path == '/api/client/session/start-trial') {
+        if (request.uri.path == '/api/health/ready') {
+          response = {'status': 'ok', 'database': 'ok'};
+        } else if (request.uri.path == '/api/client/session/start-trial') {
           response = {'session': {'session_token': 'fixture-session', 'account_id': 'fixture-account'},
             'provisioning': {'status': 'ready', 'sync_ok': true}};
         } else if (request.uri.path == '/api/client/profile/managed') {
