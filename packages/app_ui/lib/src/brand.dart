@@ -37,10 +37,7 @@ class _PokrovBannerState extends State<PokrovBanner> {
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(26),
     child: Stack(fit: StackFit.passthrough, children: [
-      Positioned.fill(child: SnapshotWidget(
-        controller: _artwork,
-        autoresize: true,
-        child: AnimatedContainer(
+      Positioned.fill(child: _background(context, AnimatedContainer(
           onEnd: () => _artwork.allowSnapshotting = true,
           duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : PokrovMotion.quick,
           decoration: BoxDecoration(gradient: RadialGradient(
@@ -54,12 +51,19 @@ class _PokrovBannerState extends State<PokrovBanner> {
             stops: const [0, .22, .58, 1],
             transform: const GradientRotation(.03),
           )),
-          child: const CustomPaint(painter: _SilkPainter(), isComplex: true),
-        ),
-      )),
+          child: const RepaintBoundary(child: CustomPaint(painter: _SilkPainter(), isComplex: true)),
+        ))),
       Material(type: MaterialType.transparency, child: widget.child),
     ]),
   );
+
+  Widget _background(BuildContext context, Widget child) {
+    // Resizing a desktop window otherwise creates a synchronous image per size.
+    if (Theme.of(context).platform == TargetPlatform.windows) {
+      return RepaintBoundary(child: child);
+    }
+    return SnapshotWidget(controller: _artwork, autoresize: true, child: child);
+  }
 }
 
 class _SilkPainter extends CustomPainter {
