@@ -8958,7 +8958,7 @@ void main() {
   });
 
   testWidgets('Windows reports only the failed check when the service clears both readiness flags', (tester) async {
-    PokrovDiagnosticsReport report(String? failure, {bool pending = false}) =>
+    PokrovDiagnosticsReport report(String? failure, {bool pending = false, bool degraded = false}) =>
         PokrovDiagnosticsPresenter.fromRuntime(
           hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel,
           statusLabel: 'fixture', warpState: 'disabled', now: DateTime.utc(2026, 12, 15),
@@ -8970,6 +8970,7 @@ void main() {
             artifactDirectory: null, coreBinaryPath: null, helperBinaryPath: null, stagedConfigPath: null,
             canInitialize: false, canConnect: true, message: 'fixture',
             connectionPending: pending, lastFailureKind: failure,
+            dnsState: degraded ? RuntimeDiagnosticState.degraded : RuntimeDiagnosticState.unknown,
             dnsReady: false, coreEgressValidated: false, coreEgressValidationRequired: true,
           ),
         );
@@ -8982,6 +8983,9 @@ void main() {
     expect(unavailable.errorCode, 'CONN-008');
     expect(warnings(report('core_egress_tls_timeout')), ['egress']);
     expect(warnings(report('core_egress_dns_failed')), ['dns']);
+    expect(warnings(report('candidate_selection_exhausted', degraded: true)), ['tunnel']);
+    expect(report('candidate_selection_exhausted', degraded: true).errorCode, 'CONN-008');
+    expect(warnings(report(null, degraded: true)), isEmpty);
     expect(warnings(report('network_unavailable')), ['routes']);
     expect(warnings(report('core_start_failed')), ['tunnel']);
     expect(warnings(report(null)), isEmpty);
@@ -10251,6 +10255,7 @@ void main() {
           request.response.statusCode = HttpStatus.serviceUnavailable;
           request.response.write('{"detail":"temporarily unavailable"}');
         } else if (request.uri.path == '/api/client/profile/managed' && ++managedProfileRequests == 1) {
+          expect(request.headers.value('X-POKROV-Require-Exit'), '1');
           const warpRef = 'warp:warp_free:warp_direct';
           request.response.write(jsonEncode({
             'profile_revision': 'synthetic-warp', 'config_format': 'singbox-json',

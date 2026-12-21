@@ -942,8 +942,7 @@ abstract final class PokrovDiagnosticsPresenter {
         failure == 'network_unavailable' || failure == 'default_network_unavailable') {
       return 'routes';
     }
-    if (snapshot.dnsState == RuntimeDiagnosticState.degraded ||
-        failure == 'core_egress_dns_failed') return 'dns';
+    if (_dnsFailed(snapshot)) return 'dns';
     if (failure.startsWith('core_egress_')) return 'egress';
     if (failure.isNotEmpty && failure != 'notification_permission_denied') return 'tunnel';
     if (snapshot.phase == RuntimePhase.running && snapshot.coreEgressValidated == false) {
@@ -963,7 +962,7 @@ abstract final class PokrovDiagnosticsPresenter {
           : PokrovDiagnosticMessageKey.disconnected;
     }
     if (snapshot?.hasDegradedHostDiagnostics == true ||
-        snapshot?.dnsReady == false ||
+        _dnsFailed(snapshot) ||
         snapshot?.coreEgressValidated == false) {
       return PokrovDiagnosticMessageKey.attention;
     }
@@ -1006,9 +1005,20 @@ abstract final class PokrovDiagnosticsPresenter {
         _ => PokrovDiagnosticEvidenceState.unknown,
       };
 
+  static bool _dnsFailed(RuntimeSnapshot? snapshot) {
+    if (snapshot == null || snapshot.connectionPending || snapshot.transportProofPending == true) return false;
+    final failure = snapshot.lastFailureKind?.trim() ?? '';
+    if (failure.isNotEmpty && failure != 'notification_permission_denied') {
+      return OperationalFailureMapper.connection(failure) == 'DNS-002';
+    }
+    // Profile selection can clear readiness before the first DNS probe.
+    return snapshot.phase == RuntimePhase.running &&
+        snapshot.uplinkState != RuntimeDiagnosticState.degraded &&
+        snapshot.dnsState == RuntimeDiagnosticState.degraded;
+  }
+
   static PokrovDiagnosticEvidenceState _dnsState(RuntimeSnapshot? snapshot) {
-    if (snapshot?.dnsReady == false ||
-        snapshot?.dnsState == RuntimeDiagnosticState.degraded) {
+    if (_dnsFailed(snapshot)) {
       return PokrovDiagnosticEvidenceState.attention;
     }
     if (snapshot?.dnsReady == true &&
@@ -1043,8 +1053,7 @@ abstract final class PokrovDiagnosticsPresenter {
     if (failure.isNotEmpty && failure != 'notification_permission_denied') {
       return OperationalFailureMapper.connection(failure);
     }
-    if (snapshot?.dnsReady == false ||
-        snapshot?.dnsState == RuntimeDiagnosticState.degraded) {
+    if (_dnsFailed(snapshot)) {
       return 'DNS-002';
     }
     if (snapshot?.coreEgressValidated == false) {
@@ -1117,11 +1126,8 @@ PreparedSupportBundle preparePokrovClientSupportBundle({
           RuntimeHostHealth.degraded => 'failed',
           _ => 'unknown',
         },
-        dnsState: failedCheck == 'dns' ? 'failed' : switch (snapshot?.dnsState) {
-          RuntimeDiagnosticState.healthy => 'healthy',
-          RuntimeDiagnosticState.degraded => 'failed',
-          _ => 'unknown',
-        },
+        dnsState: (windows ? failedCheck == 'dns' : PokrovDiagnosticsPresenter._dnsFailed(snapshot))
+            ? 'failed' : snapshot?.dnsState == RuntimeDiagnosticState.healthy ? 'healthy' : 'unknown',
         egressState: switch ((
           snapshot?.coreEgressValidated,
           snapshot?.uplinkState,

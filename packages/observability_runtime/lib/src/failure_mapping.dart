@@ -203,6 +203,8 @@ abstract final class OperationalFailureMapper {
     'core_egress_response_timeout': 'TRANSPORT-007',
     'core_egress_timeout': 'TRANSPORT-001',
     'connect_deadline': 'CONN-008',
+    'candidate_selection_exhausted': 'CONN-008',
+    'access_preparing': 'API-011',
     'deadline_exceeded': 'CONN-008',
     'core_egress_probe_unavailable': 'CONN-008',
     'desktop_tun_egress_probe_failed': 'EGRESS-001',

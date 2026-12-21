@@ -8384,6 +8384,7 @@ class AppFirstRuntimeBootstrapper
         bearerToken: state.sessionToken,
         hostPlatform: hostPlatform,
         headers: {'X-POKROV-Access-Preparing': '1',
+          if (waitForVpnNode) 'X-POKROV-Require-Exit': '1',
           if (autoProbe) 'X-POKROV-Auto-Probe': '1',
           if (onFirstConnect != null) 'X-POKROV-First-Connect': '1',
           if (carrierHeader != null) 'X-Portal-Carrier': carrierHeader},
