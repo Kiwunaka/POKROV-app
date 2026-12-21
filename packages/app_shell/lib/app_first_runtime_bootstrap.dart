@@ -4287,6 +4287,7 @@ class AppFirstRuntimeBootstrapper
       for (var attempt = 0; attempt < 2; attempt += 1) {
         requests.requireActive();
         accessPreparing = false;
+        Duration? lastPoolOutage;
         while (!state.hasSession) {
           requests.requireActive();
           currentOperation = null;
@@ -4300,8 +4301,16 @@ class AppFirstRuntimeBootstrapper
             final startUnavailable = failure.operation == 'POST /api/client/session/start-trial' &&
                 failure.statusCode == HttpStatus.serviceUnavailable &&
                 const {'database_writer_unavailable', 'api_pool_unavailable'}.contains(failure.code);
+            // Readiness probes can disconnect while a new writer takes over.
+            // Only a confirmed outage extends the initial activation wait.
+            if (startUnavailable || failure.code == 'api_pool_unavailable') {
+              lastPoolOutage = preparationClock.elapsed;
+            }
             final discoveryUnavailable = failure.operationalCode == 'API-002' &&
-                failure.code == 'api_pool_unavailable' && state.refreshToken.isEmpty;
+                state.refreshToken.isEmpty && lastPoolOutage != null &&
+                preparationClock.elapsed - lastPoolOutage < const Duration(minutes: 1) &&
+                (failure.code == 'api_pool_unavailable' ||
+                    const {'origin_socket', 'origin_http', 'origin_timeout'}.contains(failure.apiFailureKind));
             if (onAccessWaiting == null || !(startUnavailable || discoveryUnavailable)) rethrow;
             activationPending();
             await waitForRetry(const Duration(seconds: 2));

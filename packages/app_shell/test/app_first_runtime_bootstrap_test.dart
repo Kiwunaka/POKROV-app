@@ -3163,6 +3163,9 @@ void main() {
             response.statusCode = HttpStatus.serviceUnavailable;
             response.headers.contentType = ContentType.json;
             response.write('{"status":"unavailable","database":"unavailable"}');
+          } else if (waits == 1) {
+            (await response.detachSocket(writeHeaders: false)).destroy();
+            return;
           } else {
             response.headers.contentType = ContentType.json;
             response.write('{"status":"ok","database":"ok"}');
@@ -3199,7 +3202,7 @@ void main() {
     expect(waits, 0);
     denied = false;
     await expectLater(connect(), throwsA(isA<BootstrapFailure>().having((e) => e.code, 'recovery', 'device_recovery_required')));
-    expect(waits, 2);
+    expect(waits, 3);
     expect(proofs, hasLength(2));
     expect(proofs.first, isNotEmpty);
     expect(proofs.last == proofs.first, isTrue);
