@@ -168,7 +168,11 @@ class ConnectionExperienceReducer {
     int attempt = 1,
     bool boundProofPending = false,
   }) {
-    if (actionInFlight) {
+    // A status read on focus still owns the command lock. Keep showing the
+    // running snapshot until the host reports a change.
+    final observingTunnel = intent == ConnectionTransitionIntent.none &&
+        snapshot?.phase == RuntimePhase.running;
+    if (actionInFlight && !observingTunnel) {
       return switch (intent) {
         ConnectionTransitionIntent.permission =>
           ConnectionPermissionRequired(snapshot: snapshot),

@@ -1747,7 +1747,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     var samples = 0;
+    Completer<void>? resumeRead;
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'runtimeEngine.snapshot' && resumeRead != null) await resumeRead.future;
       expect(call.method, isNot(anyOf('runtimeEngine.stageManagedProfile', 'runtimeEngine.connect')));
       if (call.method == 'runtimeEngine.liveStats') {
         return {'available': true, 'counterOrigin': 1, 'uplinkTotalBytes': 80, 'downlinkTotalBytes': ++samples * 1024};
@@ -1789,8 +1791,14 @@ void main() {
     final visibleSamples = samples;
     await tester.pump(const Duration(seconds: 1));
     expect(samples, greaterThan(visibleSamples), reason: 'a visible graph stays live while another window has focus');
+    final beforeResume = samples;
+    resumeRead = Completer<void>();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    resumeRead.complete();
+    expect(samples, greaterThan(beforeResume), reason: 'a pending status read must not interrupt traffic polling');
+    expect(find.text('Отключить'), findsWidgets);
     await tester.pump(const Duration(milliseconds: 1200));
     await tester.tap(find.text('Настройки'));
     await tester.pump();
