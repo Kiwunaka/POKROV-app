@@ -9980,6 +9980,30 @@ void main() {
     expect(runtime.phase, RuntimePhase.configStaged);
   });
 
+  test('failed country switch keeps the running catalog and offers the requested protocols', () async {
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows)..supportsCandidates = true;
+    final de = _candidates.first;
+    final us = TransportCandidate(candidateRef: 'us:reality', profileRef: 'reality',
+      nodeCode: 'us', countryCode: 'US', protocol: 'vless', transport: 'tcp', protection: 'reality',
+      priority: 0, network: 'tcp', flow: '', minimumClientRelease: '1.5.0', minimumCoreRelease: null,
+      platforms: {HostPlatform.windows}, requiredFeatures: const {});
+    final service = _Bootstrapper(catalog: true, bundle: true)..candidates = [de];
+    final manager = _manager(runtime, service,
+        authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+    addTearDown(manager.dispose);
+    await manager.connect();
+    service.candidates = [us];
+    runtime.failedProbeCandidates.add(us.candidateRef);
+    await manager.chooseCountry('US');
+    expect(manager.transportCatalog?.candidates, [de]);
+    expect(manager.locationTransportCatalog?.candidates, [us]);
+    expect(runtime.handoffCalls, 0);
+    runtime.failedProbeCandidates.clear();
+    await manager.chooseProtocol(us.candidateRef);
+    expect(runtime.handoffCalls, 1);
+    expect(manager.materialCandidate?.nodeCode, 'us');
+  });
+
   test('connection draft batches a route and country, guards double apply and survives cancellation', () async {
     final runtime = _Runtime();
     final store = _ExperienceStore();

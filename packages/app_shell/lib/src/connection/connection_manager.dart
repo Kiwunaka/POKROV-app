@@ -156,6 +156,7 @@ class ConnectionManager extends ChangeNotifier {
     _managedProfileDirty = true;
     _confirmedCandidate = null;
     _transportCatalog = null;
+    _requestedCountryCatalog = null;
     _cachedWhitelistCandidates = const [];
     _candidateRef = null;
     _stagedCacheInputs = null;
@@ -328,8 +329,16 @@ class ConnectionManager extends ChangeNotifier {
     final inputs = _managedProfileCacheInputs;
     final profileRevision = _managedProfileRevision;
     final coreRelease = _runtimeSnapshot?.coreVersion;
-    final selectedCandidateRef = usingWhitelistTransport && inputs.whitelist.isEmpty
+    final otherCountry = _selectingAnotherCountry(inputs.preferredCountryCode);
+    final selectedCandidateRef = otherCountry || usingWhitelistTransport && inputs.whitelist.isEmpty
         ? '' : startingRef ?? _activeCandidateRef ?? '';
+    void publishCatalog(TransportCandidateCatalog catalog) {
+      if (otherCountry) {
+        _requestedCountryCatalog = catalog;
+      } else {
+        _transportCatalog = catalog;
+      }
+    }
     final finished = Completer<void>();
     final cancelled = Future.any<void>([
       _connectionCoordinator.whenOperationChanges(generation), finished.future,
@@ -346,7 +355,7 @@ class ConnectionManager extends ChangeNotifier {
             selectedCandidateRef: selectedCandidateRef, runtimeFeatures: features, coreRelease: coreRelease);
         if (!current()) return false;
         if (cached?.transportCatalog != null) {
-          _update(() => _transportCatalog = cached!.transportCatalog);
+          _update(() => publishCatalog(cached!.transportCatalog!));
         }
         await (service as CachedManagedProfileBootstrapper).refreshCachedManagedProfile(
           inputs,
@@ -365,7 +374,7 @@ class ConnectionManager extends ChangeNotifier {
           _outageGeneration = null;
           _outageRetry?.cancel();
         }
-        _update(() => _transportCatalog = catalog);
+        _update(() => publishCatalog(catalog));
         if (!_runtimeBusy) unawaited(_publishRecoveryProfiles(generation));
         if (service is AppFirstRuntimeBootstrapper) {
           await service.prefetchWhitelistProfiles(inputs, catalog, runtimeFeatures: features,
@@ -774,6 +783,30 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   TransportCandidateCatalog? get transportCatalog => _transportCatalog;
+  // A failed handoff keeps the active tunnel's catalog for recovery. The picker
+  // still needs the choices returned for the requested country.
+  TransportCandidateCatalog? _requestedCountryCatalog;
+  bool _selectingAnotherCountry(String country) {
+    final active = _reportedCandidate(_activeCandidateRef);
+    return country.isNotEmpty && active != null &&
+        active.nodeCountryCode(_transportCatalog!.candidates) != country;
+  }
+
+  TransportCandidateCatalog? get locationTransportCatalog {
+    final prefs = _editing.profile;
+    final country = prefs.preferredCountryCode;
+    final requested = _requestedCountryCatalog;
+    if (prefs.preferredCandidateRef.isNotEmpty &&
+        _reportedCandidate(prefs.preferredCandidateRef) == null &&
+        requested?.candidates.any((c) => c.candidateRef == prefs.preferredCandidateRef) == true) {
+      return requested;
+    }
+    if (requested != null && _selectingAnotherCountry(country) &&
+        requested.candidates.any((c) => c.nodeCountryCode(requested.candidates) == country)) {
+      return requested;
+    }
+    return _transportCatalog;
+  }
   Iterable<domain.TransportCandidate> get whitelistCandidates =>
       _cachedProfileFallbackGate.authorizationDenied ? const <domain.TransportCandidate>[] : {
         for (final candidate in _cachedWhitelistCandidates) candidate.candidateRef: candidate,
@@ -3427,6 +3460,9 @@ class ConnectionManager extends ChangeNotifier {
         !usesSelectedWhitelistProfile(payload.materialCandidate ?? catalog.selected, inputs.preferredCandidateRef)) {
       throw const BootstrapFailure('Рабочее подключение не найдено. Проверь сеть и попробуй ещё раз.',
           code: 'candidate_selection_exhausted', operationalCode: 'CONN-008');
+    }
+    if (rebootSource == null && !inputs.temporary && _selectingAnotherCountry(inputs.preferredCountryCode)) {
+      _update(() => _requestedCountryCatalog = catalog);
     }
     // An unproven first attempt can expose fresh public choices after failure.
     // Keep the current catalog while a proven or restored tunnel is retained.
@@ -6400,6 +6436,7 @@ class ConnectionManager extends ChangeNotifier {
     if (_candidateNetworkKey != null && _candidateRef != null) {
       if (!directWarp) _candidateSelector.recordSuccess(_candidateNetworkKey!, _candidateRef!);
       _activeCandidateRef = _candidateRef;
+      if (!_managedProfileDirty) _requestedCountryCatalog = null;
       final candidate = _reportedCandidate(_activeCandidateRef);
       final temporary = _temporaryRoute;
       if (_pendingRebootNotice && temporary != null && snapshot.isCleanlyHealthy &&
@@ -7905,7 +7942,8 @@ class ConnectionManager extends ChangeNotifier {
     final profile = whitelistProfile(candidateRef);
     if (profile.isNotEmpty && !enableManual) return;
     final automatic = isAutomaticWhitelistPreference(candidateRef);
-    final candidates = enableManual ? whitelistCandidates : _transportCatalog?.candidates ?? const [];
+    final catalog = fromPicker ? locationTransportCatalog : _transportCatalog;
+    final candidates = enableManual ? whitelistCandidates : catalog?.candidates ?? const [];
     if (!candidates.any((candidate) => automatic
         ? candidate.profileRef == profile : candidate.candidateRef == candidateRef)) return;
     await _saveConnectionPreference(_clientExperience.copyWith(
