@@ -2037,7 +2037,10 @@ class ConnectionManager extends ChangeNotifier {
         _blockedAutomaticNetworkKey = key;
         _automaticStopNeedsNetworkKey = false;
       }
-      final changed = active != null && active.contextRef != context && _activeCandidateRef != null;
+      // Windows rotates the probe context on route and address notifications,
+      // including those produced by starting the tunnel itself.
+      final changed = active != null && _activeCandidateRef != null &&
+          (android ? active.contextRef != context : active.selectionKey != key);
       if (!changed && !observeWifiPolicy) return false;
       if (network.networkAvailable == false || network.captivePortal == true ||
           (!changed && (network.networkAvailable != true || network.captivePortal != false))) return changed;

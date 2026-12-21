@@ -6105,6 +6105,12 @@ void main() {
     await moving.connect();
     expect(movingRuntime.stagedPayloads.single.materialCandidate?.candidateRef, ref(ordinary));
     expect(movingRuntime.probedPayloads.map((profile) => profile.materialCandidate!.candidateRef), [ref(ordinary)]);
+    if (platform == HostPlatform.windows) {
+      movingRuntime.candidateContext = 'after-tunnel-route-notification';
+      await moving.refresh();
+      expect(movingRuntime.handoffCalls, 0);
+      expect(moving.presentation.isVerified, isTrue);
+    }
     movingRuntime
       ..candidateKey = 'network-mobile'
       ..candidateContext = 'context-mobile'
