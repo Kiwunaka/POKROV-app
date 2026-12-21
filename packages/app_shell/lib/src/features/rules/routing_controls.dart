@@ -285,11 +285,13 @@ class _DnsAndLanCard extends StatelessWidget {
     }
     return _SectionCard(
       key: const ValueKey('rules-dns-lan'),
-      title: 'Блокировка и DNS',
+      title: ownedWindowsDns ? 'DNS' : 'Блокировка и DNS',
       lines: [
         if (windowsAppScope && !ownedWindowsDns)
           'Системный DNS всех приложений идёт через VPN, включая приложения с прямым маршрутом. Собственный DoH приложения следует маршруту его данных.',
-        if (!ownedWindowsDns) customDnsError != null
+        if (ownedWindowsDns)
+          'В этой версии для Windows нельзя выбрать другой DNS, включить SmartDNS или отправлять DNS-запросы напрямую.'
+        else customDnsError != null
             ? 'Сохранённый адрес DNS не подходит. Сейчас работает DNS от POKROV. Укажи другой адрес.'
             : windowsAppScope
                 ? preferences.effectiveDnsTransport == PokrovDnsTransport.direct

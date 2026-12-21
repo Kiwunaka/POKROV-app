@@ -396,6 +396,7 @@ class _ProfileSection extends StatelessWidget {
     const app = 'Приложение';
     const expert = ui.pokrovExpertGroup;
     final windows = appContext.hostPlatform == HostPlatform.windows;
+    final managedDns = windows && windowsOwnedDnsConfigured;
     final appSettings = windows
         ? () => _showWindowsShellPreferencesSheet(context, preferences: windowsShellPreferences,
             onChanged: onWindowsShellPreferencesChanged)
@@ -448,8 +449,9 @@ class _ProfileSection extends StatelessWidget {
       if (onOpenWhitelist != null) ui.SettingsEntry(group: expert, title: 'Обход белых списков',
         hint: 'Ручной выбор способа подключения', value: whitelistSelection,
         keywords: 'бс автообход', icon: Icons.route_outlined, onTap: onOpenWhitelist),
-      ui.SettingsEntry(group: expert, title: 'DNS', hint: 'Защищённый DNS, SmartDNS, DNS напрямую',
-        keywords: 'doh adguard cloudflare google comss smartdns', icon: Icons.dns_outlined,
+      ui.SettingsEntry(group: expert, title: 'DNS',
+        hint: managedDns ? 'DNS от POKROV через VPN · без ручного выбора' : 'Защищённый DNS, SmartDNS, DNS напрямую',
+        keywords: managedDns ? 'smartdns' : 'doh adguard cloudflare google comss smartdns', icon: Icons.dns_outlined,
         onTap: () => onOpenRules(target: _RuleTarget.dns)),
       ui.SettingsEntry(group: expert, title: 'Локальная сеть', hint: 'Принтер, NAS и телевизор напрямую',
         keywords: 'lan подсети принтер', icon: Icons.lan_outlined, onTap: () => onOpenRules(target: _RuleTarget.lan)),
