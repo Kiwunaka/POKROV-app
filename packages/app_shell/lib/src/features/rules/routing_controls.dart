@@ -290,7 +290,7 @@ class _DnsAndLanCard extends StatelessWidget {
         if (windowsAppScope && !ownedWindowsDns)
           'Системный DNS всех приложений идёт через VPN, включая приложения с прямым маршрутом. Собственный DoH приложения следует маршруту его данных.',
         if (ownedWindowsDns)
-          'В этой версии для Windows нельзя выбрать другой DNS, включить SmartDNS или отправлять DNS-запросы напрямую.'
+          'DNS-запросы идут через VPN. При обходе белых списков используется DNS подключения.'
         else customDnsError != null
             ? 'Сохранённый адрес DNS не подходит. Сейчас работает DNS от POKROV. Укажи другой адрес.'
             : windowsAppScope
@@ -310,11 +310,13 @@ class _DnsAndLanCard extends StatelessWidget {
             key: const ValueKey('rules-dns-picker'),
             icon: Icons.dns_outlined,
             title: 'DNS',
-            value: ownedWindowsDns ? 'POKROV через VPN' :
-                customDnsError == null ? preferences.dnsPreset.title : 'Нужен другой адрес',
-            valueIsAction: !ownedWindowsDns,
-            onTap: ownedWindowsDns ? null : () => _showDnsPresetSheet(
+            value: ownedWindowsDns && preferences.dnsPreset.address == null
+                ? 'POKROV'
+                : customDnsError == null ? preferences.dnsPreset.title : 'Нужен другой адрес',
+            valueIsAction: true,
+            onTap: () => _showDnsPresetSheet(
               context,
+              managed: ownedWindowsDns,
               preferences: preferences,
               onChanged: onChanged,
             ),
@@ -1296,9 +1298,12 @@ class _SmartDnsProviderSheetState extends State<_SmartDnsProviderSheet> {
 
 Future<void> _showDnsPresetSheet(
   BuildContext context, {
+  required bool managed,
   required PokrovRoutingPreferences preferences,
   required ValueChanged<PokrovRoutingPreferences> onChanged,
 }) async {
+  final selected = managed && preferences.dnsPreset.address == null
+      ? PokrovDnsPreset.automatic : preferences.dnsPreset;
   var customDnsUrl = preferences.customDnsUrl;
   String? error = preferences.customDnsError;
   final result = await showModalBottomSheet<PokrovRoutingPreferences>(
@@ -1331,21 +1336,26 @@ Future<void> _showDnsPresetSheet(
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '«Автоматически» сохраняет DNS профиля POKROV. Внешние варианты используют DNS-over-HTTPS; путь DoH можно изменить после выбора.',
+                  managed
+                      ? 'По умолчанию используется POKROV. Если выбрать другой сервис, он получит DNS-запросы через HTTPS внутри VPN.'
+                      : '«Автоматически» сохраняет DNS профиля POKROV. Внешние варианты используют DNS-over-HTTPS; путь DoH можно изменить после выбора.',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: p.muted,
                       ),
                 ),
                 const SizedBox(height: 12),
-                for (final preset in PokrovDnsPreset.values)
+                for (final preset in PokrovDnsPreset.values.where((p) => !managed || p != PokrovDnsPreset.custom))
                   ListTile(
                     key: ValueKey('rules-dns-${preset.name}'),
                     contentPadding: EdgeInsets.zero,
-                    title: Text(preset.title),
-                    subtitle: preset == PokrovDnsPreset.automatic
-                        ? const Text('По умолчанию. DNS профиля POKROV.')
-                        : null,
-                    trailing: preferences.dnsPreset == preset
+                    title: Text(managed && preset == PokrovDnsPreset.automatic ? 'POKROV' : preset.title),
+                    subtitle: switch (preset) {
+                      PokrovDnsPreset.automatic => const Text('По умолчанию'),
+                      PokrovDnsPreset.wlrus || PokrovDnsPreset.dnsAi || PokrovDnsPreset.malw =>
+                        const Text('Для Gemini и других ИИ-сервисов'),
+                      _ => null,
+                    },
+                    trailing: selected == preset
                         ? Icon(Icons.check_rounded, color: p.accent)
                         : null,
                     onTap: () {
@@ -1358,45 +1368,48 @@ Future<void> _showDnsPresetSheet(
                       Navigator.of(sheetContext).pop(
                         preferences.copyWith(
                           dnsPreset: preset,
+                          dnsTransport: managed ? PokrovDnsTransport.vpn : preferences.dnsTransport,
                           customDnsUrl: '',
                         ),
                       );
                     },
                   ),
-                TextFormField(
-                  key: const ValueKey('rules-dns-custom-input'),
-                  initialValue: preferences.customDnsUrl,
-                  autocorrect: false,
-                  keyboardType: TextInputType.url,
-                  onChanged: (value) => customDnsUrl = value,
-                  decoration: InputDecoration(
-                    labelText: 'Свой HTTPS DoH-адрес',
-                    hintText: 'https://dns.example/dns-query',
-                    errorText: error,
-                    errorMaxLines: 3,
+                if (!managed) ...[
+                  TextFormField(
+                    key: const ValueKey('rules-dns-custom-input'),
+                    initialValue: preferences.customDnsUrl,
+                    autocorrect: false,
+                    keyboardType: TextInputType.url,
+                    onChanged: (value) => customDnsUrl = value,
+                    decoration: InputDecoration(
+                      labelText: 'Свой HTTPS DoH-адрес',
+                      hintText: 'https://dns.example/dns-query',
+                      errorText: error,
+                      errorMaxLines: 3,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                FilledButton(
-                  key: const ValueKey('rules-dns-custom-save'),
-                  onPressed: () {
-                    final value = customDnsUrl.trim();
-                    final validationError = pokrovDnsUrlValidationError(value);
-                    if (validationError != null) {
-                      setSheetState(() {
-                        error = validationError;
-                      });
-                      return;
-                    }
-                    Navigator.of(sheetContext).pop(
-                      preferences.copyWith(
-                        dnsPreset: PokrovDnsPreset.custom,
-                        customDnsUrl: value,
-                      ),
-                    );
-                  },
-                  child: const Text('Использовать свой DNS'),
-                ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    key: const ValueKey('rules-dns-custom-save'),
+                    onPressed: () {
+                      final value = customDnsUrl.trim();
+                      final validationError = pokrovDnsUrlValidationError(value);
+                      if (validationError != null) {
+                        setSheetState(() {
+                          error = validationError;
+                        });
+                        return;
+                      }
+                      Navigator.of(sheetContext).pop(
+                        preferences.copyWith(
+                          dnsPreset: PokrovDnsPreset.custom,
+                          customDnsUrl: value,
+                        ),
+                      );
+                    },
+                    child: const Text('Использовать свой DNS'),
+                  ),
+                ],
               ],
             ),
           ),

@@ -1221,6 +1221,8 @@ void TestOwnedDnsProtectsStartAndRetriesProof() {
     return;
   }
   const std::string dns = R"("dns":{"final":"pokrov-owned-dns","servers":[{"tag":"pokrov-owned-dns","type":"tls"}]})";
+  Expect(UsesWindowsOwnedDns(R"({"dns":{"final":"pokrov-owned-dns","servers":[{"tag":"pokrov-owned-dns","type":"https"}]}})"),
+         "VPN DoH must retain Windows DNS protection");
   const std::string body = "0\n{" + dns + "}";
   {
     auto core = std::make_unique<FakeCoreRuntime>();

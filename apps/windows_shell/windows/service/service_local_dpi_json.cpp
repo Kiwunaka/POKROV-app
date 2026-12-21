@@ -727,7 +727,9 @@ bool UsesWindowsOwnedDns(const std::string& encoded) {
   if (!dns || String(dns.Get(), L"final") != "pokrov-owned-dns") return false;
   const auto resolver = Tagged(Rows(Array(dns.Get(), L"servers").Get()),
                                "pokrov-owned-dns");
-  if (!resolver || String(resolver.Get(), L"type") != "tls") return false;
+  if (!resolver) return false;
+  const auto type = String(resolver.Get(), L"type");
+  if (type != "tls" && type != "https") return false;
   for (const auto& endpoint : Rows(Array(profile.Get(), L"endpoints").Get())) {
     if (String(endpoint.Get(), L"type") == "warp" ||
         String(endpoint.Get(), L"tag") == "pokrov-warp") return false;

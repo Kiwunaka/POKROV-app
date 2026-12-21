@@ -450,8 +450,10 @@ class _ProfileSection extends StatelessWidget {
         hint: 'Ручной выбор способа подключения', value: whitelistSelection,
         keywords: 'бс автообход', icon: Icons.route_outlined, onTap: onOpenWhitelist),
       ui.SettingsEntry(group: expert, title: 'DNS',
-        hint: managedDns ? 'DNS от POKROV через VPN · без ручного выбора' : 'Защищённый DNS, SmartDNS, DNS напрямую',
-        keywords: managedDns ? 'smartdns' : 'doh adguard cloudflare google comss smartdns', icon: Icons.dns_outlined,
+        hint: managedDns ? 'POKROV или другой DNS через HTTPS' : 'Защищённый DNS, SmartDNS, DNS напрямую',
+        keywords: 'doh adguard cloudflare google comss quad9 9.9.9.9 wlrus walrus dns-ai malw gemini'
+            '${managedDns ? "" : " smartdns"}',
+        icon: Icons.dns_outlined,
         onTap: () => onOpenRules(target: _RuleTarget.dns)),
       ui.SettingsEntry(group: expert, title: 'Локальная сеть', hint: 'Принтер, NAS и телевизор напрямую',
         keywords: 'lan подсети принтер', icon: Icons.lan_outlined, onTap: () => onOpenRules(target: _RuleTarget.lan)),

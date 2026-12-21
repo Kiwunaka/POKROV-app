@@ -3150,6 +3150,7 @@ class ConnectionManager extends ChangeNotifier {
           'В Windows общий системный DNS идёт через VPN. При восстановлении сеть всего устройства может быть временно недоступна.',
         if (_appContext.hostPlatform == HostPlatform.windows &&
             (mode == RouteMode.selectedApps || mode == RouteMode.excludedApps) &&
+            !_usesOwnedWindowsDns &&
             _clientExperience.routingPreferences.effectiveDnsTransport ==
                 PokrovDnsTransport.direct)
           'Для выбора приложений в Windows включи DNS через VPN.',
@@ -3753,7 +3754,8 @@ class ConnectionManager extends ChangeNotifier {
       required Duration timeout, required int generation, required void Function() requireCurrent}) async {
     if (_usesOwnedWindowsDns) {
       try {
-        payload = applyWindowsOwnedDns(payload);
+        payload = applyWindowsOwnedDns(payload,
+            preset: _clientExperience.routingPreferences.dnsPreset);
       } on RoutingCatalogFailure {
         return RuntimeCandidateProbeResult.adapterFailed;
       }

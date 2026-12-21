@@ -3856,6 +3856,22 @@ void main() {
     expect(store.preferences.dnsTransport, PokrovDnsTransport.direct);
   });
 
+  testWidgets('Windows saves a protected DoH preset through Apply', (tester) async {
+    final store = await _openDnsSettings(tester, routeMode: RouteMode.fullTunnel);
+    final picker = find.byKey(const ValueKey('rules-dns-picker'));
+    await Scrollable.ensureVisible(tester.element(picker), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    expect(find.text('WLrus'), findsOneWidget);
+    expect(find.byKey(const ValueKey('rules-dns-custom-input')), findsNothing);
+    await tester.tap(find.text('Quad9 · 9.9.9.9'));
+    await tester.pumpAndSettle();
+    await _saveSettings(tester);
+    expect(store.saved.routingPreferences.dnsPreset, PokrovDnsPreset.quad9);
+    expect(store.saved.routingPreferences.dnsTransport, PokrovDnsTransport.vpn);
+  }, skip: !windowsOwnedDnsConfigured);
+
   testWidgets('Windows app scope explains shared DNS and permits disabling saved direct DNS', (tester) async {
     final store = await _openDnsSettings(tester, routeMode: RouteMode.selectedApps,
       preferences: const PokrovRoutingPreferences.defaults().copyWith(

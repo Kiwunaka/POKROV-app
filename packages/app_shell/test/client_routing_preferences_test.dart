@@ -71,6 +71,21 @@ void main() {
     }
   }, skip: !windowsOwnedDnsConfigured);
 
+  test('Windows uses the selected DoH inside the VPN and bootstraps it with POKROV', () {
+    final dns = _dnsConfig(PokrovRoutingPreferences.fromJson({
+      'dnsPreset': 'wlrus', 'dnsTransport': 'direct',
+    }), HostPlatform.windows, mode: RouteMode.selectedApps);
+    final servers = (dns['servers'] as List).cast<Map>();
+    final selected = servers.singleWhere((s) => s['tag'] == dns['final']);
+    expect(selected['type'], 'https');
+    expect(selected['server'], 'dns.wlrus.cfd');
+    expect(selected['path'], '/dns-query');
+    expect(selected['tls']['server_name'], selected['server']);
+    final bootstrap = servers.singleWhere((s) => s['tag'] == selected['domain_resolver']);
+    expect(bootstrap['type'], 'tls');
+    expect(servers.map((s) => s['detour']), everyElement('proxy'));
+  }, skip: !windowsOwnedDnsConfigured);
+
   test('Windows candidate probing keeps the whitelist carrier resolver', () {
     final mts = TransportCandidate(
       candidateRef: 'nl:mts_vless', profileRef: 'mts_vless', nodeCode: 'nl',

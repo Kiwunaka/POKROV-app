@@ -22,7 +22,7 @@ enum PokrovRouteAction { vpn, direct }
 
 enum PokrovRouteMatchType { domain, ip, subnet }
 
-enum PokrovDnsPreset { automatic, comss, adguard, cloudflare, google, custom }
+enum PokrovDnsPreset { automatic, wlrus, dnsAi, malw, quad9, comss, adguard, cloudflare, google, custom }
 
 enum PokrovDnsTransport { vpn, direct }
 
@@ -54,6 +54,10 @@ extension PokrovPurposeRoutePresentation on PokrovPurposeRoute {
 extension PokrovDnsPresetPresentation on PokrovDnsPreset {
   String get title => switch (this) {
         PokrovDnsPreset.automatic => 'Автоматически',
+        PokrovDnsPreset.wlrus => 'WLrus',
+        PokrovDnsPreset.dnsAi => 'DNS-AI',
+        PokrovDnsPreset.malw => 'Malw',
+        PokrovDnsPreset.quad9 => 'Quad9 · 9.9.9.9',
         PokrovDnsPreset.comss => 'Comss DNS',
         PokrovDnsPreset.cloudflare => 'Cloudflare',
         PokrovDnsPreset.google => 'Google',
@@ -63,6 +67,10 @@ extension PokrovDnsPresetPresentation on PokrovDnsPreset {
 
   String? get address => switch (this) {
         PokrovDnsPreset.automatic => null,
+        PokrovDnsPreset.wlrus => 'https://dns.wlrus.cfd/dns-query',
+        PokrovDnsPreset.dnsAi => 'https://cf.dns-ai.ru/dns-query',
+        PokrovDnsPreset.malw => 'https://dns.malw.link/dns-query',
+        PokrovDnsPreset.quad9 => 'https://dns.quad9.net/dns-query',
         PokrovDnsPreset.comss => 'https://dns.comss.one/dns-query',
         PokrovDnsPreset.cloudflare => 'https://1.1.1.1/dns-query',
         PokrovDnsPreset.google => 'https://dns.google/dns-query',
@@ -536,13 +544,8 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
   // The DNS resolver attached to the whitelist profile follows its VPN exit.
   final ownedDns = hostPlatform == HostPlatform.windows &&
       windowsOwnedDnsConfigured && payload.materialCandidate?.usesWhitelistTransport != true;
-  if (payload.materialCandidate?.usesWhitelistTransport == true) {
-    preferences = preferences.copyWith(
-      dnsPreset: PokrovDnsPreset.automatic,
-      dnsTransport: PokrovDnsTransport.vpn,
-    );
-  }
-  if (ownedDns) {
+  final preset = preferences.dnsPreset;
+  if (ownedDns || payload.materialCandidate?.usesWhitelistTransport == true) {
     preferences = preferences.copyWith(
       dnsPreset: PokrovDnsPreset.automatic,
       dnsTransport: PokrovDnsTransport.vpn,
@@ -557,7 +560,7 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
       nativeSmartAccessLeaseVersion: nativeSmartAccessLeaseVersion);
     final routed = _applyAllExceptRuDefaults(configured, hostPlatform,
         defaultRuAppPackageIds);
-    return ownedDns ? applyWindowsOwnedDns(routed) : routed;
+    return ownedDns ? applyWindowsOwnedDns(routed, preset: preset) : routed;
   }
   if (payload.routeMode == RouteMode.selectiveServices) {
     throw const RoutingCatalogFailure('catalog_selective_policy_required');
@@ -729,10 +732,11 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
   final routed = _applyAllExceptRuDefaults(
       payload.copyWith(configPayload: jsonEncode(config), lanScopeVersion: 1),
       hostPlatform, defaultRuAppPackageIds);
-  return ownedDns ? applyWindowsOwnedDns(routed) : routed;
+  return ownedDns ? applyWindowsOwnedDns(routed, preset: preset) : routed;
 }
 
-ManagedProfilePayload applyWindowsOwnedDns(ManagedProfilePayload payload) {
+ManagedProfilePayload applyWindowsOwnedDns(ManagedProfilePayload payload,
+    {PokrovDnsPreset preset = PokrovDnsPreset.automatic}) {
   if (payload.materialCandidate?.usesWhitelistTransport == true) return payload;
   final config = _routingMap(jsonDecode(payload.configPayload));
   final outbounds = _routingListOfMaps(config['outbounds']);
@@ -757,7 +761,10 @@ ManagedProfilePayload applyWindowsOwnedDns(ManagedProfilePayload payload) {
       throw const RoutingCatalogFailure('windows_peer_address_unavailable');
     }
   }
-  Map<String, dynamic> resolver(String tag) => {
+  final doh = preset.address == null ? null : Uri.parse(preset.address!);
+  const bootstrap = 'pokrov-doh-bootstrap';
+  final needsBootstrap = doh != null && InternetAddress.tryParse(doh.host) == null;
+  Map<String, dynamic> pokrov(String tag) => {
     'tag': tag,
     'type': 'tls',
     'server': _windowsDnsAddress,
@@ -765,10 +772,21 @@ ManagedProfilePayload applyWindowsOwnedDns(ManagedProfilePayload payload) {
     'detour': vpn,
     'tls': {'enabled': true, 'server_name': _windowsDnsServerName},
   };
+  Map<String, dynamic> resolver(String tag) => doh == null ? pokrov(tag) : {
+    'tag': tag,
+    'type': 'https',
+    'server': doh.host,
+    'server_port': 443,
+    'path': doh.path,
+    'detour': vpn,
+    if (needsBootstrap) 'domain_resolver': bootstrap,
+    'tls': {'enabled': true, 'server_name': doh.host},
+  };
   final dns = _routingMap(config['dns']);
   dns['servers'] = [
+    if (needsBootstrap) pokrov(bootstrap),
     for (final server in _routingListOfMaps(dns['servers'])
-        .where((server) => server['tag'] != owned))
+        .where((server) => server['tag'] != owned && server['tag'] != bootstrap))
       if (const {'hosts', 'fakeip'}.contains(server['type']) ||
           _routingText(server['address']).startsWith('rcode://'))
         server
