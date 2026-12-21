@@ -21,6 +21,7 @@ struct StoredPolicy {
   int removes = 0;
   bool read_fails = false;
   bool install_fails = false;
+  bool priority_conflict = false;
   bool permit_fails = false;
   bool tunnel_permitted = false;
   bool llmnr_blocked = false;
@@ -37,6 +38,7 @@ class FakeBackend final : public pokrov::service::TransitionGuardBackend {
   }
   std::string Install() override {
     ++policy_.installs;
+    if (policy_.priority_conflict) return "transition_guard_not_verified";
     if (policy_.install_fails) return "install_failed";
     policy_.state = TransitionGuardState::kArmed;
     policy_.read_fails = policy_.read_fails_after_install;
@@ -45,6 +47,10 @@ class FakeBackend final : public pokrov::service::TransitionGuardBackend {
   std::string PermitTunnel() override {
     if (policy_.permit_fails) return "permit_failed";
     policy_.tunnel_permitted = true;
+    return {};
+  }
+  pokrov::service::TransitionGuardFailure LastFailure() const override {
+    if (policy_.priority_conflict) return {pokrov::service::TransitionGuardStage::kPriorityConflict, 0};
     return {};
   }
   std::string BlockTunnel() override {
@@ -76,6 +82,16 @@ int main() {
     return CreateTransitionGuardForTesting(std::make_unique<FakeBackend>(policy));
   };
 
+  {
+    StoredPolicy blocked_start;
+    blocked_start.priority_conflict = true;
+    auto guard = create(blocked_start);
+    expect(!guard->Start().empty() && !guard->IsArmed() && blocked_start.removes == 0,
+           "priority conflict on first connect must leave the network open");
+    blocked_start.state = TransitionGuardState::kIncomplete;
+    expect(!guard->Start().empty() && guard->IsArmed() && blocked_start.removes == 0,
+           "an aborted repair must not drop an existing guard");
+  }
   StoredPolicy persisted;
   {
     auto guard = create(persisted);

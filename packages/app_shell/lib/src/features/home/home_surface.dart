@@ -1,5 +1,8 @@
 part of pokrov_app_shell;
 
+const _guardPriorityHint = 'В Windows действуют правила другой сетевой программы с более высоким или равным приоритетом. '
+    'Если включён другой VPN, отключи его перед повторной попыткой. Код для поддержки S12-0.';
+
 extension UdpConnectionNotice on ConnectionManager {
   Widget? get udpNotice {
     final search = _udpSearch;
@@ -120,7 +123,9 @@ class _QuickConnectSection extends StatelessWidget {
     final snapshotFailure = !restoring && snapshot?.lastFailureKind?.trim().isNotEmpty == true
         ? snapshot!.message : null;
     final failure = actionRequired ? connectionFailureMessage ?? snapshotFailure : snapshotFailure;
-    final errorMessage = guardFailed
+    final errorMessage = guardFailed && snapshot?.guardFailureCode == 'S12-0'
+        ? _guardPriorityHint
+        : guardFailed
         ? snapshot?.guardFailureCode == null
             ? 'Доступ в интернет может быть ограничен. Нажми «Подключить» ещё раз.'
             : 'Доступ в интернет может быть ограничен. Нажми «Подключить» ещё раз. Если ошибка повторится, открой «Проверить соединение» и пришли код в поддержку.'

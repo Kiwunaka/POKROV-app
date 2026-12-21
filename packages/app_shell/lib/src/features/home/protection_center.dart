@@ -529,6 +529,7 @@ class _ProtectionCenterSheetState extends State<_ProtectionCenterSheet> {
             : healthy ? data.dnsOnly
             ? 'Для выбранных сервисов. Остальной трафик идёт напрямую.'
             : 'Если сайт не открывается, попробуй другую страну.'
+            : guardFailed && guardCode == 'S12-0' ? _guardPriorityHint
             : guardFailed ? 'Windows не подтвердила защиту сети. Доступ в интернет может быть ограничен.'
             : guard ? 'POKROV ограничивает доступ в интернет. Восстанови VPN или отключи защиту сети.'
             : stopped ? 'Подключись, чтобы проверить работу VPN.' : 'Проверь соединение или восстанови VPN.',
@@ -794,7 +795,7 @@ _ProtectionSummary _protectionSummary(
     if (snapshot?.guardFailureCode case final code?) {
       return _ProtectionSummary(
         title: 'Windows не подтвердила защиту сети',
-        detail: 'Код для поддержки $code',
+        detail: code == 'S12-0' ? _guardPriorityHint : 'Код для поддержки $code',
         tone: _ProtectionSummaryTone.warning,
       );
     }

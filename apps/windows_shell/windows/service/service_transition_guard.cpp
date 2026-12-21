@@ -462,6 +462,23 @@ class WindowsGuardBackend final : public TransitionGuardBackend {
     layer.flags = FWPM_SUBLAYER_FLAG_PERSISTENT;
     layer.weight = kSubLayerWeight;
     if (result == ERROR_SUCCESS) result = ::FwpmSubLayerAdd0(engine_, &layer, nullptr);
+    // BFE may normalize the requested weight. Check the actual priority in
+    // this write transaction, before publishing any persistent block.
+    if (result == ERROR_SUCCESS) {
+      FWPM_SUBLAYER0* installed = nullptr;
+      result = ::FwpmSubLayerGetByKey0(engine_, &kSubLayer, &installed);
+      if (result == ERROR_SUCCESS) {
+        bool safe = false;
+        result = VerifyGuardPriority(engine_, installed->weight, definitions.At(0), &safe);
+        ::FwpmFreeMemory0(reinterpret_cast<void**>(&installed));
+        if (result == ERROR_SUCCESS && !safe) {
+          const DWORD aborted = ::FwpmTransactionAbort0(engine_);
+          return Fail(aborted == ERROR_SUCCESS ? TransitionGuardStage::kPriorityConflict
+                                               : TransitionGuardStage::kInstallApply,
+                      aborted, "transition_guard_not_verified");
+        }
+      }
+    }
     for (size_t i = 0; result == ERROR_SUCCESS && i < kFilterCount; ++i) {
       const auto filter = definitions.At(i);
       result = ::FwpmFilterAdd0(engine_, &filter, nullptr, nullptr);
@@ -641,6 +658,10 @@ class Guard final : public RuntimeTransitionGuard {
     if (!read_error.empty()) return Report(TransitionGuardOperation::kStart, read_error);
     if (state_ == TransitionGuardState::kArmed) return {};
     const auto error = backend_->Install();
+    // A confirmed transaction abort preserves the prior state, including
+    // any block that was already protecting a running VPN.
+    if (!error.empty() && backend_->LastFailure().stage == TransitionGuardStage::kPriorityConflict)
+      return Report(TransitionGuardOperation::kStart, error);
     // An interrupted/readback-failed mutation is unknown, never reported off.
     state_ = TransitionGuardState::kIncomplete;
     if (!error.empty()) return Report(TransitionGuardOperation::kStart, error);
