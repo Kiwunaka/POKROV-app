@@ -22,7 +22,11 @@ enum PokrovRouteAction { vpn, direct }
 
 enum PokrovRouteMatchType { domain, ip, subnet }
 
-enum PokrovDnsPreset { automatic, wlrus, dnsAi, malw, quad9, comss, adguard, cloudflare, google, custom }
+enum PokrovDnsPreset {
+  automatic,
+  wlrus, dnsAi, malw, geoHide, magicDns, rockBlackUs, rockBlackDe, pereval, dagami,
+  quad9, comss, adguard, cloudflare, google, custom,
+}
 
 enum PokrovDnsTransport { vpn, direct }
 
@@ -57,6 +61,12 @@ extension PokrovDnsPresetPresentation on PokrovDnsPreset {
         PokrovDnsPreset.wlrus => 'WLrus',
         PokrovDnsPreset.dnsAi => 'DNS-AI',
         PokrovDnsPreset.malw => 'Malw',
+        PokrovDnsPreset.geoHide => 'GeoHide EU',
+        PokrovDnsPreset.magicDns => 'MagicDNS',
+        PokrovDnsPreset.rockBlackUs => 'RockBlack · США',
+        PokrovDnsPreset.rockBlackDe => 'RockBlack · Германия',
+        PokrovDnsPreset.pereval => 'Перевал',
+        PokrovDnsPreset.dagami => 'Dagami',
         PokrovDnsPreset.quad9 => 'Quad9 · 9.9.9.9',
         PokrovDnsPreset.comss => 'Comss DNS',
         PokrovDnsPreset.cloudflare => 'Cloudflare',
@@ -70,6 +80,12 @@ extension PokrovDnsPresetPresentation on PokrovDnsPreset {
         PokrovDnsPreset.wlrus => 'https://dns.wlrus.cfd/dns-query',
         PokrovDnsPreset.dnsAi => 'https://cf.dns-ai.ru/dns-query',
         PokrovDnsPreset.malw => 'https://dns.malw.link/dns-query',
+        PokrovDnsPreset.geoHide => 'https://eu.geohide.ru/dns-query',
+        PokrovDnsPreset.magicDns => 'https://dns.magicdns.ru/dns-query',
+        PokrovDnsPreset.rockBlackUs => 'https://dns.xrock.cc/dns-query',
+        PokrovDnsPreset.rockBlackDe => 'https://dns2.xrock.cc/dns-query',
+        PokrovDnsPreset.pereval => 'https://free.pereval.top/dns-query',
+        PokrovDnsPreset.dagami => 'https://dagami.best/dns-query',
         PokrovDnsPreset.quad9 => 'https://dns.quad9.net/dns-query',
         PokrovDnsPreset.comss => 'https://dns.comss.one/dns-query',
         PokrovDnsPreset.cloudflare => 'https://1.1.1.1/dns-query',

@@ -1344,17 +1344,20 @@ Future<void> _showDnsPresetSheet(
                       ),
                 ),
                 const SizedBox(height: 12),
-                for (final preset in PokrovDnsPreset.values.where((p) => !managed || p != PokrovDnsPreset.custom))
+                for (final preset in PokrovDnsPreset.values.where((p) => !managed || p != PokrovDnsPreset.custom)) ...[
+                  if (preset == PokrovDnsPreset.wlrus || preset == PokrovDnsPreset.quad9)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16, bottom: 4),
+                      child: Text(
+                        preset == PokrovDnsPreset.wlrus ? 'Для Gemini и других ИИ-сервисов' : 'Другие DNS',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(color: p.muted),
+                      ),
+                    ),
                   ListTile(
                     key: ValueKey('rules-dns-${preset.name}'),
                     contentPadding: EdgeInsets.zero,
                     title: Text(managed && preset == PokrovDnsPreset.automatic ? 'POKROV' : preset.title),
-                    subtitle: switch (preset) {
-                      PokrovDnsPreset.automatic => const Text('По умолчанию'),
-                      PokrovDnsPreset.wlrus || PokrovDnsPreset.dnsAi || PokrovDnsPreset.malw =>
-                        const Text('Для Gemini и других ИИ-сервисов'),
-                      _ => null,
-                    },
+                    subtitle: preset == PokrovDnsPreset.automatic ? const Text('По умолчанию') : null,
                     trailing: selected == preset
                         ? Icon(Icons.check_rounded, color: p.accent)
                         : null,
@@ -1374,6 +1377,7 @@ Future<void> _showDnsPresetSheet(
                       );
                     },
                   ),
+                ],
                 if (!managed) ...[
                   TextFormField(
                     key: const ValueKey('rules-dns-custom-input'),

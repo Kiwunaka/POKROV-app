@@ -3865,7 +3865,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('WLrus'), findsOneWidget);
     expect(find.byKey(const ValueKey('rules-dns-custom-input')), findsNothing);
-    await tester.tap(find.text('Quad9 · 9.9.9.9'));
+    final quad9 = find.text('Quad9 · 9.9.9.9');
+    await tester.ensureVisible(quad9);
+    await tester.pumpAndSettle();
+    await tester.tap(quad9);
     await tester.pumpAndSettle();
     await _saveSettings(tester);
     expect(store.saved.routingPreferences.dnsPreset, PokrovDnsPreset.quad9);

@@ -452,7 +452,7 @@ class _ProfileSection extends StatelessWidget {
       ui.SettingsEntry(group: expert, title: 'DNS',
         hint: managedDns ? 'POKROV или другой DNS через HTTPS' : 'Защищённый DNS, SmartDNS, DNS напрямую',
         keywords: 'doh adguard cloudflare google comss quad9 9.9.9.9 wlrus walrus dns-ai malw gemini'
-            '${managedDns ? "" : " smartdns"}',
+            ' geohide magicdns rockblack xrock перевал pereval dagami${managedDns ? "" : " smartdns"}',
         icon: Icons.dns_outlined,
         onTap: () => onOpenRules(target: _RuleTarget.dns)),
       ui.SettingsEntry(group: expert, title: 'Локальная сеть', hint: 'Принтер, NAS и телевизор напрямую',
