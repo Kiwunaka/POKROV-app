@@ -180,6 +180,21 @@ void main() {
     expect(PokrovRoutingPreferences.fromJson(optedOut.toJson()).localDpiEnabled, isFalse);
   });
 
+  test('Android permits only selected LAN before rejecting other private addresses', () {
+    for (final enabled in [true, false]) {
+      final profile = applyPokrovRoutingPreferences(_profile(mode: RouteMode.fullTunnel),
+          const PokrovRoutingPreferences.defaults().copyWith(
+            allowLan: enabled, lanSubnets: ['192.168.3.97/32']),
+          hostPlatform: HostPlatform.android);
+      final rules = (jsonDecode(profile.configPayload)['route']['rules'] as List).cast<Map>();
+      final lan = rules.indexWhere((r) => r['ip_cidr']?.contains('192.168.3.97/32') == true &&
+          r['outbound'] == 'direct');
+      final block = rules.indexWhere((r) => r['ip_is_private'] == true && r['action'] == 'reject');
+      expect(block, greaterThanOrEqualTo(0));
+      expect(lan, enabled ? inInclusiveRange(0, block - 1) : equals(-1));
+    }
+  });
+
   test('Full ignores saved Internet Direct rules and keeps them for Smart Safe', () {
     final preferences = const PokrovRoutingPreferences.defaults().copyWith(
       overrides: [

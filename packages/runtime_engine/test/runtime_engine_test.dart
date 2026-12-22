@@ -656,10 +656,13 @@ void main() {
     for (final host in [engine, windows]) {
       final remote = payload.copyWith(configPayload: jsonEncode({
         ...jsonDecode(payload.configPayload) as Map,
-        '_meta': {'kill_switch': false},
+        '_meta': {'kill_switch': false, 'lan_subnets': ['10.0.0.0/8']},
       }));
       await host.stageManagedProfile(remote);
       expect(staged?['_meta']?['kill_switch'], isNull);
+      expect(staged?['_meta']?['lan_subnets'], isNull);
+      await host.stageManagedProfile(remote.copyWith(lanSubnets: const ['192.168.3.0/24']));
+      expect(staged?['_meta']?['lan_subnets'], identical(host, windows) ? ['192.168.3.0/24'] : null);
       await host.stageManagedProfile(payload.copyWith(killSwitch: false));
       expect(staged?['_meta']?['kill_switch'], isFalse);
     }

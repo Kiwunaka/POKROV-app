@@ -4,6 +4,7 @@
 #include <memory>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "service_events.h"
 
@@ -22,7 +23,7 @@ class RuntimeTransitionGuard {
   // Start blocks traffic before Core changes. Finish permits traffic on the TUN
   // for this service session. The underlying block survives service exit.
   virtual std::string Start() = 0;
-  virtual std::string Finish() = 0;
+  virtual std::string Finish(const std::vector<std::string>& lan_subnets = {}) = 0;
   virtual std::string SetLlmnrBlock(bool enabled) = 0;
   // Also usable by the service's explicit repair/uninstall command while the
   // service is stopped. Removes only this guard's fixed WFP object keys.
@@ -80,7 +81,7 @@ class TransitionGuardBackend {
   virtual ~TransitionGuardBackend() = default;
   virtual std::string Read(TransitionGuardState* state) = 0;
   virtual std::string Install() = 0;
-  virtual std::string PermitTunnel() = 0;
+  virtual std::string PermitTunnel(const std::vector<std::string>& lan_subnets) = 0;
   virtual std::string BlockTunnel() = 0;
   virtual std::string SetLlmnrBlock(bool enabled) = 0;
   virtual std::string Remove() = 0;
@@ -94,6 +95,8 @@ std::unique_ptr<RuntimeTransitionGuard> CreateTransitionGuardForTesting(
 #ifdef _DEBUG
 // Builds the actual filter definitions without opening the engine or adding or
 // deleting any WFP objects. The visitor's pointers are valid only in the call.
+bool VisitLanPermitForTesting(const std::string& cidr,
+    const std::function<void(const FWPM_FILTER0_&)>& visitor);
 std::string VisitTransitionGuardFiltersForTesting(
     const std::function<void(const FWPM_FILTER0_&)>& visitor);
 void VisitLlmnrFiltersForTesting(

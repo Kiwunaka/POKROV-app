@@ -1521,6 +1521,7 @@ class ManagedProfilePayload {
     this.materializedForRuntime = false,
     this.quickSettingsEligible = false,
     this.lanScopeVersion = 0,
+    this.lanSubnets = const [],
     this.killSwitch = true,
     this.coreEgressProbeRequired = true,
     this.routeMode = RouteMode.fullTunnel,
@@ -1559,6 +1560,7 @@ class ManagedProfilePayload {
 
   /// Set by the final preferences assembler after replacing blanket LAN bypass.
   final int lanScopeVersion;
+  final List<String> lanSubnets;
   final bool killSwitch;
 
   /// Ordinary Android profiles prove their selected outbound after TUN start.
@@ -1612,6 +1614,7 @@ class ManagedProfilePayload {
     bool? materializedForRuntime,
     bool? quickSettingsEligible,
     int? lanScopeVersion,
+    List<String>? lanSubnets,
     bool? killSwitch,
     bool? coreEgressProbeRequired,
     RouteMode? routeMode,
@@ -1636,6 +1639,7 @@ class ManagedProfilePayload {
       quickSettingsEligible:
           quickSettingsEligible ?? this.quickSettingsEligible,
       lanScopeVersion: lanScopeVersion ?? this.lanScopeVersion,
+      lanSubnets: lanSubnets ?? this.lanSubnets,
       killSwitch: killSwitch ?? this.killSwitch,
       coreEgressProbeRequired:
           coreEgressProbeRequired ?? this.coreEgressProbeRequired,
@@ -3153,6 +3157,7 @@ String _materializePokrovCoreConfig(
   String configPayload,
   WarpRuntimePolicy policy, {
   bool killSwitch = true,
+  List<String> lanSubnets = const [],
   bool preserveAndroidHostMetadata = false,
   bool preserveWindowsLocalDpiMetadata = false,
   bool pinWindowsTun = false,
@@ -3191,8 +3196,10 @@ String _materializePokrovCoreConfig(
   // native owner; both remove it from the runtime copy before Core starts.
   config.remove('_meta');
   final allowDirectOnFailure = !killSwitch && (preserveAndroidHostMetadata || preserveWindowsLocalDpiMetadata);
-  if (allowDirectOnFailure || runtimeVariantProbe.isNotEmpty || localDpi.isNotEmpty || telegramWs.isNotEmpty) {
+  final allowLan = preserveWindowsLocalDpiMetadata && lanSubnets.isNotEmpty;
+  if (allowLan || allowDirectOnFailure || runtimeVariantProbe.isNotEmpty || localDpi.isNotEmpty || telegramWs.isNotEmpty) {
     config['_meta'] = <String, Object?>{
+      if (allowLan) 'lan_subnets': lanSubnets,
       if (allowDirectOnFailure) 'kill_switch': false,
       if (runtimeVariantProbe.isNotEmpty) 'runtime_variant_probe': runtimeVariantProbe,
       if (localDpi.isNotEmpty) 'local_dpi': localDpi,
@@ -4229,7 +4236,7 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
             !profile.coreEgressProbeRequired ||
             profile.catalogAppSigners.isNotEmpty || profile.warpPolicy.canEnableRuntime) continue;
         final config = _materializePokrovCoreConfig(profile.configPayload, profile.warpPolicy,
-            killSwitch: profile.killSwitch, preserveAndroidHostMetadata: !windows, preserveWindowsLocalDpiMetadata: windows, pinWindowsTun: windows);
+            lanSubnets: profile.lanSubnets, killSwitch: profile.killSwitch, preserveAndroidHostMetadata: !windows, preserveWindowsLocalDpiMetadata: windows, pinWindowsTun: windows);
         if (_profileRequiresRestrictions(jsonDecode(config) as Map)) continue;
         if (windows) {
           final body = '${profile.disableMemoryLimit ? 1 : 0}\n${await _buildWindowsServiceProfileBundle(config) ?? config}';
@@ -4289,6 +4296,7 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     final configPayload = _materializePokrovCoreConfig(
       payload.configPayload,
       payload.warpPolicy,
+      lanSubnets: payload.lanSubnets,
       killSwitch: payload.killSwitch,
       preserveAndroidHostMetadata: hostPlatform == HostPlatform.android,
       preserveWindowsLocalDpiMetadata: hostPlatform == HostPlatform.windows,
@@ -4593,6 +4601,7 @@ class MobileArtifactRuntimeEngine with _CandidateProbeChannel implements PokrovR
     final configPayload = _materializePokrovCoreConfig(
       staged.configPayload,
       nextPolicy,
+      lanSubnets: nextPayload.lanSubnets,
       killSwitch: nextPayload.killSwitch,
       preserveAndroidHostMetadata: hostPlatform == HostPlatform.android,
       preserveWindowsLocalDpiMetadata: hostPlatform == HostPlatform.windows,

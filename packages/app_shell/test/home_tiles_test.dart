@@ -92,6 +92,19 @@ void main() {
     await tester.tap(find.text('Локальная сеть'));
     await settle(tester);
     expect(find.byKey(const ValueKey('rules-lan-subnets')).hitTestable(), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('rules-lan-toggle')));
+    await settle(tester);
+    await tester.enterText(find.byKey(const ValueKey('rules-lan-subnets-input')), '192.168.3.97');
+    await tester.tap(find.byKey(const ValueKey('rules-lan-subnets-save')));
+    await settle(tester);
+    expect(find.text('192.168.3.97/32'), findsOneWidget);
+    final toggle = find.descendant(
+      of: find.byKey(const ValueKey('rules-lan-toggle')), matching: find.byType(Switch));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await settle(tester);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(find.text('192.168.3.97/32'), findsOneWidget);
     expect(find.byKey(const ValueKey('rules-dns-picker')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -636,7 +636,7 @@ class FakeEgressProbe final : public pokrov::service::RuntimeEgressProbe {
 class FakeTransitionGuard final : public pokrov::service::RuntimeTransitionGuard {
  public:
   std::string Start() override { armed = true; ++starts; return ""; }
-  std::string Finish() override { armed = false; ++finishes; return ""; }
+  std::string Finish(const std::vector<std::string>&) override { armed = false; ++finishes; return ""; }
   std::string SetLlmnrBlock(bool enabled) override { llmnr_blocked = enabled; return ""; }
   std::string ExplicitOff() override { armed = false; llmnr_blocked = false; ++offs; return ""; }
   bool IsArmed() const override { return armed; }

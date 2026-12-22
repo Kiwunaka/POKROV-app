@@ -300,10 +300,6 @@ class _RulesAdvancedSectionState extends State<_RulesAdvancedSection> {
                         smartDnsEligible: widget.smartDnsEligible,
                         preferences: _draftPreferences,
                         onChanged: _stage,
-                        onLanSubnetsChanged: (subnets) => _stage(_draftPreferences.copyWith(
-                          lanSubnets: subnets,
-                          allowLan: _draftPreferences.allowLan && subnets.isNotEmpty,
-                        )),
                       ),
                     if (target == null || target == _RuleTarget.routes) ...[
                       _PurposeRoutingCard(

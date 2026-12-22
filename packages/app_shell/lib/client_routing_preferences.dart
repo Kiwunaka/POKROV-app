@@ -746,7 +746,7 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
   }
 
   final routed = _applyAllExceptRuDefaults(
-      payload.copyWith(configPayload: jsonEncode(config), lanScopeVersion: 1),
+      payload.copyWith(configPayload: jsonEncode(config), lanScopeVersion: 1, lanSubnets: lanSubnets),
       hostPlatform, defaultRuAppPackageIds);
   return ownedDns ? applyWindowsOwnedDns(routed, preset: preset) : routed;
 }
@@ -1308,7 +1308,7 @@ ManagedProfilePayload _applyCatalogRoutingPreferences(
   } else {
     config.remove('_meta');
   }
-  return payload.copyWith(configPayload: jsonEncode(config), lanScopeVersion: 1);
+  return payload.copyWith(configPayload: jsonEncode(config), lanScopeVersion: 1, lanSubnets: lanSubnets);
 }
 
 Set<String> localDpiServiceIdsForPayload(ManagedProfilePayload payload) {

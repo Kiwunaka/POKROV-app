@@ -1454,7 +1454,8 @@ RuntimeResult RuntimeHost::StageProfile(const std::string& body, bool requires_b
   bool requests_local_dpi = false;
   bool requests_telegram_ws = false;
   bool kill_switch = true;
-  if (!StripWindowsLocalDpiMetadata(profile, &runtime_copy, &requests_local_dpi, &requests_telegram_ws, &kill_switch)) {
+  std::vector<std::string> lan_subnets;
+  if (!StripWindowsLocalDpiMetadata(profile, &runtime_copy, &requests_local_dpi, &requests_telegram_ws, &kill_switch, &lan_subnets)) {
     CleanupBundledRuleSets(staged_rule_set_slot);
     return Fail(Status::kInvalid, "profile_payload_invalid");
   }
@@ -1482,6 +1483,7 @@ RuntimeResult RuntimeHost::StageProfile(const std::string& body, bool requires_b
   profile_staged_ = true;
   owned_dns_profile_ = owned_dns;
   kill_switch_ = kill_switch;
+  lan_subnets_ = std::move(lan_subnets);
   egress_failure_observation_.reset();
   phase_ = Phase::kConfigStaged;
   failure_.clear();
@@ -1554,7 +1556,7 @@ RuntimeResult RuntimeHost::PromoteTransportLease(const TransportLeasePromotion& 
       core_->ConfirmATSLease(target) != 1) {
     return {Status::kNotReady, "transport_lease_handoff_unconfirmed"};
   }
-  if (TransitionGuardArmed() && !transition_guard_->Finish().empty()) {
+  if (TransitionGuardArmed() && !transition_guard_->Finish(lan_subnets_).empty()) {
     const auto stopped = Disconnect(false);
     return stopped.status == Status::kOk ? Fail(Status::kNotReady, "transition_guard_failed") : stopped;
   }
@@ -1785,7 +1787,7 @@ RuntimeResult RuntimeHost::ConnectImpl(const std::string& expected_profile_diges
   if (!requires_bound_connect_) {
     // Windows DNS and egress verification need the TUN route. The persistent
     // guard continues to block traffic on every physical interface.
-    if (TransitionGuardArmed() && !transition_guard_->Finish().empty()) {
+    if (TransitionGuardArmed() && !transition_guard_->Finish(lan_subnets_).empty()) {
       const auto rollback = RollbackRuntime();
       phase_ = rollback.empty() ? Phase::kConfigStaged : Phase::kRecoveryRequired;
       return Fail(Status::kNotReady, rollback.empty() ? "transition_guard_failed" : rollback.c_str());
@@ -2174,8 +2176,9 @@ bool RuntimeHost::ProbeRecoveryProfile(const std::string& body, const CandidateN
       UsesWindowsOwnedDns(bundle.profile) != owned_dns_profile_) return false;
   std::string config;
   bool dpi = false, telegram = false, kill_switch = true;
-  if (!StripWindowsLocalDpiMetadata(bundle.profile, &config, &dpi, &telegram, &kill_switch) ||
-      dpi || telegram || kill_switch != kill_switch_) return false;
+  std::vector<std::string> lan_subnets;
+  if (!StripWindowsLocalDpiMetadata(bundle.profile, &config, &dpi, &telegram, &kill_switch, &lan_subnets) ||
+      dpi || telegram || kill_switch != kill_switch_ || lan_subnets != lan_subnets_) return false;
   const CandidateProbeRequest request{"recovery_" + std::to_string(::GetTickCount64()), 8000,
                                      network.network.reference, std::move(config)};
   const auto result = core_->ProbeCandidate(request, network.bind_interface, interrupted);
@@ -2268,7 +2271,7 @@ RuntimeResult RuntimeHost::RecheckEgress(const CheckInterruption& interrupted,
   if (!CanRecheckEgress() ||
       (interrupted && interrupted() == OperationInterruption::kCancelled)) return Snapshot();
   const bool guarded = TransitionGuardArmed();
-  if (guarded && !transition_guard_->Finish().empty()) {
+  if (guarded && !transition_guard_->Finish(lan_subnets_).empty()) {
     return Fail(Status::kNotReady, "transition_guard_failed");
   }
   RecordEvent(ServiceEvent::kRuntimeEgressVerify, ServiceEventOutcome::kAttempted);

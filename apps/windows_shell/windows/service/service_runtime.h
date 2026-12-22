@@ -289,6 +289,7 @@ class RuntimeHost {
   bool profile_staged_ = false;
   bool owned_dns_profile_ = false;
   bool kill_switch_ = true;
+  std::vector<std::string> lan_subnets_;
   bool requires_bound_connect_ = false;
   std::string staged_profile_digest_;
   std::string effective_profile_digest_;

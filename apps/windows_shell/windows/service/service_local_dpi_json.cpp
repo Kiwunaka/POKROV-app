@@ -913,7 +913,9 @@ std::optional<std::string> ReadWindowsSmartAccessProbeTarget(const std::string& 
 
 bool StripWindowsLocalDpiMetadata(const std::string& original,
                                  std::string* runtime_copy, bool* requested,
-                                 bool* telegram_requested, bool* kill_switch) {
+                                 bool* telegram_requested, bool* kill_switch,
+                                 std::vector<std::string>* lan_subnets) {
+  if (lan_subnets) lan_subnets->clear();
   if (kill_switch) *kill_switch = true;
   *requested = false;
   if (telegram_requested) *telegram_requested = false;
@@ -928,6 +930,13 @@ bool StripWindowsLocalDpiMetadata(const std::string& original,
       FAILED(fields->HasKey(meta_name.value, &has_meta))) return false;
   if (!has_meta) { *runtime_copy = original; return true; }
   const auto meta = Object(profile.Get(), L"_meta");
+  if (lan_subnets && meta) {
+    if (const auto array = Array(meta.Get(), L"lan_subnets")) {
+      auto values = Strings(array.Get());
+      if (!values || values->size() > 16) return false;
+      *lan_subnets = std::move(*values);
+    }
+  }
   if (kill_switch && Enabled(meta.Get(), L"kill_switch", false)) *kill_switch = false;
   const auto dpi = meta ? Object(meta.Get(), L"local_dpi") : ComPtr<IJsonObject>{};
   if (dpi) {

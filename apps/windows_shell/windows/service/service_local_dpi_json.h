@@ -27,7 +27,8 @@ struct WindowsTelegramWSPreparation {
 // Original signed bytes stay in the host. Only the runtime copy loses _meta.
 bool StripWindowsLocalDpiMetadata(const std::string& original,
                                  std::string* runtime_copy, bool* requested,
-                                 bool* telegram_requested = nullptr, bool* kill_switch = nullptr);
+                                 bool* telegram_requested = nullptr, bool* kill_switch = nullptr,
+                                 std::vector<std::string>* lan_subnets = nullptr);
 std::optional<WindowsLocalDpiPreparation> ReadWindowsLocalDpiPreparation(
     const std::string& encoded);
 bool WindowsLocalDpiPreparationCurrent(const WindowsLocalDpiPreparation& value);

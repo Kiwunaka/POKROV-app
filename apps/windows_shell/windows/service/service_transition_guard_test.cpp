@@ -44,7 +44,7 @@ class FakeBackend final : public pokrov::service::TransitionGuardBackend {
     policy_.read_fails = policy_.read_fails_after_install;
     return {};
   }
-  std::string PermitTunnel() override {
+  std::string PermitTunnel(const std::vector<std::string>&) override {
     if (policy_.permit_fails) return "permit_failed";
     policy_.tunnel_permitted = true;
     return {};
@@ -146,6 +146,24 @@ int main() {
   }
 
 #ifdef _DEBUG
+  expect(VisitLanPermitForTesting("192.168.3.0/24", [&](const FWPM_FILTER0& filter) {
+    const auto* c = filter.filterCondition;
+    expect(filter.layerKey == FWPM_LAYER_ALE_AUTH_CONNECT_V4 &&
+           filter.action.type == FWP_ACTION_PERMIT && filter.numFilterConditions == 2 &&
+           c[0].fieldKey == FWPM_CONDITION_IP_REMOTE_ADDRESS &&
+           c[0].conditionValue.v4AddrMask->addr == 0xc0a80300 &&
+           c[0].conditionValue.v4AddrMask->mask == 0xffffff00 &&
+           c[1].fieldKey == FWPM_CONDITION_IP_REMOTE_PORT &&
+           c[1].matchType == FWP_MATCH_NOT_EQUAL && c[1].conditionValue.uint16 == 53,
+           "selected LAN allows outbound connections except DNS");
+  }), "private IPv4 LAN accepted");
+  expect(VisitLanPermitForTesting("fd12::/64", [&](const FWPM_FILTER0& filter) {
+    expect(filter.layerKey == FWPM_LAYER_ALE_AUTH_CONNECT_V6 &&
+           filter.filterCondition[0].conditionValue.v6AddrMask->prefixLength == 64,
+           "ULA scope preserved");
+  }), "ULA accepted");
+  for (const auto* invalid : {"192.168.0.0/15", "8.8.8.8/32", "fc00::/6", "::/0"})
+    expect(!VisitLanPermitForTesting(invalid, [](const FWPM_FILTER0&) {}), "no public LAN bypass");
   unsigned llmnr_layers = 0;
   VisitLlmnrFiltersForTesting([&](const FWPM_FILTER0& filter) {
     const bool v4 = filter.layerKey == FWPM_LAYER_OUTBOUND_TRANSPORT_V4;

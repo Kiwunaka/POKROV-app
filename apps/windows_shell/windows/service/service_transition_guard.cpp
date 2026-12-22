@@ -1,4 +1,6 @@
 #include <winsock2.h>
+#include <ws2tcpip.h>
+#include <charconv>
 #include <windows.h>
 #include <fwpmu.h>
 #include <iphlpapi.h>
@@ -384,6 +386,60 @@ DWORD VerifyGuardPriority(HANDLE engine, UINT16 guard_weight,
   return ERROR_SUCCESS;
 }
 
+// Only outbound connections to user-selected private networks. The dynamic
+// tunnel session removes these permits on rearm, service exit or disconnect.
+template <typename Visitor>
+DWORD VisitLanPermit(const std::string& cidr, Visitor visit) {
+  const auto slash = cidr.find('/');
+  if (slash == std::string::npos || cidr.find(char(0)) != std::string::npos)
+    return ERROR_INVALID_PARAMETER;
+  const auto address = cidr.substr(0, slash);
+  unsigned prefix = 0;
+  const auto end = cidr.data() + cidr.size();
+  const auto parsed = std::from_chars(cidr.data() + slash + 1, end, prefix);
+  if (parsed.ec != std::errc{} || parsed.ptr != end) return ERROR_INVALID_PARAMETER;
+
+  FWPM_FILTER0 filter{};
+  FWPM_FILTER_CONDITION0 conditions[2]{};
+  conditions[0].fieldKey = FWPM_CONDITION_IP_REMOTE_ADDRESS;
+  conditions[0].matchType = FWP_MATCH_EQUAL;
+  auto& value = conditions[0].conditionValue;
+  FWP_V4_ADDR_AND_MASK v4{};
+  FWP_V6_ADDR_AND_MASK v6{};
+  if (::InetPtonA(AF_INET, address.c_str(), &v4.addr) == 1) {
+    v4.addr = ntohl(v4.addr);
+    const bool local = ((v4.addr >> 24) == 10 && prefix >= 8) ||
+        ((v4.addr >> 20) == 0xac1 && prefix >= 12) ||
+        ((v4.addr >> 16) == 0xc0a8 && prefix >= 16);
+    if (!local || prefix > 32) return ERROR_INVALID_PARAMETER;
+    v4.mask = UINT32_MAX << (32 - prefix);
+    value.type = FWP_V4_ADDR_MASK;
+    value.v4AddrMask = &v4;
+    filter.layerKey = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
+  } else {
+    if (::InetPtonA(AF_INET6, address.c_str(), v6.addr) != 1 ||
+        (v6.addr[0] & 0xfe) != 0xfc || prefix < 7 || prefix > 128)
+      return ERROR_INVALID_PARAMETER;
+    v6.prefixLength = static_cast<UINT8>(prefix);
+    value.type = FWP_V6_ADDR_MASK;
+    value.v6AddrMask = &v6;
+    filter.layerKey = FWPM_LAYER_ALE_AUTH_CONNECT_V6;
+  }
+  conditions[1].fieldKey = FWPM_CONDITION_IP_REMOTE_PORT;
+  conditions[1].matchType = FWP_MATCH_NOT_EQUAL;
+  conditions[1].conditionValue.type = FWP_UINT16;
+  conditions[1].conditionValue.uint16 = 53;
+  UINT64 weight = 2;
+  filter.displayData.name = const_cast<wchar_t*>(L"POKROV selected LAN");
+  filter.subLayerKey = kSubLayer;
+  filter.weight.type = FWP_UINT64;
+  filter.weight.uint64 = &weight;
+  filter.action.type = FWP_ACTION_PERMIT;
+  filter.numFilterConditions = 2;
+  filter.filterCondition = conditions;
+  return visit(filter);
+}
+
 class WindowsGuardBackend final : public TransitionGuardBackend {
  public:
   ~WindowsGuardBackend() override {
@@ -488,7 +544,7 @@ class WindowsGuardBackend final : public TransitionGuardBackend {
                     TransitionGuardStage::kInstallCommit);
   }
 
-  std::string PermitTunnel() override {
+  std::string PermitTunnel(const std::vector<std::string>& lan_subnets) override {
     NET_LUID luid{};
     DWORD result = ::ConvertInterfaceAliasToLuid(L"POKROV", &luid);
     if (result != NO_ERROR)
@@ -520,6 +576,12 @@ class WindowsGuardBackend final : public TransitionGuardBackend {
         filter.numFilterConditions = 1;
         filter.filterCondition = &condition;
         result = ::FwpmFilterAdd0(engine, &filter, nullptr, nullptr);
+      }
+      for (const auto& subnet : lan_subnets) {
+        if (result != ERROR_SUCCESS) break;
+        result = VisitLanPermit(subnet, [engine](const FWPM_FILTER0& filter) {
+          return ::FwpmFilterAdd0(engine, &filter, nullptr, nullptr);
+        });
       }
       if (result == ERROR_SUCCESS) result = ::FwpmTransactionCommit0(engine);
       if (result != ERROR_SUCCESS) ::FwpmTransactionAbort0(engine);
@@ -672,11 +734,11 @@ class Guard final : public RuntimeTransitionGuard {
     return Report(TransitionGuardOperation::kStart, "transition_guard_not_verified");
   }
 
-  std::string Finish() override {
+  std::string Finish(const std::vector<std::string>& lan_subnets) override {
     if (tunnel_allowed_) return {};
     if (state_ != TransitionGuardState::kArmed)
       return Report(TransitionGuardOperation::kFinish, "transition_guard_not_verified");
-    if (const auto error = backend_->PermitTunnel(); !error.empty())
+    if (const auto error = backend_->PermitTunnel(lan_subnets); !error.empty())
       return Report(TransitionGuardOperation::kFinish, error);
     tunnel_allowed_ = true;
     return {};
@@ -795,6 +857,14 @@ std::unique_ptr<RuntimeTransitionGuard> CreateTransitionGuardForTesting(
 }
 
 #ifdef _DEBUG
+bool VisitLanPermitForTesting(const std::string& cidr,
+    const std::function<void(const FWPM_FILTER0_&)>& visitor) {
+  return VisitLanPermit(cidr, [&](const FWPM_FILTER0& filter) {
+    visitor(filter);
+    return ERROR_SUCCESS;
+  }) == ERROR_SUCCESS;
+}
+
 std::string VisitTransitionGuardFiltersForTesting(
     const std::function<void(const FWPM_FILTER0_&)>& visitor) {
   FilterDefinitions definitions;
