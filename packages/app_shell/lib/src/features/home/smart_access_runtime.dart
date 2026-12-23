@@ -22,7 +22,7 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
           if (const {'sniff', 'hijack-dns', 'reject'}.contains(rule['action'])) continue;
           if (blockedOutbounds.contains(rule['outbound']) || blockedDns.contains(rule['server'])) continue;
           if (rule['ip_cidr'] != null && _clientExperience.routingPreferences.allowLan &&
-              jsonEncode(rule['ip_cidr']) == jsonEncode(_clientExperience.routingPreferences.lanSubnets)) continue;
+              jsonEncode(rule['ip_cidr']) == jsonEncode(_clientExperience.routingPreferences.effectiveLanSubnets)) continue;
           final domains = rule['domain'];
           if (domains is List && domains.isNotEmpty && domains.every((domain) => domain is String &&
               domain.toLowerCase().replaceFirst(RegExp(r'\.$'), '') != admittedDomain) &&

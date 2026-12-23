@@ -193,7 +193,7 @@ class PokrovRoutingPreferences {
         customDnsUrl = '',
         smartDnsProviderId = '',
         selectedCatalogServiceIds = const <String>{},
-        allowLan = false,
+        allowLan = true,
         lanSubnets = const <String>[],
         trustedWifiNames = const <String>[],
         pauseOnTrustedWifi = false,
@@ -312,7 +312,10 @@ class PokrovRoutingPreferences {
                 (customDns.isEmpty || json['externalSmartDnsEnabled'] == true)
             ? PokrovDnsPreset.automatic
             : dnsPreset;
-    final lanSubnets = _readLanSubnets(json['lanSubnets']);
+    final rawLan = json['lanSubnets'];
+    final lanSubnets = _readLanSubnets(rawLan);
+    // Previous releases serialized false for the untouched empty list.
+    final unrestricted = rawLan == null || (rawLan is List && rawLan.isEmpty);
     final providerId = _routingText(json['smartDnsProviderId']);
     return PokrovRoutingPreferences(
       purposeRoutes: Set<PokrovPurposeRoute>.unmodifiable(purposes),
@@ -323,7 +326,9 @@ class PokrovRoutingPreferences {
       smartDnsProviderId: RegExp(r'^[a-z0-9][a-z0-9._-]{0,63}$').hasMatch(providerId)
           ? providerId : '',
       selectedCatalogServiceIds: _readCatalogServiceSelection(json['selectedCatalogServiceIds']),
-      allowLan: json['lanScopeEnabled'] == true && lanSubnets.isNotEmpty,
+      allowLan: unrestricted
+          ? !json.containsKey('lanEnabled') || json['lanEnabled'] == true
+          : lanSubnets.isNotEmpty && json['lanScopeEnabled'] == true,
       lanSubnets: lanSubnets,
       trustedWifiNames: List<String>.unmodifiable(trustedWifi),
       pauseOnTrustedWifi:
@@ -350,7 +355,8 @@ class PokrovRoutingPreferences {
         // Older clients interpret allowLan as a blanket private-IP bypass.
         // Do not grant that broader permission when they read this file.
         'allowLan': false,
-        'lanScopeEnabled': allowLan,
+        'lanEnabled': allowLan,
+        'lanScopeEnabled': allowLan && lanSubnets.isNotEmpty,
         'lanSubnets': lanSubnets,
         'trustedWifiNames': trustedWifiNames.take(20).toList(),
         'pauseOnTrustedWifi': pauseOnTrustedWifi,
@@ -361,6 +367,21 @@ class PokrovRoutingPreferences {
         'windowsConnectionMode': windowsConnectionMode.name,
         'tunStack': tunStack.name,
       };
+
+  List<String> get effectiveLanSubnets {
+    if (!allowLan) return const [];
+    if (lanSubnets.isNotEmpty) {
+      final selected = _readLanSubnets(lanSubnets);
+      if (selected.isEmpty) throw const FormatException('Invalid LAN selection');
+      return selected;
+    }
+    // Private peers, IPv6 link-local, mDNS, SSDP and limited broadcast.
+    return const [
+      '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7', 'fe80::/10',
+      '224.0.0.251/32', 'ff02::fb/128', '239.255.255.250/32', 'ff02::c/128',
+      '255.255.255.255/32',
+    ];
+  }
 
   String? get effectiveDnsAddress => switch (dnsPreset) {
         PokrovDnsPreset.custom => _normalizeDnsUrl(customDnsUrl),
@@ -399,7 +420,7 @@ Set<String> _readCatalogServiceSelection(Object? value) {
   return Set<String>.unmodifiable(value.cast<String>());
 }
 
-/// Only explicitly entered RFC1918 / IPv6 ULA networks are LAN exceptions.
+/// User-defined scopes are limited to RFC1918 and IPv6 ULA.
 /// Link-local IPv6 requires interface scope and is not admitted by this field.
 String? normalizePokrovLanSubnet(String raw) {
   final value = raw.trim();
@@ -435,13 +456,6 @@ List<String> _readLanSubnets(Object? value) {
   return List.unmodifiable(subnets.toList()..sort());
 }
 
-List<String> _enabledLanSubnets(PokrovRoutingPreferences preferences) {
-  if (!preferences.allowLan) return const [];
-  final subnets = _readLanSubnets(preferences.lanSubnets);
-  if (subnets.isEmpty) throw const FormatException('LAN requires explicit local subnets');
-  return subnets;
-}
-
 bool _isLocalDestination(String value) {
   var address = InternetAddress.tryParse(value);
   if (address == null) return false;
@@ -453,7 +467,7 @@ bool _isLocalDestination(String value) {
   // Matches the private/loopback/multicast/link-local/unspecified classes of
   // the pinned Core's network.IsPublicAddr, not every reserved Internet range.
   return const ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16',
-    '127.0.0.0/8', '169.254.0.0/16', '224.0.0.0/4', '0.0.0.0/32',
+    '255.255.255.255/32', '127.0.0.0/8', '169.254.0.0/16', '224.0.0.0/4', '0.0.0.0/32',
     'fc00::/7', 'fe80::/10', 'ff00::/8', '::1/128', '::/128']
       .any((subnet) => _ipInSubnet(address!.address, subnet));
 }
@@ -467,7 +481,7 @@ PokrovRouteDecision explainPokrovRouteDecision({
   final normalized = _normalizeRouteMatch(destination);
   if (normalized != null) {
     if (normalized.$2 == PokrovRouteMatchType.ip && _isLocalDestination(normalized.$1)) {
-      final allowed = _enabledLanSubnets(preferences)
+      final allowed = preferences.effectiveLanSubnets
           .where((subnet) => _ipInSubnet(normalized.$1, subnet)).firstOrNull;
       return PokrovRouteDecision(
         action: allowed == null ? null : PokrovRouteAction.direct,
@@ -543,6 +557,9 @@ PokrovRouteDecision explainPokrovRouteDecision({
   };
 }
 
+bool _interceptsAllDns(Map<String, dynamic> rule) =>
+    rule.length == 2 && rule['port'] == 53 && rule['action'] == 'hijack-dns';
+
 ManagedProfilePayload applyPokrovRoutingPreferences(
   ManagedProfilePayload payload,
   PokrovRoutingPreferences preferences, {
@@ -610,7 +627,7 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
   }
 
   final rules = _routingListOfMaps(route['rules']);
-  final lanSubnets = _enabledLanSubnets(preferences);
+  final lanSubnets = preferences.effectiveLanSubnets;
   rules.removeWhere(
     (rule) =>
         rule['ip_is_private'] == true &&
@@ -647,6 +664,8 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
     return false;
   });
   injected.addAll([
+    if (lanSubnets.isNotEmpty && !protectedRules.any(_interceptsAllDns))
+      {'port': 53, 'action': 'hijack-dns'},
     if (lanSubnets.isNotEmpty) {'ip_cidr': lanSubnets, 'outbound': directTag},
     {'ip_is_private': true, 'action': 'reject'},
   ]);
@@ -692,9 +711,7 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
   final previousDnsFinal = _routingText(existingDns['final']);
   existingDns['rules'] = [
     for (final rule in _routingListOfMaps(existingDns['rules']))
-      if (rule['ip_is_private'] == true && _routingText(rule['server']) == 'dns-direct') ...[
-        if (lanSubnets.isNotEmpty) {'ip_cidr': lanSubnets, 'server': 'dns-direct'},
-      ] else rule,
+      if (rule['ip_is_private'] != true || _routingText(rule['server']) != 'dns-direct') rule,
   ];
   config['dns'] = existingDns;
 
@@ -1026,7 +1043,7 @@ ManagedProfilePayload _applyCatalogRoutingPreferences(
   if (policy.smartAccessProfile != null && !policy.smartAccessProfile!.matchesProfile(payload.configPayload)) {
     throw const RoutingCatalogFailure('smart_access_profile_changed');
   }
-  final lanSubnets = _enabledLanSubnets(preferences);
+  final lanSubnets = preferences.effectiveLanSubnets;
   if (selective && (policy.selectedServiceIds.isEmpty ||
       policy.selectedServiceIds.length != preferences.selectedCatalogServiceIds.length ||
       !policy.selectedServiceIds.containsAll(preferences.selectedCatalogServiceIds))) {
@@ -1202,12 +1219,14 @@ ManagedProfilePayload _applyCatalogRoutingPreferences(
       {'port': 53, 'action': 'hijack-dns'},
       {'action': 'sniff'},
       _windowsNativeProbeRoute(vpn, payload),
-      ...appScopeRules,
     ],
     ...safety, if (selective && policy.vpnAvailable) selectiveProbeRoute,
+    if (lanSubnets.isNotEmpty && !windowsAppScope && !safety.any(_interceptsAllDns))
+      {'port': 53, 'action': 'hijack-dns'},
     if (lanSubnets.isNotEmpty) {'ip_cidr': lanSubnets, 'outbound': direct},
     {'ip_is_private': true, 'action': 'reject'},
-    ...manual, ...layer.routeRules, ...remaining,
+    // A process-wide Direct exception must not override a restricted or disabled LAN.
+    ...appScopeRules, ...manual, ...layer.routeRules, ...remaining,
   ];
   route['final'] = selective ? direct : vpn;
   if (windowsAppScope) route['find_process'] = true;
@@ -1245,7 +1264,6 @@ ManagedProfilePayload _applyCatalogRoutingPreferences(
       'domain': protectedApiDomains, 'action': 'route', 'server': vpnDns,
       'disable_cache': true, 'rewrite_ttl': 0,
     },
-    if (lanSubnets.isNotEmpty) {'ip_cidr': lanSubnets, 'server': directDns},
     ...manualDns,
     ...layer.dnsRules,
     ...directDnsClassifications,

@@ -582,6 +582,13 @@ void main() {
       final rules = (configured['route']['rules'] as List).cast<Map>();
       expect(rules.any((rule) =>
         rule['domain_suffix']?.contains('steamcontent.com') == true), isFalse);
+      if (catalogPolicy != null) {
+        final block = rules.indexWhere((r) => r['ip_is_private'] == true && r['action'] == 'reject');
+        expect(block, greaterThan(0));
+        expect(rules[block - 1]['ip_cidr'], contains('192.168.0.0/16'));
+        expect(rules.indexWhere((r) => r['type'] == 'logical' && r['outbound'] == 'direct'),
+            greaterThan(block));
+      }
       expect(rules.take(3), [
         {'port': 53, 'action': 'hijack-dns'},
         {'action': 'sniff'},

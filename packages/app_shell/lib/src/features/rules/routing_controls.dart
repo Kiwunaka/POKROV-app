@@ -373,7 +373,6 @@ class _DnsAndLanCard extends StatelessWidget {
     if (subnets == null || !context.mounted) return;
     onChanged(preferences.copyWith(
       lanSubnets: subnets,
-      allowLan: subnets.isNotEmpty && (preferences.allowLan || preferences.lanSubnets.isEmpty),
     ));
   }
 
@@ -381,24 +380,20 @@ class _DnsAndLanCard extends StatelessWidget {
         children: [
           _RoutingToggleRow(
             key: const ValueKey('rules-lan-toggle'),
-            title: 'Локальная сеть',
-            subtitle: preferences.lanSubnets.isEmpty
-                ? 'Нажми, чтобы разрешить доступ к устройству или подсети.'
-                : 'Только заданные подсети идут напрямую. Правило действует в любой сети с этими адресами.',
+            title: 'Разрешить локальную сеть',
+            subtitle: !preferences.allowLan
+                ? 'VPN блокирует доступ к локальным устройствам.'
+                : preferences.lanSubnets.isEmpty
+                    ? 'Устройства могут подключаться напрямую. В публичной сети лучше отключить.'
+                    : 'Прямой доступ только для адресов из списка. Это действует во всех сетях.',
             value: preferences.allowLan,
-            onChanged: (value) {
-              if (value && preferences.lanSubnets.isEmpty) {
-                _editLan(context);
-              } else {
-                onChanged(preferences.copyWith(allowLan: value));
-              }
-            },
+            onChanged: (value) => onChanged(preferences.copyWith(allowLan: value)),
           ),
           _SettingsRow(
             key: const ValueKey('rules-lan-subnets'),
             icon: Icons.lan_outlined,
-            title: 'Подсети LAN',
-            value: preferences.lanSubnets.isEmpty ? 'Добавить' : '${preferences.lanSubnets.length}',
+            title: 'Разрешённые адреса',
+            value: preferences.lanSubnets.isEmpty ? 'Все локальные' : '${preferences.lanSubnets.length}',
             valueIsAction: true,
             onTap: () => _editLan(context),
           ),
@@ -1034,7 +1029,7 @@ Future<List<String>?> _showLanSubnetsSheet(BuildContext context, List<String> in
               decoration: InputDecoration(labelText: 'Адрес или подсеть', errorText: error),
             ),
             const SizedBox(height: 8),
-            const Text('Доступны частные адреса IPv4 и IPv6 ULA. Правило действует во всех сетях с такими адресами. Чтобы отключить доступ, очисти список.'),
+            const Text('Доступны частные адреса IPv4 и IPv6 ULA. Правило действует во всех сетях с такими адресами. Пустой список разрешает все локальные устройства при включённом доступе.'),
             const SizedBox(height: 16),
             FilledButton(
               key: const ValueKey('rules-lan-subnets-save'),
@@ -1051,7 +1046,7 @@ Future<List<String>?> _showLanSubnetsSheet(BuildContext context, List<String> in
                 final normalized = subnets.cast<String>().toSet().toList()..sort();
                 Navigator.of(sheetContext).pop(List<String>.unmodifiable(normalized));
               },
-              child: Text(initial.isEmpty ? 'Добавить и включить' : 'Сохранить подсети'),
+              child: const Text('Сохранить'),
             ),
           ],
         ),

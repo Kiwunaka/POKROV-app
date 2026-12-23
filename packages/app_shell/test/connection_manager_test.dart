@@ -4094,13 +4094,13 @@ void main() {
     await tester.pump();
     expect(tester.widget<FilledButton>(apply).onPressed, isNull);
     expect(bootstrapper.resolutions, isNotEmpty);
-    dns().onChanged((dns().preferences as PokrovRoutingPreferences).copyWith(allowLan: true));
+    dns().onChanged((dns().preferences as PokrovRoutingPreferences).copyWith(allowLan: false));
     await tester.pump();
     bootstrapper.gate!.complete();
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(apply).onPressed, isNotNull);
     expect((dns().preferences as PokrovRoutingPreferences).dnsPreset, PokrovDnsPreset.cloudflare);
-    expect((dns().preferences as PokrovRoutingPreferences).allowLan, isTrue);
+    expect((dns().preferences as PokrovRoutingPreferences).allowLan, isFalse);
     final previousAttempts = bootstrapper.resolutions.length;
     await tester.tap(apply);
     await tester.pumpAndSettle();
@@ -9660,7 +9660,7 @@ void main() {
     addTearDown(manager.dispose);
     final connecting = manager.connect();
     await runtime.operationEntered.future;
-    final preferences = const PokrovRoutingPreferences.defaults().copyWith(allowLan: true);
+    final preferences = const PokrovRoutingPreferences.defaults().copyWith(allowLan: false);
     manager.setRoutingPreferences(preferences);
     expect(await manager.applyRoutingPreferences(preferences), isFalse);
     runtime.releaseOperation.complete();
@@ -9681,7 +9681,7 @@ void main() {
     expect(runtime.phase, RuntimePhase.configStaged);
     expect(runtime.handoffCalls, 0);
 
-    final stoppedPreferences = preferences.copyWith(allowLan: true);
+    final stoppedPreferences = preferences.copyWith(allowLan: false);
     manager.setRoutingPreferences(stoppedPreferences);
     expect(await manager.applyRoutingPreferences(stoppedPreferences), isTrue);
     expect(runtime.handoffCalls, 0);

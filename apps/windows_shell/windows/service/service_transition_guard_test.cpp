@@ -146,23 +146,32 @@ int main() {
   }
 
 #ifdef _DEBUG
+  unsigned directions = 0;
   expect(VisitLanPermitForTesting("192.168.3.0/24", [&](const FWPM_FILTER0& filter) {
     const auto* c = filter.filterCondition;
-    expect(filter.layerKey == FWPM_LAYER_ALE_AUTH_CONNECT_V4 &&
+    expect(filter.layerKey == (directions++ == 0 ? FWPM_LAYER_ALE_AUTH_CONNECT_V4 :
+           FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4) &&
            filter.action.type == FWP_ACTION_PERMIT && filter.numFilterConditions == 2 &&
            c[0].fieldKey == FWPM_CONDITION_IP_REMOTE_ADDRESS &&
            c[0].conditionValue.v4AddrMask->addr == 0xc0a80300 &&
            c[0].conditionValue.v4AddrMask->mask == 0xffffff00 &&
            c[1].fieldKey == FWPM_CONDITION_IP_REMOTE_PORT &&
            c[1].matchType == FWP_MATCH_NOT_EQUAL && c[1].conditionValue.uint16 == 53,
-           "selected LAN allows outbound connections except DNS");
+           "selected LAN allows both directions except remote DNS");
   }), "private IPv4 LAN accepted");
+  expect(directions == 2, "both IPv4 directions");
+  expect(VisitLanPermitForTesting("224.0.0.251/32", [&](const FWPM_FILTER0& filter) {
+    expect(filter.layerKey == FWPM_LAYER_ALE_AUTH_CONNECT_V4, "mDNS destination only");
+  }), "mDNS accepted");
+  directions = 0;
   expect(VisitLanPermitForTesting("fd12::/64", [&](const FWPM_FILTER0& filter) {
-    expect(filter.layerKey == FWPM_LAYER_ALE_AUTH_CONNECT_V6 &&
+    expect(filter.layerKey == (directions++ == 0 ? FWPM_LAYER_ALE_AUTH_CONNECT_V6 :
+           FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6) &&
            filter.filterCondition[0].conditionValue.v6AddrMask->prefixLength == 64,
            "ULA scope preserved");
   }), "ULA accepted");
-  for (const auto* invalid : {"192.168.0.0/15", "8.8.8.8/32", "fc00::/6", "::/0"})
+  expect(directions == 2, "both IPv6 directions");
+  for (const auto* invalid : {"224.0.0.0/4", "ff02::/16", "192.168.0.0/15", "8.8.8.8/32", "fc00::/6", "::/0"})
     expect(!VisitLanPermitForTesting(invalid, [](const FWPM_FILTER0&) {}), "no public LAN bypass");
   unsigned llmnr_layers = 0;
   VisitLlmnrFiltersForTesting([&](const FWPM_FILTER0& filter) {

@@ -92,7 +92,8 @@ void main() {
     await tester.tap(find.text('Локальная сеть'));
     await settle(tester);
     expect(find.byKey(const ValueKey('rules-lan-subnets')).hitTestable(), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('rules-lan-toggle')));
+    expect(find.text('Все локальные'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('rules-lan-subnets')));
     await settle(tester);
     await tester.enterText(find.byKey(const ValueKey('rules-lan-subnets-input')), '192.168.3.97');
     await tester.tap(find.byKey(const ValueKey('rules-lan-subnets-save')));

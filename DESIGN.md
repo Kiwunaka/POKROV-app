@@ -74,6 +74,13 @@ The TV shows the access period and hands renewal and device management to a phon
   pixels wide at a 390-pixel viewport); «Доступ» uses the full card.
   Unavailable optional actions have no visible placeholder.
 
+## Локальная сеть
+
+В настройках Windows и Android переключатель «Разрешить локальную сеть» включён по умолчанию.
+Пустой список разрешает частные адреса и поиск устройств во всех сетях, включая публичные.
+Список адресов ограничивает доступ указанными устройствами и подсетями. Выключение сохраняет список.
+Для интернет-трафика и DNS продолжают действовать выбранные правила защиты.
+
 ## Status and diagnostics
 
 The Windows dashboard shows the live graph alongside the connection controls.

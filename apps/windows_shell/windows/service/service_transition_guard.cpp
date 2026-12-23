@@ -386,7 +386,7 @@ DWORD VerifyGuardPriority(HANDLE engine, UINT16 guard_weight,
   return ERROR_SUCCESS;
 }
 
-// Only outbound connections to user-selected private networks. The dynamic
+// Private peers in both directions. Discovery groups are destinations only. The dynamic
 // tunnel session removes these permits on rearm, service exit or disconnect.
 template <typename Visitor>
 DWORD VisitLanPermit(const std::string& cidr, Visitor visit) {
@@ -406,19 +406,22 @@ DWORD VisitLanPermit(const std::string& cidr, Visitor visit) {
   auto& value = conditions[0].conditionValue;
   FWP_V4_ADDR_AND_MASK v4{};
   FWP_V6_ADDR_AND_MASK v6{};
+  const bool discovery = cidr == "224.0.0.251/32" || cidr == "239.255.255.250/32" ||
+      cidr == "255.255.255.255/32" || cidr == "ff02::fb/128" || cidr == "ff02::c/128";
   if (::InetPtonA(AF_INET, address.c_str(), &v4.addr) == 1) {
     v4.addr = ntohl(v4.addr);
     const bool local = ((v4.addr >> 24) == 10 && prefix >= 8) ||
         ((v4.addr >> 20) == 0xac1 && prefix >= 12) ||
         ((v4.addr >> 16) == 0xc0a8 && prefix >= 16);
-    if (!local || prefix > 32) return ERROR_INVALID_PARAMETER;
+    if ((!local && !discovery) || prefix > 32) return ERROR_INVALID_PARAMETER;
     v4.mask = UINT32_MAX << (32 - prefix);
     value.type = FWP_V4_ADDR_MASK;
     value.v4AddrMask = &v4;
     filter.layerKey = FWPM_LAYER_ALE_AUTH_CONNECT_V4;
   } else {
     if (::InetPtonA(AF_INET6, address.c_str(), v6.addr) != 1 ||
-        (v6.addr[0] & 0xfe) != 0xfc || prefix < 7 || prefix > 128)
+        (!discovery && (v6.addr[0] & 0xfe) != 0xfc &&
+         cidr != "fe80::/10") || prefix < 7 || prefix > 128)
       return ERROR_INVALID_PARAMETER;
     v6.prefixLength = static_cast<UINT8>(prefix);
     value.type = FWP_V6_ADDR_MASK;
@@ -437,6 +440,10 @@ DWORD VisitLanPermit(const std::string& cidr, Visitor visit) {
   filter.action.type = FWP_ACTION_PERMIT;
   filter.numFilterConditions = 2;
   filter.filterCondition = conditions;
+  const DWORD result = visit(filter);
+  if (result != ERROR_SUCCESS || discovery) return result;
+  filter.layerKey = value.type == FWP_V4_ADDR_MASK
+      ? FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 : FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6;
   return visit(filter);
 }
 

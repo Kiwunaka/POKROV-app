@@ -52,6 +52,51 @@ Map _dnsConfig(PokrovRoutingPreferences preferences, HostPlatform platform,
         .configPayload) as Map)['dns'] as Map;
 
 void main() {
+  test('LAN migrates empty defaults, preserves opt-out and never widens a broken list', () {
+    final migrated = PokrovRoutingPreferences.fromJson({
+      'lanScopeEnabled': false, 'lanSubnets': [],
+    });
+    expect(migrated.allowLan, isTrue);
+    final off = migrated.copyWith(allowLan: false);
+    expect(PokrovRoutingPreferences.fromJson(off.toJson()).effectiveLanSubnets, isEmpty);
+    for (final entry in ['192.168.1.0/24', '0.0.0.0/0']) {
+      expect(PokrovRoutingPreferences.fromJson({
+        'lanScopeEnabled': false, 'lanSubnets': [entry],
+      }).effectiveLanSubnets, isEmpty);
+    }
+    expect(PokrovRoutingPreferences.fromJson({
+      'lanScopeEnabled': true, 'lanSubnets': ['8.8.8.8/32'],
+    }).effectiveLanSubnets, isEmpty);
+  });
+
+  test('default LAN permits private peers and discovery after DNS interception', () {
+    for (final platform in [HostPlatform.windows, HostPlatform.android]) {
+      for (final enabled in [true, false]) {
+        const defaults = PokrovRoutingPreferences.defaults();
+        final profile = applyPokrovRoutingPreferences(_profile(),
+            enabled ? defaults : defaults.copyWith(allowLan: false), hostPlatform: platform);
+        final config = jsonDecode(profile.configPayload);
+        final rules = (config['route']['rules'] as List).cast<Map>();
+        expect(config['route']['final'], 'proxy');
+        final direct = rules.indexWhere((r) => r['outbound'] == 'direct' && r['ip_cidr'] != null);
+        if (!enabled) {
+          expect(profile.lanSubnets, isEmpty);
+          expect(direct, -1);
+          continue;
+        }
+        expect(profile.lanSubnets, unorderedEquals([
+          '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7', 'fe80::/10',
+          '224.0.0.251/32', 'ff02::fb/128', '239.255.255.250/32', 'ff02::c/128',
+          '255.255.255.255/32',
+        ]));
+        expect(rules[direct]['ip_cidr'], profile.lanSubnets);
+        expect(rules.take(direct).any((r) => r['port'] == 53 && r['action'] == 'hijack-dns'), isTrue);
+        expect(rules[direct + 1]['action'], 'reject');
+        expect((config['dns']['rules'] as List).any((r) => r['ip_cidr'] != null), isFalse);
+      }
+    }
+  });
+
   test('Windows owned DNS replaces public and direct resolvers', () {
     final dns = _dnsConfig(
       _storedDns('https://1.1.1.1/dns-query', transport: PokrovDnsTransport.direct),
@@ -268,7 +313,8 @@ void main() {
               _dnsConfig(_storedDns(url, transport: transport), platform);
           expect(actual, expected,
               reason: '${platform.name}/${transport.name}: $url');
-          expect(actual['final'], 'dns-remote');
+          expect(actual['final'], platform == HostPlatform.windows && windowsOwnedDnsConfigured
+              ? 'pokrov-owned-dns' : 'dns-remote');
           expect(
               (actual['servers'] as List)
                   .cast<Map>()
@@ -291,6 +337,11 @@ void main() {
       expect(preferences.customDnsError, isNull);
       final uri = Uri.parse(url);
       final dns = _dnsConfig(preferences, HostPlatform.windows);
+      if (windowsOwnedDnsConfigured) {
+        expect(dns['final'], 'pokrov-owned-dns');
+        expect((dns['servers'] as List).map((s) => s['detour']), everyElement('proxy'));
+        continue;
+      }
       final custom = (dns['servers'] as List)
           .cast<Map>()
           .singleWhere((server) => server['tag'] == 'pokrov-user-dns');
@@ -321,14 +372,14 @@ void main() {
       expect(_dnsConfig(automatic, HostPlatform.windows, mode: mode),
           _dnsConfig(const PokrovRoutingPreferences.defaults(),
               HostPlatform.windows, mode: mode));
-      expect(
-          () => _dnsConfig(
-              _storedDns('https://dns.example/dns-query',
-                  transport: PokrovDnsTransport.direct),
-              HostPlatform.windows,
-              mode: mode),
-          throwsA(isA<RoutingCatalogFailure>().having((failure) => failure.code,
-              'code', 'catalog_process_dns_transport_unsupported')));
+      Map directDns() => _dnsConfig(_storedDns('https://dns.example/dns-query',
+          transport: PokrovDnsTransport.direct), HostPlatform.windows, mode: mode);
+      if (windowsOwnedDnsConfigured) {
+        expect(directDns(), _dnsConfig(automatic, HostPlatform.windows, mode: mode));
+      } else {
+        expect(directDns, throwsA(isA<RoutingCatalogFailure>().having((failure) => failure.code,
+            'code', 'catalog_process_dns_transport_unsupported')));
+      }
     }
   });
 
