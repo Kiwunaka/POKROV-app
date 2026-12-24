@@ -59,6 +59,7 @@ part 'src/features/support/client_care.dart';
 part 'src/features/support/support_outbox.dart';
 part 'src/features/onboarding/device_link_client.dart';
 part 'src/features/profile/checkout_client.dart';
+part 'src/features/profile/device_session_key.dart';
 
 /// Build identity shared by provisioning, update checks, and diagnostics.
 ///
@@ -4788,6 +4789,7 @@ class AppFirstRuntimeBootstrapper
           }
           rethrow;
         }
+        await _forgetDeviceKey(hostPlatform, current);
         if (current.installId != recoveredInstallId) {
           try {
             await _sessionSecretStore.deleteSessionToken(
@@ -4955,6 +4957,7 @@ class AppFirstRuntimeBootstrapper
       } on Object {
         // The fresh install cannot load the previous account's cache.
       }
+      await _forgetDeviceKey(hostPlatform, state);
       if (state.installId != pairedInstallId) {
         // Retain the previous pair until the replacement metadata is durable.
         // A failed write must leave the previous account usable.
@@ -6687,6 +6690,10 @@ class AppFirstRuntimeBootstrapper
             requestTimeoutOverride: requestTimeoutOverride,
           );
           requests.requireActive();
+          if (path == '/api/client/subscription' && method == 'GET') {
+            await _ensureDeviceKey(hostPlatform, state);
+            requests.requireActive();
+          }
           final current = await _loadState(hostPlatform);
           requests.requireActive();
           if (current == null || !current.hasSession ||
@@ -7499,6 +7506,9 @@ class AppFirstRuntimeBootstrapper
       if (!state.hasSession && state.refreshToken.isNotEmpty) {
         return _refreshSession(state: state, hostPlatform: hostPlatform);
       }
+      if (!state.hasSession && state.expectsSecureSessionToken) {
+        return _resumeWithDeviceKey(hostPlatform, state, _missingDeviceSession);
+      }
       return state;
     });
     _initialStateFlights[key] = creation;
@@ -7714,11 +7724,8 @@ class AppFirstRuntimeBootstrapper
       return migrated;
     }
     if (parsed.expectsSecureSessionToken) {
-      throw const BootstrapFailure(
-        'Сохраненная сессия устройства недоступна. Используй почту или код, '
-        'чтобы восстановить доступ.',
-        code: 'device_recovery_required',
-      );
+      if (resumeSession && parsed.accountId.isNotEmpty && parsed.invitationId.isEmpty) return parsed;
+      throw _missingDeviceSession;
     }
     if (parsed.requiresSchemaMigration) {
       await _persistStateToFile(
@@ -8152,6 +8159,10 @@ class AppFirstRuntimeBootstrapper
         if (_credentialsHaveAdvanced(latest, state)) {
           return _loadRefreshSuccessor(hostPlatform, state);
         }
+        if (const {'refresh_expired', 'refresh_token_invalid', 'session_revoked',
+            'auth_session_expired'}.contains(error.code)) {
+          return _resumeWithDeviceKey(hostPlatform, state, error);
+        }
         return _rejectSession(hostPlatform, state, error);
       }
       rethrow;
@@ -8172,6 +8183,13 @@ class AppFirstRuntimeBootstrapper
           current.refreshToken != state.refreshToken) {
         throw const BootstrapFailure(
             'Сессия изменилась. Повтори вход.', code: 'session_changed');
+      }
+      // An access denial by a feature endpoint does not revoke the device.
+      if (const {'session_revoked', 'device_revoked', 'device_not_found',
+          'device_credential_changed', 'account_unavailable', 'account_not_found',
+          'session_epoch_changed', 'session_identity_changed', 'refresh_reuse_detected'}
+          .contains(error.code)) {
+        await _forgetDeviceKey(hostPlatform, current);
       }
       await _persistStateToFile(hostPlatform: hostPlatform, file: file,
         state: current.copyWith(sessionToken: '', refreshToken: '',

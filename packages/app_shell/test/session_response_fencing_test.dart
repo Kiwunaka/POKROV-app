@@ -57,6 +57,10 @@ class _Fixture {
   bool proofOutsideTrial = false;
   bool proofReused = false;
   int refreshes = 0;
+  int resumes = 0;
+  bool rejectKey = false;
+  bool unavailable = false;
+  static final deviceKey = 'pkr_dk_${'x' * 64}';
   final emailRequests = <String>[];
   final recoveryInstalls = <String>[];
   static const install = 'synthetic-install';
@@ -171,6 +175,27 @@ class _Fixture {
         },
         'provisioning': {'status': 'ready', 'sync_ok': true}
       }));
+    } else if (path == '/api/client/session/device-key') {
+      expect(authorization, startsWith('Bearer '));
+      expect((jsonDecode(body) as Map)['refresh_token'], isNotEmpty);
+      request.response.write(jsonEncode({'device_key': deviceKey}));
+    } else if (path == '/api/client/session/resume') {
+      resumes++;
+      expect(authorization, isEmpty);
+      expect(jsonDecode(body), {'install_id': install, 'device_key': deviceKey});
+      if (unavailable) {
+        request.response.statusCode = HttpStatus.serviceUnavailable;
+        request.response.write('{}');
+      } else if (rejectKey) {
+        request.response.statusCode = HttpStatus.unauthorized;
+        request.response.headers.set('X-POKROV-Auth-Error', 'session_revoked');
+        request.response.write('{}');
+      } else {
+        request.response.write(jsonEncode({'session': {
+          'scope': 'client', 'canonical_account_id': 'A',
+          'access_token': 'restored-access', 'refresh_token': 'restored-refresh',
+        }}));
+      }
     } else if (path == '/api/client/session/refresh') {
       refreshes += 1;
       if (rejectRefresh || refreshes <= rejectRefreshCount) {
@@ -666,6 +691,45 @@ void main() {
       expect(f.refreshes, 1);
       expect(f.authorized, everyElement('Bearer renewed-access'));
       expect(jsonDecode(entries[key]!)['refresh_token'], 'renewed-refresh');
+    });
+  }
+
+  for (final host in [HostPlatform.android, HostPlatform.windows]) {
+    test('${host.name} restores two lost tokens after restart and honors key revocation', () async {
+      final f = await _Fixture.create();
+      await f.state('A', 'old-access');
+      final file = host == HostPlatform.android
+          ? await f.file.copy('${f.directory.path}/app-first-session-android.json') : f.file;
+      final previous = FlutterSecureStoragePlatform.instance;
+      addTearDown(() => FlutterSecureStoragePlatform.instance = previous);
+      final slot = 'pokrov.app_first.session.${host.name}.${_Fixture.install}';
+      final entries = {slot: jsonEncode({'version': 1, 'access_token': 'old-access', 'refresh_token': 'old-refresh'})};
+      FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform(entries);
+      AppFirstRuntimeBootstrapper restart() => AppFirstRuntimeBootstrapper(
+        apiBaseUrl: 'http://127.0.0.1:${f.server.port}/',
+        supportDirectoryResolver: () async => f.directory,
+        delayScheduler: (_) async {},
+      );
+      await restart().fetchClientSubscription(hostPlatform: host);
+      expect(entries.containsValue(_Fixture.deviceKey), isTrue);
+      entries.remove(slot);
+      f.unavailable = true;
+      await expectLater(restart().fetchClientSubscription(hostPlatform: host),
+          throwsA(isA<BootstrapFailure>().having((e) => e.sessionRejected, 'rejected', false)));
+      expect(entries.containsValue(_Fixture.deviceKey), isTrue);
+      f.unavailable = false;
+      final app = restart();
+      await Future.wait([for (var i = 0; i < 2; i++) app.fetchClientSubscription(hostPlatform: host)]);
+      expect(f.resumes, 2);
+      expect(f.authorized.last, 'Bearer restored-access');
+      expect(jsonDecode(entries[slot]!)['refresh_token'], 'restored-refresh');
+      expect(await file.readAsString(), isNot(contains(_Fixture.deviceKey)));
+      f.rejectKey = true;
+      entries.remove(slot);
+      await expectLater(restart().fetchClientSubscription(hostPlatform: host),
+          throwsA(isA<BootstrapFailure>().having((e) => e.sessionRejected, 'rejected', true)));
+      expect(entries.containsValue(_Fixture.deviceKey), isFalse);
+      expect(f.starts, 0);
     });
   }
 
