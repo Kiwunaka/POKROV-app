@@ -2,7 +2,7 @@
 
 | Data | Owner and lifetime |
 | --- | --- |
-| Session and account identity | Platform secure storage. An authenticated device session owns its credentials. Clear them on sign-out or invalidation. Pairing and OTP values remain in memory. |
+| Session and account identity | Platform secure storage. On startup, retry an empty read once for a known session. A retained refresh token can restore access through the server before the first account request. Identifiers alone never authorize recovery. Clear credentials on sign-out or invalidation. Pairing and OTP values remain in memory. |
 | Managed profile cache | Protected local storage, scoped to the account, device, profile identity and access validity. Reuse must pass the active policy and capability checks. |
 | Client experience | Versioned preferences hold interface mode, route mode, chosen country/candidate reference, selected catalog service IDs and non-secret UX settings. These records do not carry raw endpoints or connection authority. |
 | Locations convenience cache | Display metadata and the last latency result. Strip live probe addresses on load from older state and preserve the display choices. |

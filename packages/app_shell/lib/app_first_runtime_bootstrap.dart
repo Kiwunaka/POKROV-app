@@ -700,13 +700,17 @@ class AppFirstSessionCredentials {
         if (version is! int || version != _appFirstSessionCredentialsVersion) {
           return null;
         }
-        final accessToken = (decoded['access_token'] ?? '').toString().trim();
-        final refreshToken = (decoded['refresh_token'] ?? '').toString().trim();
-        return accessToken.isEmpty
+        final accessToken = decoded['access_token'];
+        final refreshToken = decoded['refresh_token'];
+        if (accessToken != null && accessToken is! String ||
+            refreshToken != null && refreshToken is! String) return null;
+        final access = (accessToken as String?)?.trim() ?? '';
+        final refresh = (refreshToken as String?)?.trim() ?? '';
+        return access.isEmpty && refresh.isEmpty
             ? null
             : AppFirstSessionCredentials(
-                accessToken: accessToken,
-                refreshToken: refreshToken,
+                accessToken: access,
+                refreshToken: refresh,
               );
       }
     } on FormatException {
@@ -7490,7 +7494,13 @@ class AppFirstRuntimeBootstrapper
     if (inFlight != null) {
       return _waitForLocalState(inFlight, timeout: timeout);
     }
-    final creation = _loadOrCreateStateWithFileLock(hostPlatform);
+    final creation = _loadOrCreateStateWithFileLock(hostPlatform).then<_StoredBootstrapState>((state) {
+      // Refresh outside the file lock. A partial pair is never an access grant.
+      if (!state.hasSession && state.refreshToken.isNotEmpty) {
+        return _refreshSession(state: state, hostPlatform: hostPlatform);
+      }
+      return state;
+    });
     _initialStateFlights[key] = creation;
     creation.then<void>(
       (_) => _removeInitialStateFlight(key, creation),
@@ -7530,7 +7540,7 @@ class AppFirstRuntimeBootstrapper
   ) async {
     final file = await _stateFile(hostPlatform);
     return _withAppFirstStateFileLock(file, () async {
-      final existing = await _loadStateFromFile(hostPlatform, file);
+      final existing = await _loadStateFromFile(hostPlatform, file, resumeSession: true);
       if (existing != null) {
         _rememberRuntimeStatsBinding(hostPlatform, existing);
         return existing;
@@ -7635,6 +7645,7 @@ class AppFirstRuntimeBootstrapper
     HostPlatform hostPlatform,
     File file, {
     bool allowMissingSession = false,
+    bool resumeSession = false,
   }) async {
     final parsed = await _readSavedState(file);
     if (parsed == null) return null;
@@ -7646,7 +7657,13 @@ class AppFirstRuntimeBootstrapper
     // A persisted path is untrusted input. Validate it before reading secrets
     // or allowing any authenticated route-policy/profile request.
     _validatedManagedManifestPath(parsed.managedManifestPath);
-    final securePair = await _readSessionPair(hostPlatform, parsed.installId);
+    var securePair = await _readSessionPair(hostPlatform, parsed.installId);
+    if (resumeSession && securePair == null && parsed.expectsSecureSessionToken &&
+        parsed.sessionToken.isEmpty) {
+      // An empty first read during startup need not mean the session was lost.
+      await _delayScheduler(const Duration(milliseconds: 200));
+      securePair = await _readSessionPair(hostPlatform, parsed.installId);
+    }
     if (allowMissingSession) {
       // Recovery reads the saved install without provisioning or repairing it.
       return parsed.copyWith(
@@ -7672,6 +7689,11 @@ class AppFirstRuntimeBootstrapper
         refreshToken: securePair.refreshToken,
         expectsSecureSessionToken: true,
       );
+    }
+    if (resumeSession && parsed.expectsSecureSessionToken && parsed.accountId.isNotEmpty &&
+        parsed.sessionToken.isEmpty && parsed.invitationId.isEmpty &&
+        securePair != null && securePair.refreshToken.isNotEmpty) {
+      return parsed.copyWith(refreshToken: securePair.refreshToken);
     }
     if (parsed.sessionToken.isNotEmpty) {
       await _sessionSecretStore.writeSessionToken(
@@ -8076,7 +8098,7 @@ class AppFirstRuntimeBootstrapper
       final session = _readMap(receipt['session']);
       final file = await _stateFile(hostPlatform);
       return await _withAppFirstStateFileLock(file, () async {
-        final current = await _loadStateFromFile(hostPlatform, file);
+        final current = await _loadStateFromFile(hostPlatform, file, resumeSession: !state.hasSession);
         // A refresh response cannot resurrect credentials after logout/login.
         // Keep concurrent profile updates while replacing only this pair.
         if (current == null ||
@@ -8191,8 +8213,9 @@ class AppFirstRuntimeBootstrapper
   ) async {
     final file = await _stateFile(hostPlatform);
     return _withAppFirstStateFileLock(file, () async {
-      final current = await _loadStateFromFile(hostPlatform, file);
-      if (current == null || !current.hasSession ||
+      final current = await _loadStateFromFile(hostPlatform, file, resumeSession: !previous.hasSession);
+      if (current == null ||
+          (!current.hasSession && (current.refreshToken.isEmpty || current.refreshToken != previous.refreshToken)) ||
           current.installId != previous.installId ||
           previous.accountId.isEmpty || current.accountId != previous.accountId) {
         throw const BootstrapFailure(

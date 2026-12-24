@@ -9,6 +9,20 @@ import 'package:pokrov_app_shell/app_shell.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
 import 'package:pokrov_app_shell/src/shell/managed_profile_cache.dart';
 
+class _DelayedStorage extends TestFlutterSecureStoragePlatform {
+  _DelayedStorage(super.data);
+  bool pending = true;
+
+  @override
+  Future<String?> read({required String key, required Map<String, String> options}) async {
+    if (pending && key.startsWith('pokrov.app_first.session.')) {
+      pending = false;
+      return null;
+    }
+    return super.read(key: key, options: options);
+  }
+}
+
 class _CountingCache extends ManagedProfileCache {
   int clears = 0;
   @override
@@ -626,6 +640,60 @@ void main() {
       expect(f.starts, 2);
     });
   }
+
+  for (final host in [HostPlatform.android, HostPlatform.windows]) {
+    test('${host.name} silently resumes a retained refresh after an empty storage read', () async {
+      final f = await _Fixture.create();
+      await f.state('A', 'old-access');
+      if (host == HostPlatform.android) {
+        await f.file.copy('${f.directory.path}/app-first-session-android.json');
+      }
+      final previous = FlutterSecureStoragePlatform.instance;
+      addTearDown(() => FlutterSecureStoragePlatform.instance = previous);
+      final key = 'pokrov.app_first.session.${host.name}.${_Fixture.install}';
+      final entries = {key: jsonEncode({'version': 1, 'refresh_token': 'saved-refresh'})};
+      FlutterSecureStoragePlatform.instance = _DelayedStorage(entries);
+      final runtime = AppFirstRuntimeBootstrapper(
+        apiBaseUrl: 'http://127.0.0.1:${f.server.port}/',
+        supportDirectoryResolver: () async => f.directory,
+      );
+      final results = await Future.wait([
+        runtime.fetchClientSubscription(hostPlatform: host),
+        runtime.fetchClientSubscription(hostPlatform: host),
+      ]);
+      expect(results.map((info) => info.lane), ['paid', 'paid']);
+      expect(f.starts, 0);
+      expect(f.refreshes, 1);
+      expect(f.authorized, everyElement('Bearer renewed-access'));
+      expect(jsonDecode(entries[key]!)['refresh_token'], 'renewed-refresh');
+    });
+  }
+
+  test('a rejected partial session cannot start a trial or reuse a revoked key', () async {
+    final f = await _Fixture.create();
+    f.rejectRefresh = true;
+    await f.state('A', 'old-access');
+    final previous = FlutterSecureStoragePlatform.instance;
+    addTearDown(() => FlutterSecureStoragePlatform.instance = previous);
+    const key = 'pokrov.app_first.session.windows.${_Fixture.install}';
+    final entries = {key: jsonEncode({'version': 1, 'refresh_token': 'revoked'})};
+    FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform(entries);
+    final runtime = AppFirstRuntimeBootstrapper(
+      apiBaseUrl: 'http://127.0.0.1:${f.server.port}/',
+      supportDirectoryResolver: () async => f.directory,
+      managedProfileCache: f.cache,
+    );
+    Future<ClientSubscriptionInfo> read() =>
+        runtime.fetchClientSubscription(hostPlatform: HostPlatform.windows);
+    await expectLater(read(), throwsA(isA<BootstrapFailure>()
+        .having((error) => error.sessionRejected, 'rejected', isTrue)));
+    expect(entries.containsKey(key), isFalse);
+    await expectLater(read(), throwsA(isA<BootstrapFailure>()
+        .having((error) => error.code, 'code', 'device_recovery_required')));
+    expect(f.refreshes, 1);
+    expect(f.starts, 0);
+    expect(f.authorized, isEmpty);
+  });
 
   test('a previously registered installation prompts for account recovery', () async {
     final f = await _Fixture.create();
