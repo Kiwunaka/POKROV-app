@@ -1,0 +1,23 @@
+# Search these explicitly with rg --no-ignore-dot PATTERN PATH.
+*.log
+*.log.*
+logs/
+__pycache__/
+.cache/
+/docs/archive/
+/docs/archives/
+*.lock
+go.sum
+*.pb.go
+*.min.js
+*.min.css
+*.min.js.gz
+*.bundle.js
+*.js.map
+/build/
+*.g.dart
+*.freezed.dart
+generated_plugin_registrant.*
+GeneratedPluginRegistrant.*
+generated_plugins.cmake
+/docs/design/generated/
