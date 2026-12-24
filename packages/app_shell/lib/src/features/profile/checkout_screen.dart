@@ -266,11 +266,11 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
   }
 
   Future<void> _annualSaving() async {
-    bool eligible(String id, int price) =>
-        plans.any((p) => p.id == id && p.amount == price && p.discount == 0);
-    if (!eligible('1_month', 250) ||
-        !eligible('3_months', 700) ||
-        !eligible('12_months', 2000) ||
+    bool eligible(String id) =>
+        plans.any((p) => p.id == id && p.amount > 0 && p.discount == 0);
+    if (!eligible('1_month') ||
+        !eligible('3_months') ||
+        !eligible('12_months') ||
         !plans.any((p) => p.id == '12_months' && p.days == 365 && p.loyaltyDays == 51)) return;
     try {
       final result = await client.annualOffer();

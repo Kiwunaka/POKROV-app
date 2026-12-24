@@ -21,11 +21,11 @@ abstract final class PokrovSampleData {
   ];
 
   static const plans = <PlanOption>[
-    PlanOption(id: 'm1', short: '1 мес', title: '1 месяц', price: '250 ₽', perMonth: '30 дней', saving: ''),
-    PlanOption(id: 'm3', short: '3 мес', title: '3 месяца', price: '700 ₽', perMonth: '≈ 233 ₽ в месяц', saving: '−7%'),
-    PlanOption(id: 'm6', short: '6 мес', title: '6 месяцев', price: '1 200 ₽', perMonth: '≈ 200 ₽ в месяц', saving: '−20%'),
-    PlanOption(id: 'm9', short: '9 мес', title: '9 месяцев', price: '1 700 ₽', perMonth: '≈ 189 ₽ в месяц', saving: '−24%'),
-    PlanOption(id: 'm12', short: '12 мес', title: '12 месяцев', price: '2 000 ₽', perMonth: '≈ 167 ₽ в месяц', saving: '−33%'),
+    PlanOption(id: 'm1', short: '1 мес', title: '1 месяц', price: '300 ₽', perMonth: '30 дней', saving: ''),
+    PlanOption(id: 'm3', short: '3 мес', title: '3 месяца', price: '855 ₽', perMonth: '285 ₽ в месяц', saving: '−5%'),
+    PlanOption(id: 'm6', short: '6 мес', title: '6 месяцев', price: '1 620 ₽', perMonth: '270 ₽ в месяц', saving: '−10%'),
+    PlanOption(id: 'm9', short: '9 мес', title: '9 месяцев', price: '2 295 ₽', perMonth: '255 ₽ в месяц', saving: '−15%'),
+    PlanOption(id: 'm12', short: '12 мес', title: '12 месяцев', price: '2 880 ₽', perMonth: '240 ₽ в месяц', saving: '−20%'),
   ];
 
   static const tileOptions = <HomeTileOption>[

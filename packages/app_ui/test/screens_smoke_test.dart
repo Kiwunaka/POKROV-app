@@ -441,7 +441,7 @@ void main() {
 
   testWidgets('renew, support, bonuses, diagnostics', (tester) async {
     await _pump(tester, RenewScreen(data: PokrovSampleData.renew(), onSelect: (_) {}, onPay: _noop, onBack: _noop));
-    expect(find.text('Перейти к оплате · 2 000 ₽'), findsOneWidget);
+    expect(find.text('Перейти к оплате · 2 880 ₽'), findsOneWidget);
     final catalog = RenewViewData(current: 'Доступ активен', selectedId: 'intro', introOffer: '', plans: [
       const PlanOption(id: 'intro', short: '30 дней · 1 устройство', title: 'Первый месяц', price: '100 ₽', perMonth: '+2 дня за стаж', saving: ''),
       for (final plan in PokrovSampleData.plans) PlanOption(id: plan.id, short: plan.short,

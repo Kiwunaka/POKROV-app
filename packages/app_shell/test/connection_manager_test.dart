@@ -858,7 +858,7 @@ class _CheckoutAccount extends _StartupAccountBootstrapper implements CheckoutCl
   Future<void> approve(String code) async { approvals++; }
   @override
   Future<Map<String, dynamic>?> annualOffer() async => {
-    'id': 'year', 'label': 'Экономия 33%', 'comparison': 'По сравнению с 12 платежами по 250 ₽',
+    'id': 'year', 'label': 'Экономия 20%', 'comparison': 'По сравнению с 12 платежами по 300 ₽',
   };
   @override
   Future<void> viewAnnualOffer(String id) async { annualViews++; }
@@ -2977,13 +2977,13 @@ void main() {
     account.subscription = ClientSubscriptionInfo.fromJson({
       'lane': 'trialPremium', 'daysLeft': 5, 'plans': [
         for (final (id, name, days, cost, bonus) in [
-          ('start_99', 'Первый месяц', 30, 100, 2), ('1_month', '1 месяц', 30, 250, 2),
-          ('3_months', '3 месяца', 91, 630, 9), ('6_months', '6 месяцев', 182, 1200, 23),
-          ('12_months', '12 месяцев', 365, 2000, 53),
+          ('start_99', 'Первый месяц', 30, 100, 2), ('1_month', '1 месяц', 30, 300, 2),
+          ('3_months', '3 месяца', 91, 770, 9), ('6_months', '6 месяцев', 182, 1620, 23),
+          ('12_months', '12 месяцев', 365, 2880, 53),
         ]) {
           'id': id, 'title': name, 'days': days, 'price': '$cost ₽', 'final_price_rub': cost,
           'deviceLimit': id == 'start_99' ? 1 : 5, 'loyalty_days': bonus, 'promo_plan': id == '3_months',
-          if (id == '3_months') ...{'benefit_rub': 70, 'discounts': [{'source': 'promo_code'}]},
+          if (id == '3_months') ...{'benefit_rub': 85, 'discounts': [{'source': 'promo_code'}]},
         }
       ],
     });
@@ -3048,7 +3048,7 @@ void main() {
     account.subscriptionGate = null;
     await tester.tap(find.text('Обновить'));
     await tester.pumpAndSettle();
-    expect(find.text('Выбрать оплату · 250 ₽'), findsOneWidget);
+    expect(find.text('Выбрать оплату · 300 ₽'), findsOneWidget);
     expect(account.invoices, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -3067,8 +3067,8 @@ void main() {
     await tap('Выбрать тариф от 100 ₽');
     expect(find.text('30 дней · 1 устройство'), findsOneWidget);
     expect(find.text('3 месяца'), findsOneWidget);
-    expect(find.text('По акции −70 ₽'), findsOneWidget);
-    expect(find.text('630 ₽'), findsOneWidget);
+    expect(find.text('По акции −85 ₽'), findsOneWidget);
+    expect(find.text('770 ₽'), findsOneWidget);
     expect(find.text('Год'), findsNothing);
     await tap('Все сроки');
     expect(find.text('+53 дня за стаж'), findsOneWidget);
@@ -3156,10 +3156,10 @@ void main() {
       ..subscription = ClientSubscriptionInfo(lane: 'paidUnlimited', accessState: 'paid_unlimited',
         expiresAt: '', daysLeft: 29, autoRenew: false, renewUrl: null, trafficPolicy: const {},
         plans: const [
-          ClientSubscriptionPlan(id: '1_month', title: '1 месяц', price: '250 ₽', days: 30, deviceLimit: 5, amount: 250),
-          ClientSubscriptionPlan(id: '3_months', title: '3 месяца', price: '700 ₽', days: 91, deviceLimit: 5, amount: 700, loyaltyDays: 7),
-          ClientSubscriptionPlan(id: '6_months', title: '6 месяцев', price: '1200 ₽', days: 182, deviceLimit: 5, amount: 1200, loyaltyDays: 21),
-          ClientSubscriptionPlan(id: '12_months', title: '12 месяцев', price: '2000 ₽', days: 365, deviceLimit: 5, amount: 2000, loyaltyDays: 51),
+          ClientSubscriptionPlan(id: '1_month', title: '1 месяц', price: '300 ₽', days: 30, deviceLimit: 5, amount: 300),
+          ClientSubscriptionPlan(id: '3_months', title: '3 месяца', price: '855 ₽', days: 91, deviceLimit: 5, amount: 855, loyaltyDays: 7),
+          ClientSubscriptionPlan(id: '6_months', title: '6 месяцев', price: '1620 ₽', days: 182, deviceLimit: 5, amount: 1620, loyaltyDays: 21),
+          ClientSubscriptionPlan(id: '12_months', title: '12 месяцев', price: '2880 ₽', days: 365, deviceLimit: 5, amount: 2880, loyaltyDays: 51),
         ]);
     const channel = MethodChannel('space.pokrov/runtime_engine');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async =>
@@ -3191,18 +3191,18 @@ void main() {
     await tester.tap(find.text('Продлить доступ'));
     await tester.pumpAndSettle();
     expect(find.text('Первый месяц — 100 ₽, один раз'), findsNothing);
-    expect(find.text('250 ₽'), findsOneWidget);
-    expect(find.text('Экономия 33%'), findsOneWidget);
+    expect(find.text('300 ₽'), findsOneWidget);
+    expect(find.text('Экономия 20%'), findsOneWidget);
     expect(find.text('+51 день за стаж'), findsOneWidget);
     expect(find.text('6 месяцев'), findsNothing);
     await tester.tap(find.text('Все сроки'));
     await tester.pumpAndSettle();
     expect(bootstrapper.annualViews, 1);
-    expect(find.text('Экономия 33%'), findsOneWidget);
+    expect(find.text('Экономия 20%'), findsOneWidget);
     await tester.tap(find.text('3 месяца'));
     await tester.pumpAndSettle();
-    expect(find.text('700 ₽'), findsOneWidget);
-    await tester.tap(find.text('Показать QR-код · 700 ₽'));
+    expect(find.text('855 ₽'), findsOneWidget);
+    await tester.tap(find.text('Показать QR-код · 855 ₽'));
     await tester.pumpAndSettle();
     expect(opened, isEmpty);
     expect(find.text('№ 4321'), findsOneWidget);

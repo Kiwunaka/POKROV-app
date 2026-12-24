@@ -5,14 +5,14 @@ import 'package:pokrov_core_domain/core_domain.dart';
 
 abstract final class PlatformProductFacts {
   static const productFactsSha256 =
-      '2c135eeee91adaca52bc35b103ce5839e7f670e557ff7b55970c4375a2916f54';
+      'a7f3670cacb8e93419e232890a326067aeff0b14d7063967373c3a195bdaaee2';
   static const publicUrlsSha256 =
       '022f7ba577714bdc0bffd3cc00254309af346ef0c8fc62fe9c52e40d72a0de67';
-  static const commercialRevision = '2026-09-25.1';
+  static const commercialRevision = '2026-12-24.1';
   static const commercialContractSha256 =
-      '09b4353aad4bee5ba537da244af3b6fbfc79844de14460cd6ab53d13d1b57039';
+      'da36bdcb6ef1247721f103b310b184625142f6a02b899f958111340e8f5698a9';
   static const tariffCatalogSha256 =
-      '2f9992d170f4b20b7175a83e5db28230e853fef5e3ff057b9afb6161b9421b6b';
+      '334e10c7193525c3b8560c231101f01ab85fbfc0049838a3c9758f0f8eb36a57';
   static const trialDays = 5;
   static const telegramRewardDays = 5;
   static const referralFriendDays = 5;
