@@ -63,6 +63,29 @@ void main() {
     expect(jsonDecode(values.values.single)['downloaded'], saved);
   });
 
+  test('room deadline stops only the paired route, even with lifetime access', () async {
+    const binding = 'account-A/install-A/route-A';
+    const slot = 'vk_teams_hy2';
+    final deadline = now.add(const Duration(minutes: 10));
+    await save('ordinary');
+    await cache.saveDownloaded(platform: 'android', binding: binding, whitelist: slot,
+      revision: 'room', verifiedAt: now, payload: {
+        'cache_entry_id': 'paired', 'config_payload': 'fixture',
+        'access': {'expiry_at': null, 'room_expires_at': deadline.toIso8601String(),
+          'access_state': 'paid_unlimited', 'outage_probe': true},
+      });
+    final paired = await cache.read(platform: 'android', binding: binding, whitelist: slot);
+    expect(paired?['effective_expiry_at'], deadline.toIso8601String());
+    expect(paired?['recovery_until'], deadline.toIso8601String());
+    now = deadline;
+    final expired = await cache.readResult(platform: 'android', binding: binding, whitelist: slot);
+    expect(expired.payload, isNull);
+    expect(expired.accessEnded, isFalse);
+    now = deadline.subtract(const Duration(seconds: 1));
+    expect(await cache.read(platform: 'android', binding: binding, whitelist: slot), isNull);
+    expect((await read())?['cache_entry_id'], 'ordinary');
+  });
+
   test('bound paid profile permits only a live exit check before the outage deadline', () async {
     final expiry = now.add(const Duration(days: 10));
     await cache.saveDownloaded(platform: 'android', binding: 'account-A/install-A/route-A',

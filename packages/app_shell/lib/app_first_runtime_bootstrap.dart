@@ -4046,12 +4046,16 @@ class AppFirstRuntimeBootstrapper
     final state = await _loadState(inputs.hostPlatform);
     if (state == null || !state.hasSession) return;
     final requests = _ManagedProfileRequests(cancelled);
+    final pairedProfiles = catalog.candidates.where((candidate) => pairedRoomProviders.contains(candidate.transport))
+        .map((candidate) => candidate.profileRef).toSet();
     await Future.wait(groups.entries.map((group) async {
       final selection = inputs.forWhitelist(group.key);
       final existing = await _managedProfileCache.readProfiles(platform: selection.hostPlatform.name,
           binding: selection.storageBinding(state.accountId, state.installId), whitelist: group.key,
           selectedCandidateRefs: group.value);
       if (existing.length == group.value.length && existing.values.every((entry) {
+        // Fetch a bounded grant immediately when upgrading from a legacy cache.
+        if (pairedProfiles.contains(group.key) && !_readMap(entry['access']).containsKey('room_expires_at')) return false;
         final catalogData = _readMap(entry['transport_catalog']);
         final verifiedAt = DateTime.tryParse(_readText(entry['cache_verified_at']));
         return catalogData['revision'] == catalog.revision && verifiedAt != null &&

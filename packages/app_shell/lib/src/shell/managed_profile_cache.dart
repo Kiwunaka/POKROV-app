@@ -345,11 +345,25 @@ class ManagedProfileCache {
         var resume = slot == 'proven' && sameAccess;
         var probeOnly = false;
         var recoveryUntil = verified.add(offlineWindow);
+        // A renewed subscription cannot extend or restore a previous pairing.
+        final originalAccess = payload['access'];
+        DateTime? effectiveExpiry;
+        if (originalAccess is Map && originalAccess.containsKey('room_expires_at')) {
+          final roomExpiry = managedAccessExpiry(originalAccess['room_expires_at']);
+          if (roomExpiry == null) continue;
+          if (!now.isBefore(roomExpiry)) {
+            if (observedAt == null || observedAt.isBefore(roomExpiry)) expired = true;
+            continue;
+          }
+          effectiveExpiry = roomExpiry;
+          if (roomExpiry.isBefore(recoveryUntil)) recoveryUntil = roomExpiry;
+        }
         if (access is Map && access.containsKey('expiry_at')) {
           final rawExpiry = access['expiry_at'];
           if (rawExpiry != null) {
             final expiry = managedAccessExpiry(rawExpiry);
             if (expiry == null) continue;
+            if (effectiveExpiry == null || expiry.isBefore(effectiveExpiry)) effectiveExpiry = expiry;
             if (expiry.isBefore(recoveryUntil)) recoveryUntil = expiry;
             if (!now.isBefore(expiry)) {
               // Only this paid device's current material may test the exit.
@@ -393,7 +407,7 @@ class ManagedProfileCache {
           'cache_verified_at': entry['verified_at'],
           'resume_proven': resume,
           'outage_probe_only': probeOnly,
-          'effective_expiry_at': access is Map ? access['expiry_at'] : null,
+          'effective_expiry_at': effectiveExpiry?.toUtc().toIso8601String(),
           'recovery_until': sameAccess && now.isBefore(recoveryUntil) ? recoveryUntil.toUtc().toIso8601String() : null,
           if (slot == 'proven' && entry['network_selection_key'] is String)
             'proven_network_selection_key': entry['network_selection_key'],
@@ -430,6 +444,8 @@ class ManagedProfileCache {
       if (latestAccess is Map && latestAccess.containsKey('expiry_at')) {
         final previous = payload['access'];
         payload['access'] = {...latestAccess,
+          if (previous is Map && previous.containsKey('room_expires_at'))
+            'room_expires_at': previous['room_expires_at'],
           if (previous is! Map || previous['outage_probe'] != true) 'outage_probe': false};
       }
       if (latestCatalog is Map) {

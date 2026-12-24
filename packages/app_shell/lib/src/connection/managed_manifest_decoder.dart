@@ -1,6 +1,13 @@
 part of '../../app_first_runtime_bootstrap.dart';
 
 extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
+  DateTime? _profileExpiry(Map<String, dynamic> access, TransportCandidate? candidate) {
+    final subscription = managedAccessExpiry(access['expiry_at']);
+    if (!pairedRoomProviders.contains(candidate?.transport)) return subscription;
+    final room = managedAccessExpiry(access['room_expires_at']);
+    return room != null && (subscription == null || room.isBefore(subscription)) ? room : subscription;
+  }
+
   void _requirePremiumTransportAccess(Object? access) {
     final entitlement = _readMap(access);
     final rawExpiry = entitlement['expiry_at'];
@@ -171,7 +178,9 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     final rooms = outbounds.where((row) => row.containsKey('pokrov_room')).toList();
     if (rooms.isEmpty && !pairedRoomProviders.contains(candidate?.transport) && !pairedRoomProviders.contains(kind)) return;
     _requirePremiumTransportAccess(access);
-    if (candidate == null || !pairedRoomProviders.contains(candidate.transport) ||
+    final roomExpiry = managedAccessExpiry(_readMap(access)['room_expires_at']);
+    if (roomExpiry == null || !roomExpiry.isAfter(DateTime.now().toUtc()) ||
+        candidate == null || !pairedRoomProviders.contains(candidate.transport) ||
         !features.contains(rtcRoomProviders.contains(candidate.transport)
             ? RuntimeTransportFeature.roomVless : RuntimeTransportFeature.roomHy2) ||
         rooms.length != 1 || !validPairedRoom(rooms.single) ||
@@ -588,7 +597,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
     Future<ManagedProfilePayload> materialize(Object raw, String kind, TransportCandidate? candidate,
         {String materialRef = ''}) async => ManagedProfilePayload(
       cacheEntryId: ManagedProfileCache.newEntryId(),
-      accessExpiresAt: managedAccessExpiry(_readMap(response['access'])['expiry_at']),
+      accessExpiresAt: _profileExpiry(_readMap(response['access']), candidate),
       accessNetworkAsn: accessNetworkAsn,
       disableMemoryLimit: hostPlatform == HostPlatform.windows,
       tcpFallbackFromRevision: candidate == null || candidate.candidateRef == transportCatalog?.selectedCandidateRef

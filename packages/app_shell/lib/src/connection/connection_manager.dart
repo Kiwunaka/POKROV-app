@@ -3240,13 +3240,18 @@ class ConnectionManager extends ChangeNotifier {
   // A single paired call has no alternative to rank. Opening it twice
   // delays startup and can disconnect the node during handoff. The actual
   // VPN must still complete the HTTPS and payload checks.
-  ManagedProfilePayload? _manualRoomConnection(
+  ManagedProfilePayload? _pairedCallConnection(
     String profile,
     List<domain.TransportCandidate> candidates,
     Map<String, ManagedProfilePayload> material,
     Set<String> excluded,
   ) {
-    if (_appContext.hostPlatform != HostPlatform.android || !const {'vk_teams_hy2', 'mtslink_vless', 'ktalk_vless'}.contains(profile) ||
+    final supported = switch (_appContext.hostPlatform) {
+      HostPlatform.android => const {'vk_teams_hy2', 'mtslink_vless', 'ktalk_vless'}.contains(profile),
+      HostPlatform.windows => profile == 'vk_teams_hy2',
+      _ => false,
+    };
+    if (!supported ||
         candidates.length != 1 || retainsProtection || _runtimeSnapshot?.phase == RuntimePhase.running) {
       return null;
     }
@@ -3560,7 +3565,7 @@ class ConnectionManager extends ChangeNotifier {
       BootstrapFailure? apiFailure;
       for (final group in groups) {
         if (group.isEmpty) continue;
-        final room = _manualRoomConnection(manualWhitelistProfile, group, materialized, excludedCandidateRefs);
+        final room = _pairedCallConnection(manualWhitelistProfile, group, materialized, excludedCandidateRefs);
         if (room != null) {
           payload = room;
           selectedCandidate = true;
@@ -3961,14 +3966,18 @@ class ConnectionManager extends ChangeNotifier {
         final directWarpCandidates = cachedCandidates.where((candidate) =>
             candidate.warpMode == 'warp_direct').toList();
         final ordinaryCandidates = cachedCandidates.where((candidate) => candidate.warpMode == null).toList();
-        final groups = automaticWhitelist || manualWhitelistProfile.isNotEmpty
+        // A probe that joins and then leaves Teams consumes the paired call.
+        // Only consider a real start after the independently testable routes.
+        final groups = automaticWhitelist
+            ? [cachedCandidates.where((candidate) => candidate.transport != 'vk_teams').toList()]
+            : manualWhitelistProfile.isNotEmpty
             ? [cachedCandidates]
             : [warpCandidates, ordinaryCandidates, directWarpCandidates];
         var found = false;
         for (final group in groups) {
           if (group.isEmpty) continue;
           final room = automaticWhitelist ? null :
-              _manualRoomConnection(manualWhitelistProfile, group, available, excludedCandidateRefs);
+              _pairedCallConnection(manualWhitelistProfile, group, available, excludedCandidateRefs);
           if (room != null) {
             selected = room;
             found = true;
@@ -4044,6 +4053,15 @@ class ConnectionManager extends ChangeNotifier {
             break;
           } on SmartConnectSelectionExhausted {
             // Try the next eligible group in the same order as an online connection.
+          }
+        }
+        if (!found && automaticWhitelist) {
+          final calls = cachedCandidates.where((candidate) => candidate.transport == 'vk_teams' &&
+              (network.ipv6Available != false || candidate.family != 'ipv6')).toList();
+          final room = _pairedCallConnection('vk_teams_hy2', calls, available, excludedCandidateRefs);
+          if (room != null) {
+            selected = room;
+            found = true;
           }
         }
         if (!found && automaticWhitelist && inputs.preferredCountryCode.isNotEmpty && !inputs.temporary) {

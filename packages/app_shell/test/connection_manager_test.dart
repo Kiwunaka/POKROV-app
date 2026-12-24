@@ -5946,6 +5946,7 @@ void main() {
     const link = ('de', 'mtslink_vless', 'mtslink', 'mtslink', 'reality', 'pokrov_room_vless_v1');
     const talk = ('de', 'ktalk_vless', 'ktalk', 'ktalk', 'reality', 'pokrov_room_vless_v1');
     const catalog = [ordinary, bitrix, bitrixSecond, mts, dns, teams, board, link, talk];
+    final roomExpiry = DateTime.now().toUtc().add(const Duration(hours: 1));
     const fixtureUuid = '11111111-1111-4111-8111-111111111111';
     var dual = false;
     const secondDns = ('de2', 'dnstt_vless', 'dnstt', 'dnstt', 'noise', 'dnstt_vless_v1');
@@ -6024,6 +6025,7 @@ void main() {
             'config_payload': material(selected.$3),
             'provisioning': {'status': 'ready', 'sync_ok': true},
             'access': {'access_state': 'paid_unlimited',
+              if ([teams, board, link, talk].contains(selected)) 'room_expires_at': roomExpiry.toIso8601String(),
               'expiry_at': DateTime.now().toUtc().add(const Duration(days: 10)).toIso8601String()},
             'transport_catalog': {'schema_version': 'pokrov-transport-catalog-v1',
               'revision': 'fixture-catalog', 'selected_candidate_ref': ref(selected),
@@ -6113,9 +6115,24 @@ void main() {
     expect(coldRuntime.probedPayloads.map((profile) => profile.materialCandidate!.profileRef),
         containsAll([mts.$2, dns.$2]), reason: cold.headline);
     expect(coldRuntime.stagedPayloads.single.materialCandidate?.candidateRef, ref(dns));
+    expect(coldRuntime.probedPayloads.map((row) => row.materialCandidate!.candidateRef), isNot(contains(ref(teams))));
     expect(coldRuntime.connectCalls, 1);
     expect(cold.presentation.isVerified, isTrue);
     expect(cold.usingWhitelistTransport, isTrue);
+
+    final pairedRuntime = _Runtime(hostPlatform: platform)..supportsCandidates = true
+      ..failedProbeCandidates.addAll(catalog.map(ref));
+    final paired = offlineManager(pairedRuntime);
+    paired.restoreConnectionPreferences(const PokrovClientExperienceState.empty().copyWith(
+        firstRouteScopeConfirmed: true, firstRouteScopeMode: mode), const {});
+    await paired.connect();
+    expect(pairedRuntime.probedPayloads.map((row) => row.materialCandidate!.candidateRef),
+        isNot(contains(ref(teams))));
+    expect(pairedRuntime.connectCalls, 1);
+    expect(pairedRuntime.stagedPayloads.single.materialCandidate?.candidateRef, ref(teams));
+    expect(pairedRuntime.stagedPayloads.single.coreEgressProbeRequired, isTrue);
+    expect(paired.presentation.isVerified, isTrue);
+    await paired.disconnect();
 
     final movingRuntime = _Runtime(hostPlatform: platform)..supportsCandidates = true..captivePortal = false;
     final moving = offlineManager(movingRuntime);
@@ -6179,7 +6196,10 @@ void main() {
       await manager.connect();
       expect(manager.status.phase, ConnectionPhase.connected, reason: choice);
       expect(runtime.stagedPayloads.single.materialCandidate?.candidateRef, ref(expected));
-      if (platform == HostPlatform.android && [teams, link, talk].contains(expected)) {
+      if ([teams, board, link, talk].contains(expected)) {
+        expect(runtime.stagedPayloads.single.accessExpiresAt, roomExpiry);
+      }
+      if (expected == teams || platform == HostPlatform.android && [link, talk].contains(expected)) {
         expect(runtime.probedPayloads, isEmpty, reason: 'Do not disconnect a disposable paired call before VPN startup');
         expect(runtime.stagedPayloads.single.coreEgressProbeRequired, isTrue);
       }
