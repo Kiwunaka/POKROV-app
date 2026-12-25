@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:pokrov_core_domain/core_domain.dart'
-    show HostPlatform, RuntimeTransportFeature, TransportCandidate, TransportCandidateCatalog, pairedRoomProviders, rtcRoomProviders;
+    show HostPlatform, RuntimeTransportFeature, TransportCandidate, TransportCandidateCatalog,
+      hy2RoomProviders, rtcRoomProviders;
 
 import 'whitelist_preference.dart' show relayHost;
 

@@ -183,6 +183,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
         candidate == null || !pairedRoomProviders.contains(candidate.transport) ||
         !features.contains(rtcRoomProviders.contains(candidate.transport)
             ? RuntimeTransportFeature.roomVless : RuntimeTransportFeature.roomHy2) ||
+        (candidate.transport == 'bitrix_board' && !features.contains(RuntimeTransportFeature.bitrixBoardHy2)) ||
         rooms.length != 1 || !validPairedRoom(rooms.single) ||
         rooms.single['pokrov_room']['provider'] != candidate.transport ||
         _readMap(config['route'])['final'] != rooms.single['tag'] ||
@@ -498,7 +499,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
         'awg31' => ('awg', 'udp', 'awg31'),
         'hysteria2' => ('hysteria2', 'udp', 'tls'),
         'bitrix' => ('hysteria2', 'bitrix', 'tls'),
-        'vk_teams' || 'yandex_board' => ('hysteria2', kind, 'tls'),
+        'vk_teams' || 'yandex_board' || 'bitrix_board' => ('hysteria2', kind, 'tls'),
         'warp_direct' => ('warp', 'udp', 'warp'),
         _ => ('', '', ''),
       }) {
@@ -607,7 +608,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
         origin: RuntimeProfileSourceOrigin.managedManifest,
         protocol: switch (kind) {
           'awg2' => 'awg2', 'awg31' => 'awg31',
-          'hysteria2' || 'bitrix' || 'vk_teams' || 'yandex_board' => 'hysteria2',
+          'hysteria2' || 'bitrix' || 'vk_teams' || 'yandex_board' || 'bitrix_board' => 'hysteria2',
           'warp_direct' => 'warp',
           'naive' => 'naive',
           'reality' || 'grpc' || 'xhttp' || 'ru_bridge' || 'dnstt' || 'slipstream' || 'mts' || 'vk' || 'avito' || 'mtslink' || 'ktalk' => 'vless',

@@ -8,6 +8,7 @@ part of pokrov_app_shell;
       'bitrix_hy2' => (name: 'Тип 6', icon: Icons.work_outline_rounded),
       'vk_teams_hy2' => (name: 'Тип 7', icon: Icons.groups_outlined),
       'yandex_board_hy2' => (name: 'Тип 8', icon: Icons.draw_outlined),
+      'bitrix_board_hy2' => (name: 'Битрикс24 Доски', icon: Icons.draw_outlined),
       'mtslink_vless' => (name: 'Тип 9', icon: Icons.video_call_outlined),
       'ktalk_vless' => (name: 'Тип 10', icon: Icons.forum_outlined),
       _ => (name: 'Обход БС', icon: Icons.route_outlined),

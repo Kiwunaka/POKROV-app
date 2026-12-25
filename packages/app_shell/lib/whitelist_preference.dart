@@ -7,6 +7,7 @@ const whitelistProfiles = {
   'bitrix_hy2',
   'vk_teams_hy2',
   'yandex_board_hy2',
+  'bitrix_board_hy2',
   'mtslink_vless',
   'ktalk_vless',
 };

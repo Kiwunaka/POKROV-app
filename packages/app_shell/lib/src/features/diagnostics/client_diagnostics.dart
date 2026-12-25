@@ -595,6 +595,7 @@ abstract final class PokrovDiagnosticsPresenter {
       'bitrix_hy2' => 'Звонки Битрикс',
       'vk_teams_hy2' => 'VK Teams',
       'yandex_board_hy2' => 'Яндекс Доска',
+      'bitrix_board_hy2' => 'Битрикс24 Доски',
       'mtslink_vless' => 'МТС Линк',
       'ktalk_vless' => 'Контур.Толк',
       'vless_dnstt_noise' => 'VLESS / DNS / Noise',

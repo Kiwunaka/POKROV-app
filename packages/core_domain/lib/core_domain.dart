@@ -6,6 +6,7 @@ enum RuntimeTransportFeature {
   mtsVless('mts_vless_v1'),
   avitoVless('avito_vless_v1'),
   roomHy2('pokrov_room_hy2_v1'),
+  bitrixBoardHy2('pokrov_bitrix_board_hy2_v1'),
   roomVless('pokrov_room_vless_v1'),
   vkVless('vk_vless_v1'),
   atsLease('pokrov_ats_lease_v1'),
@@ -29,7 +30,8 @@ enum RuntimeTransportFeature {
 }
 
 const rtcRoomProviders = {'mtslink', 'ktalk'};
-const pairedRoomProviders = {'vk_teams', 'yandex_board', ...rtcRoomProviders};
+const hy2RoomProviders = {'vk_teams', 'yandex_board', 'bitrix_board'};
+const pairedRoomProviders = {...hy2RoomProviders, ...rtcRoomProviders};
 
 bool validPairedRoom(Map<String, Object?> leaf) {
   final room = leaf['pokrov_room'];
@@ -56,6 +58,7 @@ bool validPairedRoom(Map<String, Object?> leaf) {
     'ktalk' => RegExp(r'^https://[a-z0-9][a-z0-9-]{0,62}\.ktalk\.ru/[a-z0-9]{1,96}$').hasMatch(invitation),
     'vk_teams' => RegExp(r'^https://calls\.myteam\.mail\.ru/join/[A-Za-z0-9_-]{20,256}$').hasMatch(invitation),
     'yandex_board' => RegExp(r'^https://boards\.yandex\.ru/whiteboard/\?hash=[a-f0-9]{32}$').hasMatch(invitation),
+    'bitrix_board' => RegExp(r'^https://bitrix24public\.com/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.bitrix24\.ru/docs/pub/s/[a-f0-9]{32}/?$').hasMatch(invitation),
     _ => false,
   };
 }

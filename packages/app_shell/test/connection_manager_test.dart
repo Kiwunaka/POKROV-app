@@ -7822,11 +7822,14 @@ void main() {
       countryCode: 'CH', protocol: 'vless', transport: 'mts', protection: 'noise',
       priority: 1, network: 'tcp', flow: '', minimumClientRelease: '1.5.0',
       minimumCoreRelease: null, platforms: {HostPlatform.android}, requiredFeatures: const {});
-    final rooms = [for (final kind in ['vk_teams', 'yandex_board'])
+    final rooms = [for (final kind in ['vk_teams', 'yandex_board', 'bitrix_board'])
       TransportCandidate(candidateRef: 'ch:${kind}_hy2', profileRef: '${kind}_hy2', nodeCode: 'ch',
         countryCode: 'CH', protocol: 'hysteria2', transport: kind, protection: 'tls',
         priority: 2, network: 'udp', flow: '', minimumClientRelease: '2.1.7',
-        minimumCoreRelease: null, platforms: {HostPlatform.android}, requiredFeatures: {RuntimeTransportFeature.roomHy2})];
+        minimumCoreRelease: null, platforms: {HostPlatform.android}, requiredFeatures: {
+          RuntimeTransportFeature.roomHy2,
+          if (kind == 'bitrix_board') RuntimeTransportFeature.bitrixBoardHy2,
+        })];
     final bootstrapper = _CatalogPickerBootstrapper((await tester.runAsync(_pickerCatalog))!)
       ..candidates = [mts, ...rooms]
       ..materialConfigPayload = jsonEncode({'outbounds': [
@@ -7913,7 +7916,7 @@ void main() {
     expect(bootstrapper.refreshedFeatures.every((features) => features.contains(RuntimeTransportFeature.mtsVless)), isTrue);
     expect(find.text('Тип 1'), findsOneWidget);
     for (final (index, room) in rooms.indexed) {
-      expect(find.text('Тип ${index + 7}'), findsOneWidget);
+      expect(find.text(room.transport == 'bitrix_board' ? 'Битрикс24 Доски' : 'Тип ${index + 7}'), findsOneWidget);
       await tester.tap(find.byKey(ValueKey('whitelist-method-${room.profileRef}')));
       await tester.pumpAndSettle();
       expect(find.byKey(ValueKey('whitelist-candidate-${room.candidateRef}')), findsOneWidget);
