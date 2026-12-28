@@ -4,6 +4,12 @@
 - `packages/app_ui` owns presentation, `app_shell` state and actions, `runtime_engine` native bindings. `apps/` owns hosts. Android and Windows are public, Apple hosts are readiness work. Platform (VPN) owns shared APIs and release state. POKROV-core owns runtime. Check [runtime selection](scripts/README.md#runtime-selection) for actual artifacts and overrides.
 - Queue only: `C:/Users/kiwun/Downloads/POKROV_RELEASE_2026-11.md`, ≤40 open lines, remove closed items. Leave the 2026-10-13 known problems and 2026-09-24 plan archives unread and untouched.
 
+## Экран защиты
+
+- Для правок интерфейса открой нужный раздел [дизайн-системы клиента](DESIGN.md) и [указатель клиентской документации](docs/design/DESIGN.md). Используй существующие элементы `packages/app_ui`, шрифты и характер движения POKROV.
+- Человек должен сразу видеть, действует ли защита и что можно сделать сейчас. Оставь одно главное действие. Различай подключение, подтверждённое соединение и ошибку текстом и формой. Анимация следует за состоянием туннеля. До подтверждения не показывай успех.
+- Проверь затронутый сценарий на целевой платформе. На телефоне проверь крупный текст и длинные названия, на Windows — изменение ширины, на ТВ — фокус и возврат пультом. Посмотри переходы между состояниями. Исправь скачки интерфейса и непонятные паузы.
+
 ## Delivery and safety
 
 - Run `flutter analyze` and focused tests per affected package, including Core replacement, tunnel/WARP lifecycle and privileges. Check affected Gradle or Windows packaging and required release checks. Build changed packages as needed.
