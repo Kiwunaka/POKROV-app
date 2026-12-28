@@ -1,9 +1,9 @@
 {
   "core": {
     "repository": "Kiwunaka/pokrov-core",
-    "version": "1.2.24",
-    "release_tag": "v1.2.24",
-    "source_commit": "0901d876fe8514f5296a9ec68f1ba941ecd4f116",
+    "version": "1.2.25",
+    "release_tag": "v1.2.25",
+    "source_commit": "c21854c70c748667887a7735dcf00860ce881393",
     "android_package": "space.pokrov.core",
     "desktop_abi": {
       "version": 2
@@ -11,8 +11,8 @@
     "assets": {
       "android": {
         "entry": "pokrov-core.aar",
-        "size": 97355603,
-        "sha256": "33589cd8151f4e61e91169d32cbcc041f7ab18483fae4adfc3489cf21c0bb836",
+        "size": 97406808,
+        "sha256": "eef8329d6aa4c5f6629bb6a6622c0ed115a01e24cff2088594c9737c837d1f53",
         "sync_destination": "apps/android_shell/android/app/libs",
         "runtime_dependencies": []
       }

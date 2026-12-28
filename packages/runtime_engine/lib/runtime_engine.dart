@@ -329,7 +329,8 @@ class RuntimeSnapshot {
     final features = transportCapabilities?.features ?? const <RuntimeTransportFeature>{};
     return slipstreamClientReady ? features : Set.unmodifiable(
       features.where((feature) => feature != RuntimeTransportFeature.slipstreamVless &&
-          feature != RuntimeTransportFeature.roomHy2 && feature != RuntimeTransportFeature.roomVless));
+          feature != RuntimeTransportFeature.roomHy2 && feature != RuntimeTransportFeature.roomVless &&
+          feature != RuntimeTransportFeature.bitrixBoardHy2));
   }
   /// Native-observed executable/module digest. Never a profile/package hash.
   final String? coreModuleSha256;

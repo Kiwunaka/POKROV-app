@@ -65,7 +65,11 @@ void main() {
         initialized.availableTransportFeatures,
         containsAll([
           RuntimeTransportFeature.psiphonTcp,
-          RuntimeTransportFeature.warpMasqueH2
+          RuntimeTransportFeature.warpMasqueH2,
+          if (File('$coreRoot/pokrov-room.exe').existsSync()) ...[
+            RuntimeTransportFeature.roomHy2,
+            RuntimeTransportFeature.bitrixBoardHy2,
+          ],
         ]));
     addTearDown(engine.disconnect);
     for (var cycle = 0; cycle < 3; cycle++) {

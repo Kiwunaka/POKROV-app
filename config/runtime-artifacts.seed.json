@@ -1,9 +1,9 @@
 {
   "core": {
     "repository": "Kiwunaka/pokrov-core",
-    "version": "1.2.24",
-    "release_tag": "v1.2.24",
-    "source_commit": "0901d876fe8514f5296a9ec68f1ba941ecd4f116",
+    "version": "1.2.25",
+    "release_tag": "v1.2.25",
+    "source_commit": "c21854c70c748667887a7735dcf00860ce881393",
     "android_package": "space.pokrov.core",
     "desktop_abi": {
       "version": 2
@@ -11,15 +11,15 @@
     "assets": {
       "android": {
         "entry": "pokrov-core.aar",
-        "size": 97355603,
-        "sha256": "33589cd8151f4e61e91169d32cbcc041f7ab18483fae4adfc3489cf21c0bb836",
+        "size": 97406808,
+        "sha256": "eef8329d6aa4c5f6629bb6a6622c0ed115a01e24cff2088594c9737c837d1f53",
         "sync_destination": "apps/android_shell/android/app/libs",
         "runtime_dependencies": []
       },
       "windows": {
         "entry": "pokrov-core.dll",
-        "size": 59589632,
-        "sha256": "70c53b3877a71bc44a5be6f0059a8f2b492dfb9456394c0099616a47e290e4c7",
+        "size": 59590656,
+        "sha256": "3fea0618852594359a4e63ad167f56f1b5c4423a1284ab3b5867579d85a6aa62",
         "sync_destination": "apps/windows_shell/windows/runner/resources/runtime",
         "runtime_dependencies": [
           "libcronet.dll",
@@ -33,7 +33,7 @@
           "libcronet.dll": 9529344,
           "slipstream-client.exe": 5696512,
           "slipstream-LICENSE.txt": 11565,
-          "pokrov-room.exe": 21568512,
+          "pokrov-room.exe": 21635584,
           "OpenFlux-LICENSE.txt": 35149,
           "SCTP-LICENSE.txt": 1093
         },
@@ -41,7 +41,7 @@
           "libcronet.dll": "3217c6260fbca5f16072e0b79735742f40109a63bb0ff88fd6b96dd6b54a2928",
           "slipstream-client.exe": "567694dfa2b2255c3eb76a3a4fbf4c74b38ee6b51efa703d0f03f279301cf33e",
           "slipstream-LICENSE.txt": "cacf078b978a768b9696928cde383db0846ff797a4917acd29b0093a86a876c6",
-          "pokrov-room.exe": "00f5c7929f14a5f798e18bc73cde54d41623e3de0833f2304e9b7fbe8fe3b60f",
+          "pokrov-room.exe": "e44ef9b28d4e4b9c9b2cc32f8996a1b34bc18f8be4ce92293d79f90757c8bba8",
           "OpenFlux-LICENSE.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
           "SCTP-LICENSE.txt": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
         }

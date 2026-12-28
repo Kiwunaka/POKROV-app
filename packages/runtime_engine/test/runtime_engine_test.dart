@@ -799,7 +799,7 @@ void main() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     final inventory = jsonEncode({'schema': 1,
-      'features': ['pokrov_room_hy2_v1', 'singbox_vless_v1', 'slipstream_vless_v1']});
+      'features': ['pokrov_bitrix_board_hy2_v1', 'pokrov_room_hy2_v1', 'singbox_vless_v1', 'slipstream_vless_v1']});
     final response = <String, Object?>{
       'phase': 'initialized', 'transportCapabilitiesJson': inventory,
     };
@@ -813,6 +813,7 @@ void main() {
     final ready = await engine.snapshot();
     expect(ready.availableTransportFeatures, contains(RuntimeTransportFeature.slipstreamVless));
     expect(ready.availableTransportFeatures, contains(RuntimeTransportFeature.roomHy2));
+    expect(ready.availableTransportFeatures, contains(RuntimeTransportFeature.bitrixBoardHy2));
     expect(ready.transportCapabilities?.canonicalJson, inventory);
     expect(unavailable.hasSameStateAs(ready), isFalse);
   });
