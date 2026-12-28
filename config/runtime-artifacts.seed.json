@@ -1,9 +1,9 @@
 {
   "core": {
     "repository": "Kiwunaka/pokrov-core",
-    "version": "1.2.25",
-    "release_tag": "v1.2.25",
-    "source_commit": "c21854c70c748667887a7735dcf00860ce881393",
+    "version": "1.2.26",
+    "release_tag": "v1.2.26",
+    "source_commit": "391166294de49841b2777ce80f033748e5a41ec1",
     "android_package": "space.pokrov.core",
     "desktop_abi": {
       "version": 2
@@ -11,15 +11,15 @@
     "assets": {
       "android": {
         "entry": "pokrov-core.aar",
-        "size": 97406808,
-        "sha256": "eef8329d6aa4c5f6629bb6a6622c0ed115a01e24cff2088594c9737c837d1f53",
+        "size": 97415023,
+        "sha256": "382fdcf6e17be692d813bb7858beea5e6387b0b2a33c5b0c0fcfd1c7fbc9e481",
         "sync_destination": "apps/android_shell/android/app/libs",
         "runtime_dependencies": []
       },
       "windows": {
         "entry": "pokrov-core.dll",
         "size": 59590656,
-        "sha256": "3fea0618852594359a4e63ad167f56f1b5c4423a1284ab3b5867579d85a6aa62",
+        "sha256": "ea22c82c67032e98af29d270f7471fb098e27045b3589f9a95f5b59d658cec93",
         "sync_destination": "apps/windows_shell/windows/runner/resources/runtime",
         "runtime_dependencies": [
           "libcronet.dll",
