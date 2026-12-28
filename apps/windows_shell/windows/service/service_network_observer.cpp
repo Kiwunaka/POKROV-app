@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <array>
+#include <map>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -120,6 +121,9 @@ struct ServiceNetworkObserver::State {
   HANDLE routes = nullptr;
   HANDLE wlan = nullptr;
   bool wlan_notifications = false;
+  bool acm_only = false;
+  // Protected by sample_lock. An empty value means connected without location access.
+  std::map<ULONG64, std::string> wifi_keys;
   std::mutex sample_lock;
   std::optional<std::string> previous;
   std::mutex reference_lock;
@@ -200,8 +204,16 @@ struct ServiceNetworkObserver::State {
       if (::WlanOpenHandle(2, nullptr, &negotiated, &wlan) != ERROR_SUCCESS) return std::nullopt;
     }
     if (!wlan_notifications) {
-      if (::WlanRegisterNotification(wlan, WLAN_NOTIFICATION_SOURCE_ACM | WLAN_NOTIFICATION_SOURCE_MSM,
-          FALSE, WifiChanged, this, nullptr, nullptr) != ERROR_SUCCESS) return std::nullopt;
+      auto status = ::WlanRegisterNotification(wlan, WLAN_NOTIFICATION_SOURCE_ACM | WLAN_NOTIFICATION_SOURCE_MSM,
+          FALSE, WifiChanged, this, nullptr, nullptr);
+      if (status == ERROR_ACCESS_DENIED) {
+        // Windows can restrict MSM and current_connection under location privacy.
+        // ACM still invalidates the revision on disconnect and association.
+        status = ::WlanRegisterNotification(wlan, WLAN_NOTIFICATION_SOURCE_ACM,
+            FALSE, WifiChanged, this, nullptr, nullptr);
+        acm_only = status == ERROR_SUCCESS;
+      }
+      if (status != ERROR_SUCCESS) return std::nullopt;
       wlan_notifications = true;
     }
     PWLAN_INTERFACE_INFO_LIST wifi_interfaces = nullptr;
@@ -224,8 +236,14 @@ struct ServiceNetworkObserver::State {
           info.isState == wlan_interface_state_ad_hoc_network_formed) {
         DWORD size = 0;
         PVOID raw = nullptr;
-        const auto status = ::WlanQueryInterface(wlan, &info.InterfaceGuid,
+        const auto status = acm_only ? ERROR_ACCESS_DENIED : ::WlanQueryInterface(wlan, &info.InterfaceGuid,
             wlan_intf_opcode_current_connection, nullptr, &size, &raw, nullptr);
+        if (status == ERROR_ACCESS_DENIED) {
+          if (raw != nullptr) ::WlanFreeMemory(raw);
+          wifi_keys.emplace(luid.Value, std::string{});
+          rows.push_back(std::move(row));
+          continue;
+        }
         if (status != ERROR_SUCCESS || raw == nullptr || size < sizeof(WLAN_CONNECTION_ATTRIBUTES)) {
           if (raw != nullptr) ::WlanFreeMemory(raw);
           valid = false;
@@ -237,8 +255,11 @@ struct ServiceNetworkObserver::State {
         if (ssid_length > sizeof(association.dot11Ssid.ucSSID)) {
           valid = false;
         } else {
-          Append(row, ssid_length);
-          row.append(reinterpret_cast<const char*>(association.dot11Ssid.ucSSID), ssid_length);
+          auto& key = wifi_keys[luid.Value];
+          Append(key, ssid_length);
+          key.append(reinterpret_cast<const char*>(association.dot11Ssid.ucSSID), ssid_length);
+          row += key;
+          Append(key, connection->wlanSecurityAttributes.dot11AuthAlgorithm);
           row.append(reinterpret_cast<const char*>(association.dot11Bssid), sizeof(association.dot11Bssid));
           Append(row, connection->wlanSecurityAttributes.dot11AuthAlgorithm);
           Append(row, connection->wlanSecurityAttributes.dot11CipherAlgorithm);
@@ -268,6 +289,7 @@ struct ServiceNetworkObserver::State {
     }
     if (status != NO_ERROR) return std::nullopt;
     std::vector<std::string> rows;
+    wifi_keys.clear();
     std::vector<ULONG64> wifi_luids;
     for (auto* adapter = adapters; adapter != nullptr; adapter = adapter->Next) {
       if (adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK || IsOwned(adapter->Luid)) continue;
@@ -425,27 +447,18 @@ std::optional<CandidateNetworkContext> ServiceNetworkObserver::ReadCandidateCont
     Append(identity, chosen->NextHop.Ipv6.sin6_scope_id);
   }
   if (chosen_adapter.Type == IF_TYPE_IEEE80211) {
-    HANDLE wlan = nullptr;
-    DWORD version = 0;
-    if (::WlanOpenHandle(2, nullptr, &version, &wlan) != ERROR_SUCCESS) return std::nullopt;
-    DWORD size = 0;
-    PVOID raw = nullptr;
-    const auto status = ::WlanQueryInterface(wlan, &chosen_adapter.InterfaceGuid,
-        wlan_intf_opcode_current_connection, nullptr, &size, &raw, nullptr);
-    bool valid = status == ERROR_SUCCESS && raw != nullptr && size >= sizeof(WLAN_CONNECTION_ATTRIBUTES);
-    if (valid) {
-      const auto* connection = static_cast<WLAN_CONNECTION_ATTRIBUTES*>(raw);
-      const auto& ssid = connection->wlanAssociationAttributes.dot11Ssid;
-      valid = ssid.uSSIDLength <= sizeof(ssid.ucSSID);
-      if (valid) {
-        Append(identity, ssid.uSSIDLength);
-        identity.append(reinterpret_cast<const char*>(ssid.ucSSID), ssid.uSSIDLength);
-        Append(identity, connection->wlanSecurityAttributes.dot11AuthAlgorithm);
-      }
+    std::lock_guard<std::mutex> lock(state_->sample_lock);
+    if (!IsCurrent(context->revision)) return std::nullopt;
+    const auto key = state_->wifi_keys.find(chosen->InterfaceLuid.Value);
+    if (key == state_->wifi_keys.end()) return std::nullopt;
+    // Without SSID, isolate remembered choices to this observed network revision.
+    // Two access points can share both the adapter and the same gateway address.
+    if (key->second.empty()) {
+      identity += "wifi-revision:";
+      identity += context->reference;
+    } else {
+      identity += key->second;
     }
-    if (raw != nullptr) ::WlanFreeMemory(raw);
-    ::WlanCloseHandle(wlan, nullptr);
-    if (!valid) return std::nullopt;
   }
   const auto length = ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, chosen_adapter.Alias,
       -1, nullptr, 0, nullptr, nullptr);
@@ -455,7 +468,7 @@ std::optional<CandidateNetworkContext> ServiceNetworkObserver::ReadCandidateCont
       -1, alias.data(), length, nullptr, nullptr) != length) return std::nullopt;
   alias.pop_back();
   const auto digest = ProfileDigest(identity);
-  if (digest.empty()) return std::nullopt;
+  if (digest.empty() || !IsCurrent(context->revision)) return std::nullopt;
   const auto network_class = chosen_adapter.Type == IF_TYPE_IEEE80211 ? "wifi"
       : chosen_adapter.Type == IF_TYPE_ETHERNET_CSMACD ? "ethernet" : "other";
   return CandidateNetworkContext{*context, "selection_" + digest,
