@@ -249,6 +249,8 @@ void main() {
     final bootstrapper = AppFirstRuntimeBootstrapper(
       supportDirectoryResolver: () async => directory,
       sessionSecretStore: MemoryAppFirstSessionSecretStore(),
+      // The empty credential retry can begin after the last timed pump.
+      delayScheduler: (_) async {},
       httpClientFactory: () => fail('A returning device must not start a trial'),
     );
     await tester.pumpWidget(PokrovSeedApp(
