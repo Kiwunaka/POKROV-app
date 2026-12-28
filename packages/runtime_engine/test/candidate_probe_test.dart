@@ -13,26 +13,44 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('Android candidate bridge accepts sixty seconds while Windows keeps thirty', () async {
+  test('Windows and Android forward the full Psiphon probe timeout', () async {
     final sent = <int>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'runtimeEngine.probeCandidate');
-      sent.add((call.arguments as Map)['timeoutMs'] as int);
+      final args = call.arguments as Map;
+      final config = jsonDecode(args['configContent'] as String);
+      final outbounds = (config['outbounds'] as List).cast<Map>();
+      final helper = outbounds.singleWhere((row) => row['type'] == 'psiphon');
+      expect(outbounds.singleWhere((row) => row['tag'] == 'node')['detour'],
+          helper['tag']);
+      sent.add(args['timeoutMs'] as int);
       return {'success': true, 'failure_kind': '', 'duration_ms': 1, 'udp_status': 'limited'};
     });
-    Future<RuntimeCandidateProbeResult> probe(HostPlatform platform) =>
-        MobileArtifactRuntimeEngine(hostPlatform: platform).probeCandidate(
-          probeId: 'candidate-dns',
-          payload: const ManagedProfilePayload(profileName: 'candidate', configPayload: '{}'),
-          timeout: const Duration(seconds: 60),
+    final payload = ManagedProfilePayload(
+      profileName: 'candidate',
+      configPayload: '{"outbounds":[{"type":"vless","tag":"node"}],'
+          '"route":{"final":"node"}}',
+      warpPolicy: WarpRuntimePolicy.clientLocalDefault
+          .withTransport(WarpRuntimeTransport.psiphon)
+          .withUserConsent(true),
+    );
+    Future<RuntimeCandidateProbeResult> probe(HostPlatform platform, int ms) =>
+        (createRuntimeEngine(hostPlatform: platform) as RuntimeCandidateProbing)
+            .probeCandidate(
+          probeId: 'candidate-psiphon',
+          payload: payload,
+          timeout: Duration(milliseconds: ms),
           expectedNetworkContext: 'network-context',
         );
 
-    final result = await probe(HostPlatform.android);
-    expect(result.success, isTrue);
-    expect(result.udpAvailable, isFalse);
-    await expectLater(probe(HostPlatform.windows), throwsArgumentError);
-    expect(sent, [60000]);
+    for (final platform in [HostPlatform.windows, HostPlatform.android]) {
+      final result = await probe(platform, 60000);
+      expect(result.success, isTrue);
+      expect(result.udpAvailable, isFalse);
+      await expectLater(probe(platform, 60001), throwsArgumentError);
+    }
+    await expectLater(probe(HostPlatform.ios, 30001), throwsArgumentError);
+    expect(sent, [60000, 60000]);
   });
 
   test(

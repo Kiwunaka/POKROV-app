@@ -214,9 +214,13 @@ mixin _CandidateProbeChannel
     required Duration timeout,
     required String expectedNetworkContext,
   }) async {
+    final maxTimeoutMs = switch (hostPlatform) {
+      HostPlatform.android || HostPlatform.windows => 60000,
+      _ => 30000,
+    };
     if (!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(probeId) ||
         timeout.inMilliseconds < 1 ||
-        timeout.inMilliseconds > (hostPlatform == HostPlatform.android ? 60000 : 30000) ||
+        timeout.inMilliseconds > maxTimeoutMs ||
         expectedNetworkContext.isEmpty) {
       throw ArgumentError('invalid_candidate_probe_request');
     }
