@@ -100,6 +100,28 @@ class AndroidServiceRecoveryTest {
     }
 
     @Test
+    fun outageDuringReviewKeepsServiceEligibleWithoutRacingItsProbe() {
+        val primary = exit('a')
+        val reserve = exit('b')
+        val owner = primary.profile.configDigest
+        pool.install(primary, listOf(reserve))
+        assertTrue(pool.attach(owner, recoveryGrant(2_000_000L)))
+        val review = checkNotNull(pool.beginReview(owner, 1))
+        assertTrue(pool.canRestart(owner))
+        assertFalse(pool.canRestart("other"))
+        assertNull(pool.begin(owner, 2, includeOwner = true))
+        assertNull(pool.nextRetry(owner, includeOwner = true))
+        elapsed = 60_000
+        assertNull(pool.beginReview(owner, 2))
+        pool.finish(review)
+        val retry = checkNotNull(pool.begin(owner, 2, includeOwner = true))
+        assertSame(reserve, retry.routes.first())
+        assertFalse(pool.current(review, owner, 1))
+        pool.clear()
+        assertFalse(pool.canRestart(owner))
+    }
+
+    @Test
     fun preparedExitCanRecoverAgainIfTheOwnerFailsBeforeTheScheduledMove() {
         val primary = exit('a')
         val standby = exit('b')

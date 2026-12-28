@@ -32,17 +32,32 @@ internal data class PersistedRuntimeProfile(
     val accessExpiresAt: Long = 0L,
 )
 
-private fun PersistedRuntimeProfile.eligibleForAutonomousStart(): Boolean =
-    (accessExpiresAt == 0L || System.currentTimeMillis() < accessExpiresAt) &&
-        !requiresBoundConnect && !catalogAppIdentityRequired && lanScopeVersion == 1 &&
+private fun PersistedRuntimeProfile.hasAutonomousScope(): Boolean =
+    !requiresBoundConnect && !catalogAppIdentityRequired && lanScopeVersion == 1 &&
         routeMode.isNotBlank() && isRuntimeProfileDigest(configDigest)
 
+private fun PersistedRuntimeProfile.hasCurrentAccess(): Boolean =
+    accessExpiresAt == 0L || System.currentTimeMillis() < accessExpiresAt
+
 internal fun PersistedRuntimeProfile.canStartFromQuickSettings(): Boolean =
-    !restartOnly && quickSettingsEligible && eligibleForAutonomousStart()
+    !restartOnly && quickSettingsEligible && hasAutonomousScope() && hasCurrentAccess()
+
+private fun PersistedRuntimeProfile.matchesServiceOwner(confirmedDigest: String?): Boolean =
+    hasAutonomousScope() && coreEgressProbeRequired && confirmedDigest == configDigest &&
+        (!restartOnly || displayRouteMode == "fullTunnel")
 
 internal fun PersistedRuntimeProfile.canResumeService(confirmedDigest: String?): Boolean =
-    eligibleForAutonomousStart() && coreEgressProbeRequired && confirmedDigest == configDigest &&
-        (!restartOnly || displayRouteMode == "fullTunnel")
+    matchesServiceOwner(confirmedDigest) && hasCurrentAccess()
+
+internal fun PersistedRuntimeProfile.canStageRecovery(owner: String, route: AndroidRecoveryRoute): Boolean {
+    // The old route identifies the owner even after its recovery window closes.
+    // Only the replacement may start, subject to its own authorization and proof.
+    val next = route.profile
+    return matchesServiceOwner(owner) && !restartOnly && !next.restartOnly &&
+        configPath == next.configPath && routeMode == next.routeMode && displayRouteMode == next.displayRouteMode &&
+        next.recoveryUntil == route.untilMillis && System.currentTimeMillis() < route.untilMillis &&
+        next.canResumeService(runtimeProfileDigest(route.config, routeMode, true))
+}
 
 internal fun PersistedRuntimeProfile.canRetainAfterCatalogControl(confirmedDigest: String?): Boolean =
     displayRouteMode == "fullTunnel" && canResumeService(confirmedDigest)
@@ -221,12 +236,9 @@ internal object AndroidRuntimeProfileStore {
     @Synchronized
     fun stageRecovery(context: Context, digest: String, route: AndroidRecoveryRoute,
                       eligible: () -> Boolean): PersistedRuntimeProfile? {
-        // An expired template may identify the current owner. Only the freshly
-        // authorized and probed replacement is eligible for activation.
         val previous = readStored(context) ?: return null
         val next = route.profile
-        if (!previous.canResumeService(digest) || previous.routeMode != next.routeMode ||
-            previous.configPath != next.configPath || !eligible()) return null
+        if (!previous.canStageRecovery(digest, route) || !eligible()) return null
         save(context, next)
         writePrivateConfig(File(next.configPath), route.config)
         AndroidRuntimeState.markConnectionRequested()

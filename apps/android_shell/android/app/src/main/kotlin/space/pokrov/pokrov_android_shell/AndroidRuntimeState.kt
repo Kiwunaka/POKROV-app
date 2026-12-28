@@ -612,6 +612,13 @@ internal object AndroidRuntimeState {
     }
 
     @Synchronized
+    fun markProtectedFailure(kind: String, message: String) {
+        markRunning(message)
+        updateCoreEgressValidation(false)
+        markDegraded(kind, message)
+    }
+
+    @Synchronized
     fun markDegraded(failureKind: String, message: String) {
         lastFailureKind = failureKind
         if (phase == AndroidRuntimePhase.RUNNING) {

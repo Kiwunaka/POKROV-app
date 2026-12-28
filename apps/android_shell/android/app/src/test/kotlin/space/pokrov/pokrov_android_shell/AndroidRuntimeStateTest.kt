@@ -747,6 +747,29 @@ class AndroidRuntimeStateTest {
     }
 
     @Test
+    fun failedNetworkReloadCanRetryWithRetainedTunUntilStop() {
+        val owner = "a".repeat(64)
+        val profile = PersistedRuntimeProfile(configPath = "/test/runtime", configDigest = owner,
+            routeMode = "device", lanScopeVersion = 1)
+        val recovery = AndroidServiceRecovery({ 1L }, { 1L })
+        recovery.install(AndroidRecoveryRoute(profile, "test", 60_000L), emptyList())
+        AndroidRuntimeState.markProfileStaged(profile.configPath, profileDigest = owner)
+        AndroidRuntimeState.bindActiveProfile(owner)
+        AndroidRuntimeState.markRunning("running")
+        AndroidRuntimeState.updateDefaultNetwork("wlan0", 1, true)
+        AndroidRuntimeState.updateCoreEgressValidation(true)
+        AndroidRuntimeState.invalidateUplinkProof()
+        AndroidRuntimeState.updateDefaultNetwork("rmnet0", 2, true)
+        assertFalse(AndroidRuntimeState.failedEgressFor(owner))
+        AndroidRuntimeState.markProtectedFailure("protected_handoff_failed", "reload failed")
+        assertFalse(AndroidRuntimeState.hasProvenActiveProfile(owner))
+        assertTrue(AndroidRuntimeState.failedEgressFor(owner))
+        assertEquals(5_000L, recovery.nextRetry(owner, includeOwner = true))
+        AndroidRuntimeState.markStopRequested()
+        assertFalse(AndroidRuntimeState.failedEgressFor(owner))
+    }
+
+    @Test
     fun egressCompletionRenewsProofWithoutPollingAndClearsOnlyItsOwnFailure() {
         val profile = "a".repeat(64)
         AndroidRuntimeState.markProfileStaged("/synthetic/profile.json", profileDigest = profile)

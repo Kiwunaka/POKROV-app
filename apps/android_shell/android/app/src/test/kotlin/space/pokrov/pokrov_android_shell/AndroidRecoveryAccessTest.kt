@@ -63,6 +63,31 @@ class AndroidRecoveryAccessTest {
         assertEquals(grant.until, route.untilMillis)
     }
 
+    @Test fun serviceCanReplaceAnExpiredDayOldRouteOnlyWithAnAuthorizedSuccessor() {
+        val now = System.currentTimeMillis()
+        val first = (grant.decode(reply(), base, now - 25 * 3_600_000L) as AndroidRecoveryAccess.Result.Fresh)
+            .routes.single()
+        val old = first.profile
+        val owner = old.configDigest
+        assertFalse(old.canResumeService(owner))
+        assertFalse(old.copy(quickSettingsEligible = true).canStartFromQuickSettings())
+        val nextReply = JSONObject(reply().toString().replace("new.invalid", "second.invalid"))
+        val fresh = (grant.decode(nextReply, first, now) as AndroidRecoveryAccess.Result.Fresh).routes.single()
+        assertNotEquals(owner, fresh.profile.configDigest)
+        assertTrue(old.canStageRecovery(owner, fresh))
+        assertFalse(old.canStageRecovery(owner, first))
+        assertFalse(old.canStageRecovery("a".repeat(64), fresh))
+        assertFalse(old.copy(requiresBoundConnect = true).canStageRecovery(owner, fresh))
+        assertFalse(old.copy(catalogAppIdentityRequired = true).canStageRecovery(owner, fresh))
+        fun allowed(profile: PersistedRuntimeProfile) = old.canStageRecovery(owner,
+            AndroidRecoveryRoute(profile, fresh.config, fresh.untilMillis))
+        assertFalse(allowed(fresh.profile.copy(accessExpiresAt = now)))
+        assertFalse(allowed(fresh.profile.copy(configPath = "/test/other")))
+        assertFalse(allowed(fresh.profile.copy(routeMode = "selected_apps")))
+        assertFalse(allowed(fresh.profile.copy(configDigest = owner)))
+        assertFalse(allowed(fresh.profile.copy(coreEgressProbeRequired = false)))
+    }
+
     @Test fun refreshKeepsVideoRulesOnTheNewExitWithoutReusingOldKeys() {
         val active = JSONObject(config)
         val rows = active.getJSONArray("outbounds")

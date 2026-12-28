@@ -70,7 +70,6 @@ internal class AndroidServiceRecovery(
     }
 
     private fun available(owner: String, network: Long, includeOwner: Boolean): Attempt? {
-        if (attempt != null) return null
         val primary = routes.firstOrNull { it.profile.configDigest == owner }
             ?: template?.takeIf { it.profile.configDigest == owner } ?: return null
         // A route may pass its isolated probe but fail to start Core. On a
@@ -88,10 +87,13 @@ internal class AndroidServiceRecovery(
         return Attempt(owner, network, primary, choices, grant)
     }
 
+    // A review may still own the probe slot when egress fails. Its completion
+    // hands off to recovery, so keep the service alive if a route is available.
     @Synchronized fun canRestart(owner: String) = available(owner, 0, includeOwner = true) != null
 
     // If Core failed to reload there is no active egress monitor left.
     @Synchronized fun nextRetry(owner: String, includeOwner: Boolean = false): Long? {
+        if (attempt != null) return null
         val next = available(owner, 0, includeOwner) ?: return null
         retryDelay = (retryDelay * 2).coerceIn(5_000L, 60_000L)
         return if (next.routes.isEmpty()) maxOf(retryDelay, nextFetch - elapsed()) else retryDelay
@@ -99,11 +101,13 @@ internal class AndroidServiceRecovery(
 
     @Synchronized fun resetRetry() { retryDelay = 0L }
 
-    @Synchronized fun begin(owner: String, network: Long, includeOwner: Boolean = false): Attempt? =
-        available(owner, network, includeOwner)?.also { attempt = it }
+    @Synchronized fun begin(owner: String, network: Long, includeOwner: Boolean = false): Attempt? {
+        if (attempt != null) return null
+        return available(owner, network, includeOwner)?.also { attempt = it }
+    }
 
     @Synchronized fun beginReview(owner: String, network: Long): Attempt? {
-        if (elapsed() < nextReview || elapsed() < nextFetch) return null
+        if (attempt != null || elapsed() < nextReview || elapsed() < nextFetch) return null
         val check = available(owner, network, includeOwner = false) ?: return null
         if (check.access == null || check.primary.profile.displayNodeCode.isBlank()) return null
         nextReview = elapsed() + 60_000L

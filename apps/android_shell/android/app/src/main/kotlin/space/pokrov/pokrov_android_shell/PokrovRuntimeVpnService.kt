@@ -1179,9 +1179,7 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
             return
         }
         val message = "Интернет через VPN не подтверждён. Подключись снова или отключи POKROV."
-        AndroidRuntimeState.markRunning(message)
-        AndroidRuntimeState.updateCoreEgressValidation(false)
-        AndroidRuntimeState.markDegraded(kind, message)
+        AndroidRuntimeState.markProtectedFailure(kind, message)
         updateRuntimeNotification()
     }
 
@@ -2470,24 +2468,34 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
                 if (cancelBoundRuntimeForReload(session)) return@execute
                 val server = commandServer ?: return@execute
                 val content = activeConfigContent ?: return@execute
+                val runId = activeCoreRunId ?: return@execute
                 val previousTun = activeTun
-                healthGeneration.incrementAndGet()
+                val generation = healthGeneration.incrementAndGet()
+                if (ordinaryTunnel()) {
+                    AndroidRuntimeState.invalidateUplinkProof()
+                    runCatching { updateRuntimeNotification(AndroidRuntimeNotificationState.RECONNECTING) }
+                }
                 runCatching {
-                    val runId = activeCoreRunId ?: return@runCatching
                     AndroidCoreOperationalEvents.beginAttempt(
                         server,
                         runId,
                         session.generation,
                     )
                     server.startOrReloadService(content, OverrideOptions())
-                    schedulePendingCoreEgressProbe(session)
+                    if (activeTun === previousTun && ordinaryTunnel() && healthGeneration.get() == generation) {
+                        scheduleCoreEgressProbe(session, generation)
+                    } else schedulePendingCoreEgressProbe(session)
                 }.onSuccess {
                     if (activeTun !== previousTun) {
                         runCatching { previousTun?.close() }
                     }
                 }.onFailure {
                     pendingCoreEgressProbeGeneration = null
-                    if (ownsRuntimeSession(session)) AndroidRuntimeState.markDegraded(
+                    // The previous monitor was fenced before the reload. Without
+                    // a replacement probe, a degraded flag alone can never retry.
+                    if (!ownsRuntimeSession(session)) return@onFailure
+                    if (ordinaryTunnel()) return@onFailure handleCoreLoss(session)
+                    AndroidRuntimeState.markDegraded(
                         failureKind = "default_network_unavailable",
                         message = AndroidRuntimeSafety.publicFailureMessage(
                             "default_network_unavailable",
@@ -2578,27 +2586,29 @@ class PokrovRuntimeVpnService : VpnService(), PlatformInterface, CommandServerHa
     }
 
     private fun stopRuntimeFromCore(session: AndroidLifecycleTaskScope) {
-        runtimeExecutor.execute {
-            if (!ownsRuntimeSession(session)) return@execute
-            if (releasedForRecovery) return@execute
-            if (!killSwitch && !systemLockdown() && ordinaryTunnel() && uiOwners.get() == 0L &&
-                releaseForRecovery("core_egress_probe_failed")) return@execute
-            if (protectedHandoff.retainsTun || (activeTun != null && ordinaryTunnel() && (killSwitch || systemLockdown()))) {
-                if (!activeCoreStartCompleted) return@execute
-                protectedHandoff.retainAfterFailure()
-                retainProtectedFailure("protected_handoff_failed")
-                retryRetainedTunnel()
-                return@execute
-            }
-            val commandGeneration = activeServiceCommandGeneration
-            stopRuntime(
-                message = "POKROV выключен на этом устройстве.",
-                stopReason = "command_server_requested",
-                commandGeneration = commandGeneration,
-            )
-            mainHandler.post {
-                if (ownsServiceCommand(commandGeneration)) stopSelf()
-            }
+        runtimeExecutor.execute { handleCoreLoss(session) }
+    }
+
+    // Called on the serial runtime executor for Core stop and failed network reload.
+    private fun handleCoreLoss(session: AndroidLifecycleTaskScope) {
+        if (!ownsRuntimeSession(session) || releasedForRecovery) return
+        if (!killSwitch && !systemLockdown() && ordinaryTunnel() && uiOwners.get() == 0L &&
+            releaseForRecovery("core_egress_probe_failed")) return
+        if (protectedHandoff.retainsTun || (activeTun != null && ordinaryTunnel() && (killSwitch || systemLockdown()))) {
+            if (!activeCoreStartCompleted) return
+            protectedHandoff.retainAfterFailure()
+            retainProtectedFailure("protected_handoff_failed")
+            retryRetainedTunnel()
+            return
+        }
+        val commandGeneration = activeServiceCommandGeneration
+        stopRuntime(
+            message = "POKROV выключен на этом устройстве.",
+            stopReason = "command_server_requested",
+            commandGeneration = commandGeneration,
+        )
+        mainHandler.post {
+            if (ownsServiceCommand(commandGeneration)) stopSelf()
         }
     }
 
