@@ -465,6 +465,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
                 '$tcpFallbackFromRevision:fallback:legacy_reality_fallback')) {
       throw const BootstrapFailure(
         'Сервер не подтвердил резервное подключение. Попробуй ещё раз позже.',
+        apiFailureKind: 'profile_fallback_mismatch',
       );
     }
     final configFormat = _readText(response['config_format']);

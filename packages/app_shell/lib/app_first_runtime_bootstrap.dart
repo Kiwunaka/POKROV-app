@@ -18,7 +18,7 @@ import 'package:pokrov_core_domain/core_domain.dart';
 import 'whitelist_preference.dart';
 import 'package:pokrov_observability_contracts/observability_contracts.dart'
     show KnownOperationalErrorCodes, PortalFailureReason, connectionClosedGuardCodes,
-        connectionFailureOperations, managedProfileFailureKinds;
+        connectionFailureOperations, managedProfileFailureKinds, localPreparationFailures;
 import 'package:pokrov_observability_runtime/observability_runtime.dart';
 import 'package:pokrov_runtime_engine/runtime_engine.dart';
 import 'package:pokrov_support_bundle/support_bundle.dart';
@@ -1509,8 +1509,13 @@ class BootstrapFailure implements Exception {
         ? statusCode : null;
   }
 
+  String? get localPreparationKind =>
+      (operation == null || operation == 'initialize') && localPreparationFailures.containsKey(code)
+          ? code : null;
+
   String get operationalErrorCode =>
       operationalCode ??
+      localPreparationFailures[localPreparationKind] ??
       OperationalFailureMapper.portal(
         statusCode: statusCode,
         platformCode: code,
@@ -4414,6 +4419,7 @@ class AppFirstRuntimeBootstrapper
                 selectedNodeCode.isEmpty) {
               throw const BootstrapFailure(
                 'Не удалось найти доступную автоматическую локацию.',
+                apiFailureKind: 'profile_auto_empty',
               );
             }
             if (selectedNodeCode.isNotEmpty) {
@@ -8552,6 +8558,7 @@ class AppFirstRuntimeBootstrapper
         selectedApps.isEmpty) {
       throw const BootstrapFailure(
         'Выбери хотя бы одно приложение в Настройках → «Что идёт через POKROV».',
+        apiFailureKind: 'profile_apps_empty',
       );
     }
     final baseConfig = _decodeManagedConfig(rawConfigPayload);
@@ -8567,7 +8574,7 @@ class AppFirstRuntimeBootstrapper
         ? 'direct'
         : normalizeClientLocationVariantId(preferredVariantId);
     if (normalizedPreferredVariant == null) {
-      throw const BootstrapFailure('Выбранный вариант подключения недоступен.');
+      throw const BootstrapFailure('Выбранный вариант подключения недоступен.', apiFailureKind: 'profile_variant_invalid');
     }
     final ruBridgeEndpoints = _readSafeRuBridgeEndpoints(baseConfig);
     if (hostPlatform != HostPlatform.android &&
@@ -8616,13 +8623,13 @@ class AppFirstRuntimeBootstrapper
       return null;
     }
     if (smartConnect == null || !smartConnect.eligible) {
-      throw const BootstrapFailure('Выбранная локация недоступна.');
+      throw const BootstrapFailure('Выбранная локация недоступна.', apiFailureKind: 'profile_location_unavailable');
     }
     final matches = smartConnect.shortlist
         .where((node) => node.code.trim().toLowerCase() == code)
         .toList(growable: false);
     if (matches.length != 1) {
-      throw const BootstrapFailure('Выбранная локация недоступна.');
+      throw const BootstrapFailure('Выбранная локация недоступна.', apiFailureKind: 'profile_location_unavailable');
     }
     return matches.single;
   }
@@ -8663,7 +8670,7 @@ class AppFirstRuntimeBootstrapper
       }).toList(growable: false);
     }
     if (matchingProxyOutbounds.length != 1) {
-      throw const BootstrapFailure('Выбранная локация недоступна.');
+      throw const BootstrapFailure('Выбранная локация недоступна.', apiFailureKind: 'profile_outbound_mismatch');
     }
     final route = _readMap(config['route']);
     var finalTag = _readText(route['final']);
@@ -8688,7 +8695,7 @@ class AppFirstRuntimeBootstrapper
     if (finalTag.isEmpty ||
         finalOutbounds.length != 1 ||
         _readText(finalOutbounds.single['type']).toLowerCase() != 'selector') {
-      throw const BootstrapFailure('Выбранная локация недоступна.');
+      throw const BootstrapFailure('Выбранная локация недоступна.', apiFailureKind: 'profile_selector_invalid');
     }
     final selector = finalOutbounds.single;
     final baseSelectedTag = _readText(matchingProxyOutbounds.single['tag']);
@@ -8696,7 +8703,7 @@ class AppFirstRuntimeBootstrapper
     final normalizedVariant =
         normalizeClientLocationVariantId(preferredVariantId);
     if (normalizedVariant == null) {
-      throw const BootstrapFailure('Выбранный вариант подключения недоступен.');
+      throw const BootstrapFailure('Выбранный вариант подключения недоступен.', apiFailureKind: 'profile_variant_invalid');
     }
     final nestedSelectors = outbounds.where((outbound) {
       return _readText(outbound['tag']) != finalTag &&
@@ -8704,7 +8711,7 @@ class AppFirstRuntimeBootstrapper
           _readTagList(outbound['outbounds']).contains(baseSelectedTag);
     }).toList(growable: false);
     if (nestedSelectors.length > 1) {
-      throw const BootstrapFailure('Выбранная локация недоступна.');
+      throw const BootstrapFailure('Выбранная локация недоступна.', apiFailureKind: 'profile_selector_invalid');
     }
     final usesNestedSelector = nestedSelectors.length == 1 &&
         finalSelectorTargets.contains(_readText(nestedSelectors.single['tag']));
@@ -8726,6 +8733,7 @@ class AppFirstRuntimeBootstrapper
       if (endpointMatches.length != 1) {
         throw const BootstrapFailure(
           'Выбранный вариант подключения недоступен.',
+          apiFailureKind: 'profile_bridge_missing',
         );
       }
       final expectedBridgeTags = <String>{
@@ -8741,6 +8749,7 @@ class AppFirstRuntimeBootstrapper
       if (bridgeMatches.length != 1) {
         throw const BootstrapFailure(
           'Выбранный вариант подключения недоступен.',
+          apiFailureKind: 'profile_bridge_invalid',
         );
       }
       final bridgeDetour = _readText(bridgeMatches.single['detour']);
@@ -8751,13 +8760,14 @@ class AppFirstRuntimeBootstrapper
       if (detourMatches.length != 1) {
         throw const BootstrapFailure(
           'Выбранный вариант подключения недоступен.',
+          apiFailureKind: 'profile_detour_invalid',
         );
       }
       selectedTag = _readText(bridgeMatches.single['tag']);
     }
     if (!targetSelectorTargets.contains(selectedTag) &&
         !(allowDirectInsertion && normalizedVariant == 'direct')) {
-      throw const BootstrapFailure('Выбранный вариант подключения недоступен.');
+      throw const BootstrapFailure('Выбранный вариант подключения недоступен.', apiFailureKind: 'profile_variant_invalid');
     }
     targetSelector['outbounds'] = <String>[
       selectedTag,
@@ -8770,7 +8780,7 @@ class AppFirstRuntimeBootstrapper
         !(!usesNestedSelector &&
             allowDirectInsertion &&
             normalizedVariant == 'direct')) {
-      throw const BootstrapFailure('Выбранный вариант подключения недоступен.');
+      throw const BootstrapFailure('Выбранный вариант подключения недоступен.', apiFailureKind: 'profile_selector_invalid');
     }
     selector['outbounds'] = <String>[
       finalSelectedTag,
@@ -9028,7 +9038,7 @@ class AppFirstRuntimeBootstrapper
             '';
       }
       if (vpnTag.isEmpty) {
-        throw const BootstrapFailure('Не удалось подготовить параметры VPN.');
+        throw const BootstrapFailure('Не удалось подготовить параметры VPN.', apiFailureKind: 'profile_final_missing');
       }
       // Replace prior per-process routing; the current mode and selection own
       // it. Non-routing actions and the rest of the materialized profile stay.
@@ -9123,6 +9133,7 @@ class AppFirstRuntimeBootstrapper
     if (outbounds.isEmpty && awgEndpointTags.isEmpty) {
       throw const BootstrapFailure(
         'The connection details for this device were incomplete.',
+        apiFailureKind: 'profile_outbounds_empty',
       );
     }
     if (hostPlatform == HostPlatform.android) {
@@ -9220,6 +9231,7 @@ class AppFirstRuntimeBootstrapper
     if (finalOutboundTag.isEmpty) {
       throw const BootstrapFailure(
         'The connection details for this device did not include a working connection path.',
+        apiFailureKind: 'profile_final_missing',
       );
     }
 
@@ -9694,6 +9706,7 @@ class AppFirstRuntimeBootstrapper
 
     throw const BootstrapFailure(
       'Не удалось подготовить подключение на Android.',
+      apiFailureKind: 'profile_final_missing',
     );
   }
 

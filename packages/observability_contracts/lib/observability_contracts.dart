@@ -203,6 +203,16 @@ abstract final class ObservabilityAttributeKeys {
   };
 }
 
+const localPreparationFailures = <String, String>{
+  'candidate_key_missing': 'CONN-003',
+  'candidate_context_missing': 'CONN-003',
+  'candidate_network_unavailable': 'CONN-003',
+  'candidate_network_changed': 'CONN-003',
+  'candidate_country_unavailable': 'CONN-006',
+  'managed_profile_superseded': 'CONN-005',
+  'core_initialize_unconfirmed': 'CONN-001',
+};
+
 const managedProfileFailureKinds = <String>{
   'response_json_syntax', 'response_json_not_object', 'config_format',
   'config_payload_missing', 'config_json_syntax', 'config_not_object',
@@ -210,6 +220,14 @@ const managedProfileFailureKinds = <String>{
   'local_profile_storage', 'transport_catalog_invalid', 'transport_catalog_incompatible',
   'transport_catalog_selection_mismatch', 'transport_catalog_profile_mismatch',
   'transport_catalog_materials_mismatch',
+  ...profileAssemblyFailures,
+};
+
+const profileAssemblyFailures = <String>{
+  'profile_fallback_mismatch', 'profile_location_unavailable', 'profile_variant_invalid',
+  'profile_outbound_mismatch', 'profile_selector_invalid', 'profile_bridge_missing',
+  'profile_bridge_invalid', 'profile_detour_invalid', 'profile_outbounds_empty',
+  'profile_final_missing', 'profile_apps_empty', 'profile_auto_empty',
 };
 
 const connectionFailureOperations = <String>{

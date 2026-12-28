@@ -3502,7 +3502,7 @@ class ConnectionManager extends ChangeNotifier {
       final nativeKey = network.selectionKey;
       final context = network.contextRef;
       if (nativeKey == null || nativeKey.isEmpty || context == null || context.isEmpty) {
-        throw const BootstrapFailure('Не удалось проверить сеть. Попробуй подключиться ещё раз.', code: 'candidate_network_unavailable');
+        throw _missingCandidateNetwork(network);
       }
       final asn = !retainsProtection && _runtimeSnapshot?.phase != RuntimePhase.running &&
               network.networkClass != 'cellular'
@@ -3671,7 +3671,8 @@ class ConnectionManager extends ChangeNotifier {
         } on BootstrapFailure catch (error) {
           if (error.statusCode == 401 || error.statusCode == 403 ||
               error.code == 'managed_profile_superseded' ||
-              (!error.isUnavailableManagedCandidate && error.apiFailureKind == null)) rethrow;
+              (!error.isUnavailableManagedCandidate && (error.apiFailureKind == null ||
+                  profileAssemblyFailures.contains(error.apiFailureKind)))) rethrow;
           requireCurrent();
           apiFailure ??= error;
         }
@@ -3943,7 +3944,7 @@ class ConnectionManager extends ChangeNotifier {
         throw const BootstrapFailure('Рабочее подключение не найдено.', code: 'candidate_selection_exhausted');
       }
       if (key == null || key.isEmpty || context == null || context.isEmpty) {
-        throw const BootstrapFailure('Не удалось проверить сеть. Попробуй подключиться ещё раз.', code: 'candidate_network_unavailable');
+        throw _missingCandidateNetwork(network);
       }
       _candidateNetworkClass = network.networkClass;
       _candidateCarrierMccMnc = network.mccMnc;
@@ -5971,7 +5972,11 @@ class ConnectionManager extends ChangeNotifier {
           snapshot != null && _scheduleCandidateRecovery(snapshot,
               previousCandidateRef: attemptedWhitelistPin, profileErrorCode: error.operationalErrorCode)) return;
       if (diagnostic != null) _finishConnectionDiagnostic('failed', errorCode: error.operationalErrorCode);
-      final businessOperation = _bootstrapFailureOperation(error.operation);
+      final localKind = error.localPreparationKind;
+      final businessOperation = _bootstrapFailureOperation(error.operation) ??
+          (failureStage == ConnectionStage.profile && error.operation == null &&
+              (localKind != null || managedProfileFailureKinds.contains(error.apiFailureKind))
+              ? 'managed_profile_refresh' : null);
       final apiKind = OperationalAttributePolicy.prepareFailureAttributes(
           apiFailureKind: error.apiFailureKind)['api_failure_kind'] as String?;
       final preparingProfile = failureOperation == 'managed_profile_refresh';
@@ -5979,12 +5984,13 @@ class ConnectionManager extends ChangeNotifier {
         stage: failureStage,
         errorCode: error.operationalErrorCode,
         errorOrigin: switch (error) {
+          _ when localKind != null => ObservabilityErrorOrigin.client,
           BootstrapFailure(code: 'candidate_selection_exhausted') => ObservabilityErrorOrigin.core,
           BootstrapFailure(apiFailureKind: 'managed_path_invalid') => ObservabilityErrorOrigin.client,
           _ => ObservabilityErrorOrigin.portal,
         },
         preparationFailure: failureStage == ConnectionStage.profile ? error : null,
-        failureKind: apiKind,
+        failureKind: apiKind ?? localKind,
         failureOperation: businessOperation,
       );
       if (_disposed || !_connectionCoordinator.ownsOperation(generation)) {
@@ -6003,7 +6009,7 @@ class ConnectionManager extends ChangeNotifier {
         _runtimeHeadline = _connectionFailureMessage = message;
       });
       unawaited(_reportClientRuntimeError(error.operationalErrorCode,
-          failureKind: apiKind ?? (_runtimeStatsSnapshotAttempt == _connectionAttemptNumber
+          failureKind: apiKind ?? localKind ?? (_runtimeStatsSnapshotAttempt == _connectionAttemptNumber
               ? '' : connectionClosedGuardCodes.contains(error.code) ? error.code : 'unknown'),
           failureReason: error.reason,
           failureRequestId: error.requestId,
@@ -7494,6 +7500,14 @@ class ConnectionManager extends ChangeNotifier {
         _automaticFailoverInFlight = false;
       }
     }
+  }
+
+  BootstrapFailure _missingCandidateNetwork(RuntimeCandidateNetwork network) {
+    final noKey = network.selectionKey?.isNotEmpty != true;
+    final noContext = network.contextRef?.isNotEmpty != true;
+    return BootstrapFailure('Не удалось проверить сеть. Попробуй подключиться ещё раз.',
+        code: noKey && noContext ? 'candidate_network_unavailable'
+            : noKey ? 'candidate_key_missing' : 'candidate_context_missing');
   }
 
   String _bootstrapFailureMessage(BootstrapFailure error, {bool preparingProfile = false}) {

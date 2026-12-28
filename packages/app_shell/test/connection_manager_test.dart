@@ -5508,6 +5508,34 @@ void main() {
         reason: 'the same digest without current native proof is not confirmed');
   });
 
+  test('Missing network identity survives profile failure without blaming the API', () async {
+    final directory = await Directory.systemTemp.createTemp('profile-network-');
+    addTearDown(() => directory.delete(recursive: true));
+    final observability = await PokrovClientObservability.start(
+        hostPlatform: HostPlatform.windows, directoryResolver: () async => directory);
+    final bootstrapper = _StatsBootstrapper()..candidates = [_candidates.first];
+    final runtime = _Runtime(hostPlatform: HostPlatform.windows)
+      ..supportsCandidates = true..candidateKey = ''..candidateContext = '';
+    final manager = _manager(runtime, bootstrapper, observability: observability,
+        authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+    addTearDown(manager.dispose);
+    await manager.connect();
+    await observability.flush();
+    final failed = bootstrapper.actualReports.singleWhere((r) => r['runtime_phase'] == 'failed');
+    expect((failed['error_code'], failed['failure_kind'], failed['failure_operation']),
+        ('CONN-003', 'candidate_network_unavailable', 'managed_profile_refresh'));
+    expect(failed['failure_http_status'], isNull);
+    final report = PokrovDiagnosticsPresenter.fromRuntime(
+      hostPlatform: HostPlatform.windows, routeMode: RouteMode.fullTunnel,
+      snapshot: manager.snapshot, statusLabel: 'failed', warpState: 'disabled', now: DateTime.now().toUtc(),
+      appVersion: '2.3.8', buildNumber: '4327', releaseChannel: 'private', candidateLabel: 'fixture',
+      encryptedDeliveryAvailable: false, timelineBreadcrumbs: observability.connectionTimelineBreadcrumbs,
+    );
+    expect(report.supportDiagnosticFields(), containsPair('failure_kind', 'candidate_network_unavailable'));
+    expect(report.errorCode, 'CONN-003');
+    expect(runtime.connectCalls, 0);
+  });
+
   test('Connect explains a rejected profile and reports only closed failure details', () async {
     const requestId = '11111111-1111-4111-8111-111111111111';
     final directory = await Directory.systemTemp.createTemp('profile-contract-diagnostic-');
@@ -5537,6 +5565,15 @@ void main() {
     final profile = observability.connectionTimelineBreadcrumbs.lastWhere(
         (event) => event.name == 'app.connection.profile.finished');
     expect((profile.errorCode, profile.prepareReason), ('API-008', 'response_json_syntax'));
+    final summary = PokrovDiagnosticsPresenter.fromRuntime(
+      hostPlatform: HostPlatform.android, routeMode: RouteMode.fullTunnel,
+      snapshot: manager.snapshot, statusLabel: 'failed', warpState: 'disabled', now: DateTime.now().toUtc(),
+      appVersion: '2.3.8', buildNumber: '4327', releaseChannel: 'private', candidateLabel: 'fixture',
+      encryptedDeliveryAvailable: false, timelineBreadcrumbs: observability.connectionTimelineBreadcrumbs,
+    ).supportDiagnosticFields();
+    expect(summary, containsPair('failure_kind', 'response_json_syntax'));
+    expect(summary, containsPair('error_code', 'API-008'));
+    expect(jsonEncode(summary), isNot(contains('synthetic-private-query')));
   });
 
   test('unexpected connection diagnostics retain only operation type, closed platform codes and application frames', () async {

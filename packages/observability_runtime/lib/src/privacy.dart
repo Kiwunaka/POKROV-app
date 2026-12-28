@@ -209,6 +209,7 @@ abstract final class OperationalAttributePolicy {
     },
     'support_mode': <String>{'off', 'temporary'},
     'prepare_reason': <String>{
+      ...localPreparationFailures.keys,
       ...managedProfileFailureKinds,
       'access_preparing',
       'account_restricted',

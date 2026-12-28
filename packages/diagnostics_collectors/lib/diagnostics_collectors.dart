@@ -122,7 +122,8 @@ final class DiagnosticNetworkSummary {
       final valid = switch (entry.key) {
         'core_version' => value is String && RegExp(r'^\d{1,3}\.\d{1,3}\.\d{1,3}$').hasMatch(value),
         'error_code' => value is String && KnownOperationalErrorCodes.contains(value),
-        'failure_kind' => DiagnosticEventRecord.runtimeFailureKinds.contains(value),
+        'failure_kind' => DiagnosticEventRecord.runtimeFailureKinds.contains(value) ||
+            managedProfileFailureKinds.contains(value) || localPreparationFailures.containsKey(value),
         'failure_operation' => connectionFailureOperations.contains(value),
         'native_phase' => const {'artifact_missing', 'artifact_ready', 'connecting', 'busy',
           'initialized', 'config_staged', 'running', 'recovery_required'}.contains(value),

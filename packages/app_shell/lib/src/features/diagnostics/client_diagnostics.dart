@@ -630,8 +630,6 @@ abstract final class PokrovDiagnosticsPresenter {
         ),
       );
     }
-    final errorCode = _errorCode(snapshot, failedCheck);
-    final problemBook = _problemBookFor(errorCode);
     final causalKey = switch (summaryKey) {
       PokrovDiagnosticMessageKey.verified =>
         PokrovDiagnosticMessageKey.proofsComplete,
@@ -648,14 +646,21 @@ abstract final class PokrovDiagnosticsPresenter {
     final lastAttemptPhase = lastAttempt?.entries.reversed
         .where((entry) => entry.phaseKey != 'proof' && entry.phaseKey != 'result')
         .firstOrNull;
-    final nativeFailure = connectionFailure?.nativeFailure;
-    final egressObservation = nativeFailure?.egressProbeObservation ?? snapshot?.egressProbeObservation;
-    final failureKind = nativeFailure?.failureKind ?? connectionFailure?.recoveryFailureKind ?? snapshot?.lastFailureKind;
+    final profileFailed = lastAttemptPhase?.phaseKey == 'profile' &&
+        lastAttemptPhase?.state == PokrovDiagnosticTimelineState.attention;
+    final errorCode = profileFailed ? lastAttemptPhase?.errorCode : _errorCode(snapshot, failedCheck);
+    final problemBook = _problemBookFor(errorCode);
+    final nativeFailure = profileFailed ? null : connectionFailure?.nativeFailure;
+    final egressObservation = profileFailed ? null : nativeFailure?.egressProbeObservation ?? snapshot?.egressProbeObservation;
+    final failureKind = profileFailed ? lastAttemptPhase?.prepareReason
+        : nativeFailure?.failureKind ?? connectionFailure?.recoveryFailureKind ?? snapshot?.lastFailureKind;
     final connectionDiagnostic = <String, Object>{
       if (snapshot?.coreVersion case final version?)
         if (RegExp(r'^\d{1,3}\.\d{1,3}\.\d{1,3}$').hasMatch(version)) 'core_version': version,
       if (errorCode != null) 'error_code': errorCode,
-      if (DiagnosticEventRecord.runtimeFailureKinds.contains(failureKind)) 'failure_kind': failureKind!,
+      if (DiagnosticEventRecord.runtimeFailureKinds.contains(failureKind) ||
+          managedProfileFailureKinds.contains(failureKind) || localPreparationFailures.containsKey(failureKind))
+        'failure_kind': failureKind!,
       if (lastAttempt?.failureOperation ?? nativeFailure?.operation case final operation?)
         'failure_operation': operation,
       if (attemptedTransport.isNotEmpty) 'attempted_transport': attemptedTransport,
@@ -842,7 +847,11 @@ abstract final class PokrovDiagnosticsPresenter {
           http64kFailure: currentProbe?.http64kFailure,
           http64kObservation: currentProbe?.http64kObservation,
           probeError: currentProbe?.probeError,
-          failureKind: connectionClosedGuardCodes.contains(terminal?.failureKind) ? terminal?.failureKind : null,
+          failureKind: connectionClosedGuardCodes.contains(terminal?.failureKind) ? terminal?.failureKind
+              : entries.where((entry) => entry.phaseKey == 'profile' &&
+                  entry.state == PokrovDiagnosticTimelineState.attention &&
+                  (managedProfileFailureKinds.contains(entry.prepareReason) ||
+                   localPreparationFailures.containsKey(entry.prepareReason))).lastOrNull?.prepareReason,
           failureOperation: terminal?.failureOperation,
           failureReason: terminal?.failureReason,
         ),
