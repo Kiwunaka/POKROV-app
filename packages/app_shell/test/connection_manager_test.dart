@@ -1485,7 +1485,7 @@ class _RewardsBootstrapper extends _StartupAccountBootstrapper
   final targets = <String>[];
   bool claimed = false;
   int spins = 0;
-  int months = 3;
+  int summaryReads = 0;
 
   AppFirstBonusSummary get summary => AppFirstBonusSummary(
     referralCount: 0, referralCode: 'SWAZTEST', referralBonusDays: 10,
@@ -1493,15 +1493,6 @@ class _RewardsBootstrapper extends _StartupAccountBootstrapper
     openingBonusPremiumDays: 0, openingBonusClaimed: false, channelUsername: '',
     tierKey: '', tierPercent: 0, paidReferrals: 0, nextTierKey: '', nextTierAt: null,
     rewardAccess: const AppFirstRewardAccess(eligible: true, state: 'paid', reason: '', message: ''),
-    loyalty: ClientLoyalty.fromJson({
-      'paid_months': months, 'awarded_days': 9, 'next_months': 6, 'next_days': 14,
-      'levels': [
-        {'months': 1, 'days': 2, 'credited_days': 2, 'awarded': true},
-        {'months': 3, 'days': 7, 'credited_days': 7, 'awarded': true},
-        {'months': 6, 'days': 14, 'credited_days': 0, 'awarded': false},
-        {'months': 12, 'days': 30, 'credited_days': 0, 'awarded': false},
-      ],
-    }),
     wheelState: ClientBonusWheel.fromJson({
       'enabled': true, 'eligible': true, 'can_spin': !claimed, 'cooldown_hours': 336,
       'state': claimed ? 'cooldown' : 'ready', 'next_spin_at': claimed ? '2030-01-15T12:00:00Z' : null,
@@ -1515,11 +1506,14 @@ class _RewardsBootstrapper extends _StartupAccountBootstrapper
   );
 
   @override
-  Future<AppFirstBonusSummary> fetchBonusSummary({required HostPlatform hostPlatform}) async => summary;
+  Future<AppFirstBonusSummary> fetchBonusSummary({required HostPlatform hostPlatform}) async {
+    summaryReads++;
+    return summary;
+  }
 
   @override
   Future<ClientDeviceList> fetchClientDevices({required HostPlatform hostPlatform}) async =>
-      const ClientDeviceList(items: [], limit: 5);
+      const ClientDeviceList(items: [], limit: 8);
 
   @override
   Future<AppFirstBonusRewardResult> spinBonusWheel({required HostPlatform hostPlatform}) async {
@@ -3042,9 +3036,12 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = originalHttpOverrides;
 
-  testWidgets('rewards show loyalty and odds, prevent duplicate spins and refresh after cabinet return', (tester) async {
+  testWidgets('rewards show gifts and odds, prevent duplicate spins and refresh after cabinet return', (tester) async {
     final bootstrapper = _RewardsBootstrapper()
-      ..subscription = ClientSubscriptionInfo.fromJson({'lane': 'paidUnlimited', 'familyCanInvite': true});
+      ..subscription = ClientSubscriptionInfo.fromJson({
+        'lane': 'paidUnlimited', 'familyCanInvite': true,
+        'plans': [{'id': '1_month', 'deviceLimit': 8}],
+      });
     final opened = <Uri>[];
     const channel = MethodChannel('space.pokrov/runtime_engine');
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -3074,13 +3071,8 @@ void main() {
     await tester.tap(find.text('Бонусы и друзья'));
     await tester.pumpAndSettle();
     expect(find.byType(ui.BonusesScreen), findsOneWidget);
-    expect(find.text('3 месяца'), findsOneWidget);
-    expect(find.text('2 из 4'), findsOneWidget);
-    await tester.tap(find.text('Награды за стаж'));
-    await tester.pumpAndSettle();
-    expect(find.text('6 месяцев · +14 дней'), findsOneWidget);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    expect(find.text('Бонусы и подарки'), findsOneWidget);
+    expect(find.textContaining('стаж'), findsNothing);
     await tester.tap(find.text('Рулетка'));
     await tester.pumpAndSettle();
     expect(bootstrapper.spins, 0);
@@ -3125,12 +3117,14 @@ void main() {
       await tester.pumpAndSettle();
     }
     await tapAction('Подарить подписку');
+    expect(find.textContaining('своя подписка на 8 устройств'), findsOneWidget);
+    expect(find.textContaining('Стаж'), findsNothing);
     await tapAction('Оформить открытку');
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    bootstrapper.months = 4;
+    final readsBeforeResume = bootstrapper.summaryReads;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(tester.widget<ui.BonusesScreen>(find.byType(ui.BonusesScreen)).data.total, '4 месяца');
+    expect(bootstrapper.summaryReads, greaterThan(readsBeforeResume));
     await tapAction('Пригласить близкого');
     await tapAction('Уже оплатил другой VPN?');
     await tapAction('Открыть заявку');
@@ -3154,13 +3148,13 @@ void main() {
     tester.view.devicePixelRatio = 1;
     account.subscription = ClientSubscriptionInfo.fromJson({
       'lane': 'trialPremium', 'daysLeft': 5, 'plans': [
-        for (final (id, name, days, cost, bonus) in [
-          ('start_99', 'Первый месяц', 30, 100, 2), ('1_month', '1 месяц', 30, 300, 2),
-          ('3_months', '3 месяца', 91, 770, 9), ('6_months', '6 месяцев', 182, 1620, 23),
-          ('12_months', '12 месяцев', 365, 2880, 53),
+        for (final (id, name, days, cost) in [
+          ('start_99', 'Первый месяц', 30, 100), ('1_month', '1 месяц', 30, 300),
+          ('3_months', '3 месяца', 91, 770), ('6_months', '6 месяцев', 182, 1620),
+          ('12_months', '12 месяцев', 365, 2880),
         ]) {
           'id': id, 'title': name, 'days': days, 'price': '$cost ₽', 'final_price_rub': cost,
-          'deviceLimit': id == 'start_99' ? 1 : 5, 'loyalty_days': bonus, 'promo_plan': id == '3_months',
+          'deviceLimit': id == 'start_99' ? 1 : 8, 'loyalty_days': 0, 'promo_plan': id == '3_months',
           if (id == '3_months') ...{'benefit_rub': 85, 'discounts': [{'source': 'promo_code'}]},
         }
       ],
@@ -3249,7 +3243,9 @@ void main() {
     expect(find.text('770 ₽'), findsOneWidget);
     expect(find.text('Год'), findsNothing);
     await tap('Все сроки');
-    expect(find.text('+53 дня за стаж'), findsOneWidget);
+    expect(find.text('365 дней · 8 устройств'), findsOneWidget);
+    expect(find.textContaining('стаж'), findsNothing);
+    expect(find.textContaining('Продление на 8 устройств'), findsOneWidget);
     await tap('Выбрать оплату · 100 ₽');
     expect(find.text('Карта российского банка'), findsOneWidget);
     expect(find.text('Карта иностранного банка'), findsNothing);
@@ -3334,10 +3330,10 @@ void main() {
       ..subscription = ClientSubscriptionInfo(lane: 'paidUnlimited', accessState: 'paid_unlimited',
         expiresAt: '', daysLeft: 29, autoRenew: false, renewUrl: null, trafficPolicy: const {},
         plans: const [
-          ClientSubscriptionPlan(id: '1_month', title: '1 месяц', price: '300 ₽', days: 30, deviceLimit: 5, amount: 300),
-          ClientSubscriptionPlan(id: '3_months', title: '3 месяца', price: '855 ₽', days: 91, deviceLimit: 5, amount: 855, loyaltyDays: 7),
-          ClientSubscriptionPlan(id: '6_months', title: '6 месяцев', price: '1620 ₽', days: 182, deviceLimit: 5, amount: 1620, loyaltyDays: 21),
-          ClientSubscriptionPlan(id: '12_months', title: '12 месяцев', price: '2880 ₽', days: 365, deviceLimit: 5, amount: 2880, loyaltyDays: 51),
+          ClientSubscriptionPlan(id: '1_month', title: '1 месяц', price: '300 ₽', days: 30, deviceLimit: 8, amount: 300),
+          ClientSubscriptionPlan(id: '3_months', title: '3 месяца', price: '855 ₽', days: 91, deviceLimit: 8, amount: 855),
+          ClientSubscriptionPlan(id: '6_months', title: '6 месяцев', price: '1620 ₽', days: 182, deviceLimit: 8, amount: 1620),
+          ClientSubscriptionPlan(id: '12_months', title: '12 месяцев', price: '2880 ₽', days: 365, deviceLimit: 8, amount: 2880),
         ]);
     const channel = MethodChannel('space.pokrov/runtime_engine');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async =>
@@ -3371,7 +3367,8 @@ void main() {
     expect(find.text('Первый месяц — 100 ₽, один раз'), findsNothing);
     expect(find.text('300 ₽'), findsOneWidget);
     expect(find.text('Экономия 20%'), findsOneWidget);
-    expect(find.text('+51 день за стаж'), findsOneWidget);
+    expect(find.text('365 дней · 8 устройств'), findsOneWidget);
+    expect(find.textContaining('стаж'), findsNothing);
     expect(find.text('6 месяцев'), findsNothing);
     await tester.tap(find.text('Все сроки'));
     await tester.pumpAndSettle();

@@ -117,7 +117,6 @@ part 'src/features/profile/checkout_screen.dart';
 part 'src/features/profile/profile_sheets.dart';
 part 'src/features/profile/access_labels.dart';
 part 'src/features/rewards/rewards_hub.dart';
-part 'src/features/rewards/rewards_loyalty.dart';
 part 'src/features/rewards/rewards_wheel.dart';
 part 'src/features/rules/rules_surface.dart';
 part 'src/features/rules/connection_changes.dart';

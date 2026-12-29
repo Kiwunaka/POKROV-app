@@ -160,9 +160,6 @@ class _ProfileSection extends StatelessWidget {
           : 'Открыть';
     }
     if (summary.wheelState?.canSpin == true) return 'Можно крутить рулетку';
-    if (summary.loyalty case final loyalty? when loyalty.paidMonths > 0) {
-      return 'Стаж · ${_ruMonths(loyalty.paidMonths)}';
-    }
     if (_bonusPaidRequired(summary)) {
       if (summary.channelBonusClaimed) {
         return 'Telegram получен';

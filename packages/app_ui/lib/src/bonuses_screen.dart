@@ -6,13 +6,12 @@ import 'tokens.dart';
 import 'widgets.dart';
 
 class BonusesScreen extends StatelessWidget {
-  const BonusesScreen({super.key, required this.data, required this.onBack, this.onItem, this.onRefresh, this.loyalty});
+  const BonusesScreen({super.key, required this.data, required this.onBack, this.onItem, this.onRefresh});
 
   final BonusesViewData data;
   final VoidCallback onBack;
   final ValueChanged<BonusItem>? onItem;
   final VoidCallback? onRefresh;
-  final Widget? loyalty;
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +85,6 @@ class BonusesScreen extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(data.breakdown, style: const TextStyle(fontFamily: pokrovFontFamily,
                       fontSize: 14, fontWeight: FontWeight.w500, height: 1.4, color: Colors.white)),
-                  if (loyalty != null) ...[const SizedBox(height: 12), loyalty!],
                 ]),
               )),
               if (data.notice != null) Padding(

@@ -443,14 +443,14 @@ void main() {
     await _pump(tester, RenewScreen(data: PokrovSampleData.renew(), onSelect: (_) {}, onPay: _noop, onBack: _noop));
     expect(find.text('Перейти к оплате · 2 880 ₽'), findsOneWidget);
     final catalog = RenewViewData(current: 'Доступ активен', selectedId: 'intro', introOffer: '', plans: [
-      const PlanOption(id: 'intro', short: '30 дней · 1 устройство', title: 'Первый месяц', price: '100 ₽', perMonth: '+2 дня за стаж', saving: ''),
+      const PlanOption(id: 'intro', short: '30 дней · 1 устройство', title: 'Первый месяц', price: '100 ₽', perMonth: '', saving: ''),
       for (final plan in PokrovSampleData.plans) PlanOption(id: plan.id, short: plan.short,
         title: plan.title, price: plan.price, perMonth: '', saving: ''),
     ]);
     for (final scale in [1.0, 2.0]) {
       await _pump(tester, RenewScreen(key: ValueKey(scale), data: catalog, onSelect: (_) {}, onPay: _noop, onBack: _noop), textScale: scale);
       expect(find.text('Перейти к оплате · 100 ₽'), findsOneWidget);
-      expect(find.text('+2 дня за стаж'), findsOneWidget);
+      expect(find.textContaining('за стаж'), findsNothing);
       expect(find.text(catalog.plans.last.title), findsNothing);
       await tester.ensureVisible(find.text('Все сроки'));
       await tester.tap(find.text('Все сроки'));
@@ -464,7 +464,7 @@ void main() {
     await _pump(tester, SupportScreen(data: PokrovSampleData.support, onSend: (_) {}, onBack: _noop, onHuman: _noop));
     expect(find.text('Позвать человека'), findsOneWidget);
     await _pump(tester, BonusesScreen(data: PokrovSampleData.bonuses, onBack: _noop));
-    expect(find.text('3 месяца'), findsOneWidget);
+    expect(find.text('Бонусы и подарки'), findsOneWidget);
     for (final on in [true, false]) {
       await _pump(tester, DiagnosticsScreen(data: PokrovSampleData.diagnostics(on: on), onBack: _noop, onSend: _noop));
       expect(find.text('Отправить отчёт в поддержку'), findsOneWidget);

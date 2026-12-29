@@ -13,25 +13,6 @@ class _RewardsState {
   bool get canSpin => !busy && error == null && reward == null && wheel?.canSpin == true;
 }
 
-String _ruMonths(int count) {
-  final ending = count % 100;
-  if (ending >= 11 && ending <= 14) return '$count месяцев';
-  return switch (count % 10) {
-    1 => '$count месяц',
-    2 || 3 || 4 => '$count месяца',
-    _ => '$count месяцев',
-  };
-}
-
-String _loyaltyCaption(ClientLoyalty loyalty) {
-  final next = loyalty.nextMonths;
-  final days = loyalty.nextDays;
-  final earned = loyalty.awardedDays > 0 ? 'Начислено ${ruDays(loyalty.awardedDays)}. ' : '';
-  if (next == null || days == null) return '${earned}Все награды получены.';
-  if (next <= loyalty.paidMonths) return '${earned}При следующей оплате добавим ${ruDays(days)} за прошлые покупки.';
-  return '${earned}За ${_ruMonths(next)} добавим ${earned.isEmpty ? '' : 'ещё '}${ruDays(days)}.';
-}
-
 extension _RewardScreens on _PokrovSeedShellState {
   void _openRewards() {
     if (pokrovPrivateClient || _accountSessionChanging) return;
@@ -46,7 +27,7 @@ extension _RewardScreens on _PokrovSeedShellState {
 
   Widget _rewardsPage(BuildContext context, _RewardsState state) {
     final summary = state.summary;
-    final loyalty = summary?.loyalty;
+    final month = _subscriptionInfo?.plans.where((p) => p.id == '1_month' && p.deviceLimit > 1).firstOrNull;
     final wheel = state.wheel;
     final paidRequired = summary?.rewardAccess.eligible != true;
     final canInvite = _subscriptionInfo?.familyCanInvite == true;
@@ -58,9 +39,9 @@ extension _RewardScreens on _PokrovSeedShellState {
 
     return ui.BonusesScreen(
       data: ui.BonusesViewData(
-        total: loyalty == null ? '' : _ruMonths(loyalty.paidMonths),
-        totalCaption: loyalty == null ? 'Бонусы и подарки' : 'Оплаченный стаж',
-        breakdown: loyalty == null ? 'Приглашай друзей и получай дни к подписке.' : _loyaltyCaption(loyalty),
+        total: '',
+        totalCaption: 'Бонусы и подарки',
+        breakdown: 'Приглашай друзей и получай дни к подписке.',
         notice: state.busy ? 'Обновляем бонусы…' : state.error,
         items: [
           if (wheel != null) ui.BonusItem(id: 'wheel', title: 'Рулетка',
@@ -78,7 +59,7 @@ extension _RewardScreens on _PokrovSeedShellState {
             subtitle: 'Открытка с пожеланием и отдельный доступ', state: ui.BonusState.available),
           ui.BonusItem(id: 'family', title: canInvite ? 'Пригласить близкого' : 'Семейный доступ',
             subtitle: familyUntil.isNotEmpty ? 'Место на этом устройстве до $familyUntil'
-                : canInvite ? 'Выделить свободное место в своей подписке' : 'На тарифе с пятью устройствами',
+                : canInvite ? 'Выделить свободное место в своей подписке' : 'На основном тарифе',
             state: ui.BonusState.available),
           const ui.BonusItem(id: 'switch', title: 'Уже оплатил другой VPN?',
             subtitle: 'Перенести до 30 дней при первой покупке от 250 ₽', state: ui.BonusState.available),
@@ -89,8 +70,6 @@ extension _RewardScreens on _PokrovSeedShellState {
         achievements: [for (final item in summary?.achievementItems ?? const <AppFirstAchievementItem>[])
           ui.Achievement(item.title, earned: item.unlocked, description: item.description)],
       ),
-      loyalty: loyalty == null ? null : _LoyaltyProgress(
-          loyalty: loyalty, onTap: () => details(_LoyaltyDetails(loyalty: loyalty))),
       onBack: () => Navigator.of(context).maybePop(),
       onRefresh: state.busy ? null : refresh,
       onItem: (item) {
@@ -118,7 +97,8 @@ extension _RewardScreens on _PokrovSeedShellState {
           case 'gift': details(_RewardOffer(
               icon: Icons.mail_outline_rounded, title: 'Подписка в подарок',
               text: 'Выбери срок и напиши пожелание. После оплаты отправь близкому ссылку на открытку.\n\n'
-                  'У близкого будет своя подписка на пять устройств. Твои места сохранятся. Стаж за покупку получишь ты.',
+                  'У близкого будет своя подписка${month == null ? "" : " на ${_deviceCount(month.deviceLimit)}"}. '
+                  'Твои места сохранятся.',
               action: 'Оформить открытку', onOpen: () => _openCabinetWithHandoff('/gift/')));
           case 'family':
             if (canInvite || familyUntil.isNotEmpty) {
@@ -126,7 +106,7 @@ extension _RewardScreens on _PokrovSeedShellState {
             } else {
               details(_RewardOffer(
                 icon: Icons.people_outline_rounded, title: 'Семейный доступ',
-                text: 'На тарифе с пятью устройствами можно бесплатно выделить свободное место близкому. '
+                text: 'На основном тарифе можно бесплатно выделить близкому свободное место. '
                     'Он войдёт в свой аккаунт. Твой код для входа ему не нужен.',
                 action: 'Открыть устройства', onOpen: () => _openCabinetWithHandoff('/devices/')));
             }

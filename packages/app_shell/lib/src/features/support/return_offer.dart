@@ -52,8 +52,7 @@ class _ReturnGiftCardState extends State<_ReturnGiftCard> {
                 if (firstOffer) ...[
                   ui.PokrovEntryRow(
                       icon: Icons.calendar_month_outlined,
-                      title:
-                          '${ruDays(intro.days)}${intro.loyaltyDays > 0 ? ' + ${intro.loyaltyDays} в подарок' : ''} за ${intro.price}',
+                      title: '${ruDays(intro.days)} за ${intro.price}',
                       hint: 'На одном устройстве',
                       onTap: () => widget.onCheckout(intro.id)),
                   if (offer.bonusAvailable)

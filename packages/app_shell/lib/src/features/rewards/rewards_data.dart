@@ -1,37 +1,5 @@
 part of '../../../app_first_runtime_bootstrap.dart';
 
-class ClientLoyalty {
-  const ClientLoyalty({
-    required this.paidMonths,
-    required this.awardedDays,
-    required this.nextMonths,
-    required this.nextDays,
-    required this.levels,
-  });
-
-  final int paidMonths;
-  final int awardedDays;
-  final int? nextMonths;
-  final int? nextDays;
-  final List<({int months, int days, int creditedDays, bool awarded})> levels;
-
-  factory ClientLoyalty.fromJson(Map<String, dynamic> json) => ClientLoyalty(
-        paidMonths: _clientInt(json['paid_months']),
-        awardedDays: _clientInt(json['awarded_days']),
-        nextMonths: _clientNullableInt(json['next_months']),
-        nextDays: _clientNullableInt(json['next_days']),
-        levels: [
-          for (final level in _clientListOfMaps(json['levels']))
-            (
-              months: _clientInt(level['months']),
-              days: _clientInt(level['days']),
-              creditedDays: _clientInt(level['credited_days']),
-              awarded: level['awarded'] == true,
-            ),
-        ],
-      );
-}
-
 class ClientBonusWheel {
   const ClientBonusWheel({
     required this.state,

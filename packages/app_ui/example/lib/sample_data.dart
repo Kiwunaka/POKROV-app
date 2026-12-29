@@ -87,7 +87,7 @@ abstract final class PokrovSampleData {
 
   static const access = AccessViewData(
     accessBadge: 'Премиум', accessTitle: 'Доступ активен',
-    accessDetail: 'Ещё 29 дней · до 5 устройств', accessProgress: 0.72,
+    accessDetail: 'Ещё 29 дней · до 8 устройств', accessProgress: 0.72,
     accountLinked: 'Добавить', bonuses: '+5 дней',
   );
 
@@ -115,9 +115,9 @@ abstract final class PokrovSampleData {
   );
 
   static const bonuses = BonusesViewData(
-    total: '3 месяца',
-    totalCaption: 'Оплаченный стаж',
-    breakdown: 'Начислено 9 дней. За 6 месяцев добавим ещё 14 дней.',
+    total: '',
+    totalCaption: 'Бонусы и подарки',
+    breakdown: 'Приглашай друзей и получай дни к подписке.',
     items: [
       BonusItem(title: 'Подписка на Telegram-канал', subtitle: 'Получено', state: BonusState.done),
       BonusItem(title: 'Пригласить друга', subtitle: 'Откроется после первой оплаты', state: BonusState.locked),

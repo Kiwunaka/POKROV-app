@@ -56,20 +56,20 @@
   ],
   "platform_authority": {
     "product_facts_contract": "shared/product-facts.json",
-    "product_facts_sha256": "a7f3670cacb8e93419e232890a326067aeff0b14d7063967373c3a195bdaaee2",
+    "product_facts_sha256": "2e3316e13892e8ed15ac1d06840438e6e38dd6e3a3f739d9384e416d84925b14",
     "commercial_contract": "shared/commercial-contract.json",
-    "commercial_revision": "2026-12-24.1",
-    "commercial_contract_sha256": "da36bdcb6ef1247721f103b310b184625142f6a02b899f958111340e8f5698a9",
+    "commercial_revision": "2026-12-29.1",
+    "commercial_contract_sha256": "d45f1c01e837aaf584d7b2de9ebf1d317cb9c17dc033eb7e3b75bc8011d42513",
     "tariff_catalog_contract": "shared/tariff-catalog.json",
-    "tariff_catalog_sha256": "334e10c7193525c3b8560c231101f01ab85fbfc0049838a3c9758f0f8eb36a57",
+    "tariff_catalog_sha256": "0cc7a2a1a56edf1d5630ca738ca276ef5e5428037cd0f96a219a13875aa98985",
     "public_urls_contract": "shared/public-urls.json",
     "public_urls_sha256": "022f7ba577714bdc0bffd3cc00254309af346ef0c8fc62fe9c52e40d72a0de67",
     "copy_catalog_contract": "copy/catalog.ru.json",
     "copy_catalog_version": "2026-07-23-competitor-style-v2",
-    "copy_catalog_sha256": "ff17bcea5763463e079e59ea2e9025d4f97f62a9026541278658ebb2408867d6",
+    "copy_catalog_sha256": "fe0f149500ee9a320bc65b91a3d96d10d6adb833c54c1b73e8cd0ee9f29574a7",
     "marketing_governance_contract": "shared/contracts/marketing/marketing-governance.v1.json",
-    "marketing_governance_revision": "2026-08-22.1",
-    "marketing_governance_contract_sha256": "e40b6af60fc1e6d77a7c44bb7f6154164deec7eb86e449e283274bba1a50a37b"
+    "marketing_governance_revision": "2026-12-29.1",
+    "marketing_governance_contract_sha256": "05fe27cd6bc0ed6d9ea4ab8acec1bca0c9c3856c679cefadffb5e8159a43671d"
   },
   "apple_publication": {
     "credentials_in_repo": false,

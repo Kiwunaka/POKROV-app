@@ -271,7 +271,7 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
     if (!eligible('1_month') ||
         !eligible('3_months') ||
         !eligible('12_months') ||
-        !plans.any((p) => p.id == '12_months' && p.days == 365 && p.loyaltyDays == 51)) return;
+        !plans.any((p) => p.id == '12_months' && p.days == 365)) return;
     try {
       final result = await client.annualOffer();
       if (current && result != null) setState(() => annual = result);
@@ -723,7 +723,7 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
           style: ui.pokrovTextStyle(context, ui.PokrovText.rowStrong)),
       Text(
           'До конца подарка${choice.changeAt == null ? "" : " (${_checkoutDate(choice.changeAt!)})"} действуют все места. '
-          'После него за 100 ₽ останется одно. На тарифе с пятью местами сохранятся все.',
+          'После него за 100 ₽ останется одно. Чтобы сохранить все места, выбери основной тариф.',
           style: ui.pokrovTextStyle(context, ui.PokrovText.body)),
       for (final item in choice.devices)
         ListTile(
@@ -759,7 +759,7 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
       short: '${ruDays(plan.days)} · ${_deviceCount(plan.deviceLimit)}',
       price: _rubles(plan.amount),
       originalPrice: plan.discount > 0 ? _rubles(plan.amount + plan.discount) : '',
-      perMonth: plan.loyaltyDays > 0 ? '+${ruDays(plan.loyaltyDays)} за стаж' : 'За стаж — 0 дней',
+      perMonth: '',
       saving: saving?['label'] as String? ?? _discount(plan),
       comparison: [
         if (saving != null) saving['comparison'] as String,
@@ -817,7 +817,7 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
         if (welcome != null && month != null)
           Text(
               'Первые 30 дней — ${_rubles(welcome.amount)} на одном устройстве. '
-              'Продление на пяти устройствах — ${_rubles(month.amount)}'
+              'Продление на ${_deviceCount(month.deviceLimit)} — ${_rubles(month.amount)}'
               '${month.discount > 0 ? " вместо ${_rubles(month.amount + month.discount)}" : ""} за 30 дней. Автосписаний нет.',
               style: ui.pokrovTextStyle(context, ui.PokrovText.body))
         else
@@ -867,7 +867,6 @@ class _CheckoutScreenState extends State<_CheckoutScreen> with WidgetsBindingObs
                 style: ui.pokrovTextStyle(context, ui.PokrovText.rowStrong)),
             if (discount.isNotEmpty) Text('$discount от ${_rubles(plan.amount + plan.discount)}'),
             if (terms != null) ...[
-              if (terms.loyalty > 0) Text('+${ruDays(terms.loyalty)} за стаж'),
               if (terms.referral > 0) Text('+${ruDays(terms.referral)} за приглашение'),
               if (terms.transfer > 0) Text('Включено ${ruDays(terms.transfer)} за переход из другого VPN'),
               const Divider(height: 24),

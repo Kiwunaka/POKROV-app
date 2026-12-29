@@ -2641,7 +2641,6 @@ class AppFirstBonusSummary {
     required this.referralCount,
     required this.referralCode,
     required this.referralBonusDays,
-    this.loyalty,
     required this.channelBonusPremiumDays,
     required this.channelBonusClaimedAt,
     required this.openingBonusPremiumDays,
@@ -2667,7 +2666,6 @@ class AppFirstBonusSummary {
   final int referralCount;
   final String referralCode;
   final int referralBonusDays;
-  final ClientLoyalty? loyalty;
   final int channelBonusPremiumDays;
   final String channelBonusClaimedAt;
   final int openingBonusPremiumDays;
@@ -7029,7 +7027,6 @@ class AppFirstRuntimeBootstrapper
           );
           final tier = _readMap(response['points_tier']);
           final wheel = _readMap(response['wheel']);
-          final loyalty = _readMap(response['loyalty']);
           final achievements = _readMap(response['achievements']);
           final rewardAccess = _readMap(response['reward_access']);
           final channelBonus = _readMap(response['channel_bonus']);
@@ -7073,7 +7070,6 @@ class AppFirstRuntimeBootstrapper
             referralCount: referralCount,
             referralCode: referralCode,
             referralBonusDays: referralBonusDays,
-            loyalty: loyalty.isEmpty ? null : ClientLoyalty.fromJson(loyalty),
             channelBonusPremiumDays:
                 _readInt(response['channel_bonus_premium_days']),
             channelBonusClaimedAt:
