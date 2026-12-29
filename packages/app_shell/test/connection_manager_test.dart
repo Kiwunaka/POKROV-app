@@ -443,12 +443,16 @@ class _CatalogFailureBootstrapper extends _StatsBootstrapper implements AppFirst
 
 class _PersistentCatalogBootstrapper extends _StatsBootstrapper
     implements AppFirstRoutingCatalogService, AppFirstSmartAccessService {
-  _PersistentCatalogBootstrapper(this.routingCatalog, {this.usingCache = false}) : super(bundle: true) {
+  _PersistentCatalogBootstrapper(this.routingCatalog, {this.recoveryUsesCache = false}) : super(bundle: true) {
     profileAccess = FreeProfileAccess.tryParse(access: {'access_state': 'paid_unlimited'});
     materialConfigPayload = '{"inbounds":[{"type":"tun","tag":"tun-in","auto_route":true,"strict_route":true}],"outbounds":[{"type":"socks","tag":"proxy","server":"127.0.0.1","server_port":1080},{"type":"direct","tag":"direct"}],"dns":{"servers":[{"type":"https","tag":"dns-remote","server":"1.1.1.1","detour":"proxy"},{"type":"local","tag":"dns-direct","detour":"direct"}],"final":"dns-remote"},"route":{"final":"proxy"}}';
   }
   final VerifiedRoutingCatalog routingCatalog;
-  final bool usingCache;
+  final bool recoveryUsesCache;
+  int catalogReads = 0;
+  int catalogDiscards = 0;
+  @override
+  Future<void> discardRoutingCatalog() async { catalogDiscards++; }
   Future<VerifiedSmartAccessControl> Function(String)? onControl;
   @override
   Future<VerifiedSmartAccessControl> fetchSmartAccessControl({
@@ -467,7 +471,10 @@ class _PersistentCatalogBootstrapper extends _StatsBootstrapper
   bool get smartAccessEnabled => false;
   @override
   Future<RoutingCatalogFetchResult?> fetchRoutingCatalog({required HostPlatform hostPlatform,
-    bool cacheOnly = false, Future<void>? cancelled}) async => RoutingCatalogFetchResult(catalog: routingCatalog, usingCache: usingCache);
+    bool cacheOnly = false, Future<void>? cancelled}) async {
+    catalogReads++;
+    return RoutingCatalogFetchResult(catalog: routingCatalog, usingCache: recoveryUsesCache && catalogReads > 1);
+  }
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -1397,6 +1404,7 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
     Future<String> Function(String, RuntimeSnapshot)? persistRestrictions,
   }) async {
     if (persistRestrictions != null) {
+      attemptedProfileDigest = await smartAccessProfileSha256(payload.configPayload);
       profileDigest = await persistRestrictions(payload.configPayload, value(phase));
     }
     return super.replaceManagedProfile(payload, operationIsCurrent: operationIsCurrent);
@@ -1866,7 +1874,7 @@ void main() {
       final cached = decision == 'cached';
       final withdrawn = decision == 'withdrawn';
       VerifiedSmartAccessControl? response;
-      final bootstrapper = _PersistentCatalogBootstrapper(catalog, usingCache: cached)..onControl = (digest) async {
+      final bootstrapper = _PersistentCatalogBootstrapper(catalog, recoveryUsesCache: cached)..onControl = (digest) async {
         requests.add(digest);
         if (decision == 'unavailable') throw const BootstrapFailure('offline');
         final now = DateTime.now().toUtc();
@@ -1887,32 +1895,58 @@ void main() {
       final runtime = _PersistentCatalogRuntime()
         ..phase = RuntimePhase.configStaged..stagedProfile = 'old-profile'..profileDigest = 'e' * 64
         ..retainedWorker = false..crashedCatalogDigest = catalog.payloadSha256..catalogWithdrawn = withdrawn;
+      final allowed = decision == 'current';
+      if (allowed) {
+        bootstrapper.candidates = [TransportCandidate(candidateRef: 'us:reality', profileRef: 'reality',
+          nodeCode: 'us', countryCode: 'US', protocol: 'vless', transport: 'tcp', protection: 'reality',
+          priority: 0, network: 'tcp', flow: '', minimumClientRelease: '1.2.0', minimumCoreRelease: null,
+          platforms: {HostPlatform.android}, requiredFeatures: const {})];
+      }
       final manager = _manager(runtime, bootstrapper);
       addTearDown(manager.dispose);
       manager.selectRouteMode(mode);
       await manager.connect();
       expect(manager.presentation.isVerified, isTrue);
+      expect(bootstrapper.catalogReads, withdrawn ? 1 : 2);
+      expect(bootstrapper.catalogDiscards, decision == 'catalog_disabled' ? 1 : 0);
       expect(requests, cached || withdrawn ? isEmpty : [runtime.attemptedProfileDigest]);
       if (!cached && !withdrawn && decision != 'unavailable') expect(response?.reason, decision);
-      final staged = runtime.stagedPayloads.single;
-      final config = jsonDecode(staged.configPayload) as Map;
-      expect((config['_meta'] as Map?)?['local_dpi'], isNull);
       expect(runtime.attemptedProfileDigest, isNot('e' * 64));
-      final allowed = decision == 'current';
-      for (final key in ['route', 'dns']) {
-        final rules = (config[key]['rules'] as List).cast<Map>();
-        for (final entry in hosts.entries) {
-          final index = rules.indexWhere((rule) => rule['pokrov_catalog_window']?['service_id'] == entry.key);
-          final deny = rules.indexWhere((rule) => rule['action'] == 'reject' &&
-              (rule['domain'] as List?)?.contains(entry.value) == true);
-          expect(deny, isNonNegative);
-          if (allowed && entry.key != 'bank') {
-            expect(index, inInclusiveRange(0, deny - 1));
-            expect(rules[index][key == 'route' ? 'outbound' : 'server'], config[key]['final']);
-          } else {
-            expect(index, -1);
+      void checkRoutes(ManagedProfilePayload staged) {
+        final config = jsonDecode(staged.configPayload) as Map;
+        expect((config['_meta'] as Map?)?['local_dpi'], isNull);
+        for (final key in ['route', 'dns']) {
+          final rules = (config[key]['rules'] as List).cast<Map>();
+          for (final entry in hosts.entries) {
+            final index = rules.indexWhere((rule) => rule['pokrov_catalog_window']?['service_id'] == entry.key);
+            final deny = rules.indexWhere((rule) => rule['action'] == 'reject' &&
+                (rule['domain'] as List?)?.contains(entry.value) == true);
+            expect(deny, isNonNegative);
+            if (allowed && entry.key != 'bank') {
+              expect(index, inInclusiveRange(0, deny - 1));
+              expect(rules[index][key == 'route' ? 'outbound' : 'server'], config[key]['final']);
+            } else {
+              expect(index, -1);
+            }
           }
         }
+      }
+      checkRoutes(runtime.stagedPayloads.single);
+      if (allowed) {
+        expect(manager.materialCandidate?.nodeCode, 'us');
+        runtime.activeWorker = runtime.profileDigest!;
+        final beforeHandoff = runtime.acknowledgements;
+        bootstrapper.candidates = [_candidates.first];
+        bootstrapper.materialConfigPayload = bootstrapper.materialConfigPayload!.replaceFirst('1080', '1081');
+        await manager.chooseCountry('DE');
+        expect(runtime.calls, isNot(contains('disconnect')));
+        expect(runtime.handoffCalls, 1);
+        expect(manager.presentation.isVerified, isTrue);
+        expect(manager.materialCandidate?.nodeCode, 'de');
+        expect(runtime.acknowledgements, beforeHandoff + 2);
+        expect(requests, [runtime.activeWorker, runtime.attemptedProfileDigest]);
+        expect(requests.first, isNot(requests.last));
+        checkRoutes(runtime.stagedPayloads.last);
       }
     });
   }
