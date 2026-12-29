@@ -61,6 +61,7 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
   String? rebootingNode;
   String accessNetworkAsn = '';
   String? materialConfigPayload;
+  List<Map<String, dynamic>> youtubeBoost = const [];
   FreeProfileAccess? profileAccess;
   final cancelledExactProfiles = <String>[];
   SmartConnectProfile? smartConnect;
@@ -141,6 +142,7 @@ class _Bootstrapper implements ManagedProfileBootstrapper, AppFirstNodePreferenc
         (selectedCandidateRef.isEmpty ? candidates.first.candidateRef : selectedCandidateRef));
     ManagedProfilePayload material(TransportCandidate candidate) => ManagedProfilePayload(
       accessNetworkAsn: accessNetworkAsn,
+      youtubeBoostOutbounds: youtubeBoost,
       freeProfileAccess: profileAccess,
       profileName: catalog ? candidate.candidateRef : '$nodeCode:profile_0',
       transportCatalog: catalog ? TransportCandidateCatalog(revision: 'test',
@@ -1861,7 +1863,9 @@ void main() {
         ...service, 'service_id': entry.key, 'display_name': entry.key, 'evidence_ids': [entry.key],
         'platforms': ['android'], 'classification': 'ordinary', 'provider_capability_refs': <String>[],
         'external_gateway_policy': 'forbidden',
-        'route_intents': [{'mode': smart ? 'smart_safe' : 'full',
+        'route_intents': [if (smart && entry.key != 'bank')
+            {'mode': 'full', 'action': 'vpn', 'local_dpi_control_host': entry.value},
+          {'mode': smart ? 'smart_safe' : 'full',
           'action': entry.key == 'bank' ? 'direct' : 'vpn',
           if (entry.key != 'bank') 'local_dpi_control_host': entry.value}],
         'domains': [{'name': entry.value, 'match': 'exact', 'role': 'web', 'shared': false, 'source_ids': ['fixture']}],
@@ -1897,6 +1901,12 @@ void main() {
         ..retainedWorker = false..crashedCatalogDigest = catalog.payloadSha256..catalogWithdrawn = withdrawn;
       final allowed = decision == 'current';
       if (allowed) {
+        bootstrapper.youtubeBoost = const [{'type': 'vless', 'server': 'boost.example.test', 'server_port': 443}];
+        final base = jsonDecode(bootstrapper.materialConfigPayload!) as Map;
+        base['outbounds'][0] = {'type': 'selector', 'tag': 'proxy', 'outbounds': ['exit'], 'default': 'exit'};
+        (base['outbounds'] as List).add({'type': 'vless', 'tag': 'exit', 'server': 'exit.example.test', 'server_port': 1080});
+        base['route']['rules'] = [{'port': 53, 'action': 'hijack-dns'}, {'action': 'sniff'}];
+        bootstrapper.materialConfigPayload = jsonEncode(base);
         bootstrapper.candidates = [TransportCandidate(candidateRef: 'us:reality', profileRef: 'reality',
           nodeCode: 'us', countryCode: 'US', protocol: 'vless', transport: 'tcp', protection: 'reality',
           priority: 0, network: 'tcp', flow: '', minimumClientRelease: '1.2.0', minimumCoreRelease: null,
@@ -1905,6 +1915,7 @@ void main() {
       final manager = _manager(runtime, bootstrapper);
       addTearDown(manager.dispose);
       manager.selectRouteMode(mode);
+      if (allowed) await manager.chooseCountry('US');
       await manager.connect();
       expect(manager.presentation.isVerified, isTrue);
       expect(bootstrapper.catalogReads, withdrawn ? 1 : 2);
@@ -1915,16 +1926,23 @@ void main() {
       void checkRoutes(ManagedProfilePayload staged) {
         final config = jsonDecode(staged.configPayload) as Map;
         expect((config['_meta'] as Map?)?['local_dpi'], isNull);
+        if (allowed) {
+          expect((config['outbounds'] as List).last['outbounds'], ['pokrov-youtube-boost', 'exit']);
+          expect(config['route']['final'], 'proxy');
+          expect(config['route']['rules'][1]['action'], 'sniff');
+        }
         for (final key in ['route', 'dns']) {
           final rules = (config[key]['rules'] as List).cast<Map>();
           for (final entry in hosts.entries) {
+            if (entry.key == 'bank' && staged.routeMode == RouteMode.fullTunnel) continue;
             final index = rules.indexWhere((rule) => rule['pokrov_catalog_window']?['service_id'] == entry.key);
             final deny = rules.indexWhere((rule) => rule['action'] == 'reject' &&
                 (rule['domain'] as List?)?.contains(entry.value) == true);
             expect(deny, isNonNegative);
             if (allowed && entry.key != 'bank') {
               expect(index, inInclusiveRange(0, deny - 1));
-              expect(rules[index][key == 'route' ? 'outbound' : 'server'], config[key]['final']);
+              expect(rules[index][key == 'route' ? 'outbound' : 'server'],
+                  key == 'route' && entry.key == 'youtube' ? 'pokrov-youtube' : config[key]['final']);
             } else {
               expect(index, -1);
             }
@@ -1934,17 +1952,36 @@ void main() {
       checkRoutes(runtime.stagedPayloads.single);
       if (allowed) {
         expect(manager.materialCandidate?.nodeCode, 'us');
+        if (smart) {
+          runtime.activeWorker = runtime.profileDigest!;
+          // The selected US route now needs its own material request.
+          final initial = TransportCandidate(candidateRef: 'us:grpc', profileRef: 'grpc',
+            nodeCode: 'us', countryCode: 'US', protocol: 'vless', transport: 'grpc', protection: 'tls',
+            priority: 0, network: 'tcp', flow: '', minimumClientRelease: '1.2.0', minimumCoreRelease: null,
+            platforms: {HostPlatform.android}, requiredFeatures: const {});
+          bootstrapper.candidates = [initial, ...bootstrapper.candidates];
+          bootstrapper.bundledCandidateRefs = {initial.candidateRef};
+          runtime.failedProbeCandidates.add(initial.candidateRef);
+          manager.stageRoute(RouteMode.fullTunnel);
+          expect(await manager.applyPendingSettings(), isTrue);
+          expect(runtime.stagedPayloads.last.routeMode, RouteMode.fullTunnel);
+          expect(manager.materialCandidate?.nodeCode, 'us');
+          expect(bootstrapper.requestedCountries.last, 'US');
+          expect(bootstrapper.resolutions.last.selected, 'us:reality');
+          bootstrapper.bundledCandidateRefs = null;
+          checkRoutes(runtime.stagedPayloads.last);
+        }
         runtime.activeWorker = runtime.profileDigest!;
         final beforeHandoff = runtime.acknowledgements;
         bootstrapper.candidates = [_candidates.first];
         bootstrapper.materialConfigPayload = bootstrapper.materialConfigPayload!.replaceFirst('1080', '1081');
         await manager.chooseCountry('DE');
         expect(runtime.calls, isNot(contains('disconnect')));
-        expect(runtime.handoffCalls, 1);
+        expect(runtime.handoffCalls, smart ? 2 : 1);
         expect(manager.presentation.isVerified, isTrue);
         expect(manager.materialCandidate?.nodeCode, 'de');
         expect(runtime.acknowledgements, beforeHandoff + 2);
-        expect(requests, [runtime.activeWorker, runtime.attemptedProfileDigest]);
+        expect(requests.skip(smart ? 1 : 0), [runtime.activeWorker, runtime.attemptedProfileDigest]);
         expect(requests.first, isNot(requests.last));
         checkRoutes(runtime.stagedPayloads.last);
       }
