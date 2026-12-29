@@ -443,11 +443,22 @@ class _CatalogFailureBootstrapper extends _StatsBootstrapper implements AppFirst
 
 class _PersistentCatalogBootstrapper extends _StatsBootstrapper
     implements AppFirstRoutingCatalogService, AppFirstSmartAccessService {
-  _PersistentCatalogBootstrapper(this.routingCatalog) : super(bundle: true) {
+  _PersistentCatalogBootstrapper(this.routingCatalog, {this.usingCache = false}) : super(bundle: true) {
     profileAccess = FreeProfileAccess.tryParse(access: {'access_state': 'paid_unlimited'});
     materialConfigPayload = '{"inbounds":[{"type":"tun","tag":"tun-in","auto_route":true,"strict_route":true}],"outbounds":[{"type":"socks","tag":"proxy","server":"127.0.0.1","server_port":1080},{"type":"direct","tag":"direct"}],"dns":{"servers":[{"type":"https","tag":"dns-remote","server":"1.1.1.1","detour":"proxy"},{"type":"local","tag":"dns-direct","detour":"direct"}],"final":"dns-remote"},"route":{"final":"proxy"}}';
   }
   final VerifiedRoutingCatalog routingCatalog;
+  final bool usingCache;
+  Future<VerifiedSmartAccessControl> Function(String)? onControl;
+  @override
+  Future<VerifiedSmartAccessControl> fetchSmartAccessControl({
+    required HostPlatform hostPlatform, required String profileDigest,
+    required bool Function() operationIsCurrent, required Duration remainingBudget,
+    required Future<void> cancelled,
+  }) async {
+    if (onControl == null) throw const BootstrapFailure('control unavailable');
+    return onControl!(profileDigest);
+  }
   @override
   bool get routingCatalogEnabled => true;
   @override
@@ -456,7 +467,7 @@ class _PersistentCatalogBootstrapper extends _StatsBootstrapper
   bool get smartAccessEnabled => false;
   @override
   Future<RoutingCatalogFetchResult?> fetchRoutingCatalog({required HostPlatform hostPlatform,
-    bool cacheOnly = false, Future<void>? cancelled}) async => RoutingCatalogFetchResult(catalog: routingCatalog, usingCache: false);
+    bool cacheOnly = false, Future<void>? cancelled}) async => RoutingCatalogFetchResult(catalog: routingCatalog, usingCache: usingCache);
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -1363,6 +1374,8 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
   bool workerStops = true;
   String? activeWorker;
   String? crashedCatalogDigest;
+  bool catalogWithdrawn = false;
+  String? attemptedProfileDigest;
   RuntimePhase stageNativePhase = RuntimePhase.configStaged;
   final acknowledgedDigests = <String>[];
   int get acknowledgements => acknowledgedDigests.length;
@@ -1374,6 +1387,7 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
     required Future<String> Function(String, RuntimeSnapshot) persistRestrictions,
     required bool Function() operationIsCurrent,
   }) async {
+    attemptedProfileDigest = await smartAccessProfileSha256(payload.configPayload);
     profileDigest = await persistRestrictions(payload.configPayload, value(stageNativePhase));
     return stageManagedProfile(payload);
   }
@@ -1391,11 +1405,12 @@ class _PersistentCatalogRuntime extends _Runtime implements RuntimeSmartAccessCo
   Future<String> readSmartAccessRestrictions() async {
     final entries = <Object>[
       if (acknowledgements == 0 || activeWorker != null) {
-        'catalog_sha256': crashedCatalogDigest ?? 'c' * 64, 'catalog_withdrawn': false,
+        'catalog_sha256': crashedCatalogDigest ?? 'c' * 64, 'catalog_withdrawn': catalogWithdrawn,
         'expires_at': _smartDnsTime(DateTime.now().toUtc().add(const Duration(hours: 1))),
         'generation': 'd' * 32, 'leases': <Object>[], 'live': retainedWorker || activeWorker != null,
         'pending': retainedWorker || activeWorker != null || crashedCatalogDigest != null,
-        'policy_action': 'none', 'profile_digest': activeWorker ?? 'e' * 64, 'scope_actions': <String, Object>{},
+        'policy_action': catalogWithdrawn ? 'terminate' : 'none',
+        'profile_digest': activeWorker ?? 'e' * 64, 'scope_actions': <String, Object>{},
       },
     ];
     return jsonEncode({'schema': 1,
@@ -1812,6 +1827,90 @@ void main() {
             (rule['domain'] as List?)?.contains('gemini.google.com') == true), isTrue);
           if (crashMode == RouteMode.allExceptRu) {
             expect(rules, contains(allOf(containsPair('domain_suffix', ['.ru']), containsPair(lane, direct))));
+          }
+        }
+      }
+    });
+  }
+  for (final (mode, decision) in [
+    for (final state in ['current', 'catalog_disabled', 'unavailable', 'cached', 'withdrawn'])
+      (RouteMode.fullTunnel, state),
+    (RouteMode.allExceptRu, 'current'),
+  ]) {
+    test('Android ${mode.name} checks fresh video catalog after worker crash ($decision)', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final originalStorage = FlutterSecureStoragePlatform.instance;
+      FlutterSecureStoragePlatform.instance = TestFlutterSecureStoragePlatform({});
+      addTearDown(() => FlutterSecureStoragePlatform.instance = originalStorage);
+      final fixture = await _smartDnsFixture(audience: 'production');
+      final payload = jsonDecode(jsonEncode(fixture.catalog.payload)) as Map<String, Object?>;
+      final service = (payload['services'] as List).single as Map<String, dynamic>;
+      final evidence = (payload['evidence'] as List).single as Map<String, dynamic>;
+      final smart = mode == RouteMode.allExceptRu;
+      final hosts = {'youtube': 'www.youtube.com', 'discord': 'discord.com', if (smart) 'bank': 'bank.example.test'};
+      payload['evidence'] = [for (final id in hosts.keys) {...evidence, 'service_id': id, 'evidence_id': id}];
+      payload['services'] = [for (final entry in hosts.entries) {
+        ...service, 'service_id': entry.key, 'display_name': entry.key, 'evidence_ids': [entry.key],
+        'platforms': ['android'], 'classification': 'ordinary', 'provider_capability_refs': <String>[],
+        'external_gateway_policy': 'forbidden',
+        'route_intents': [{'mode': smart ? 'smart_safe' : 'full',
+          'action': entry.key == 'bank' ? 'direct' : 'vpn',
+          if (entry.key != 'bank') 'local_dpi_control_host': entry.value}],
+        'domains': [{'name': entry.value, 'match': 'exact', 'role': 'web', 'shared': false, 'source_ids': ['fixture']}],
+      }];
+      final catalog = await RoutingCatalogVerifier(publicKeysById: {
+        'fixture': base64Encode((await fixture.key.extractPublicKey()).bytes)}, audience: 'production').verify(
+        await _signedSmartDns(payload, 'pokrov-routing-catalog-v1', fixture.key), now: DateTime.now().toUtc(),
+        minimumRevision: 0, minimumSecurityRevision: 1, currentPayloadSha256: null);
+      final requests = <String>[];
+      final cached = decision == 'cached';
+      final withdrawn = decision == 'withdrawn';
+      VerifiedSmartAccessControl? response;
+      final bootstrapper = _PersistentCatalogBootstrapper(catalog, usingCache: cached)..onControl = (digest) async {
+        requests.add(digest);
+        if (decision == 'unavailable') throw const BootstrapFailure('offline');
+        final now = DateTime.now().toUtc();
+        final nonce = 'b' * 32;
+        final request = {'schema_version': 'pokrov-smart-access-control-request-v1',
+          'request_nonce': nonce, 'profile_digest': digest, 'platform': 'android'};
+        final verified = await fixture.verifier.verifyControl(await _signedSmartDns({
+          ...request, 'schema_version': 'pokrov-smart-access-control-v1', 'audience': 'production',
+          'device_binding': await smartAccessProfileSha256(
+              'pokrov-smart-access-device-v1\u0000$nonce\u0000account\u0000install'),
+          'action': decision == 'current' ? 'none' : 'terminate', 'reason': decision,
+          'issued_at': _smartDnsTime(now), 'expires_at': _smartDnsTime(now.add(const Duration(seconds: 60))),
+        }, 'pokrov-smart-access-control-v1', fixture.key),
+          request: request, accountId: 'account', installId: 'install', now: now);
+        response = verified;
+        return verified;
+      };
+      final runtime = _PersistentCatalogRuntime()
+        ..phase = RuntimePhase.configStaged..stagedProfile = 'old-profile'..profileDigest = 'e' * 64
+        ..retainedWorker = false..crashedCatalogDigest = catalog.payloadSha256..catalogWithdrawn = withdrawn;
+      final manager = _manager(runtime, bootstrapper);
+      addTearDown(manager.dispose);
+      manager.selectRouteMode(mode);
+      await manager.connect();
+      expect(manager.presentation.isVerified, isTrue);
+      expect(requests, cached || withdrawn ? isEmpty : [runtime.attemptedProfileDigest]);
+      if (!cached && !withdrawn && decision != 'unavailable') expect(response?.reason, decision);
+      final staged = runtime.stagedPayloads.single;
+      final config = jsonDecode(staged.configPayload) as Map;
+      expect((config['_meta'] as Map?)?['local_dpi'], isNull);
+      expect(runtime.attemptedProfileDigest, isNot('e' * 64));
+      final allowed = decision == 'current';
+      for (final key in ['route', 'dns']) {
+        final rules = (config[key]['rules'] as List).cast<Map>();
+        for (final entry in hosts.entries) {
+          final index = rules.indexWhere((rule) => rule['pokrov_catalog_window']?['service_id'] == entry.key);
+          final deny = rules.indexWhere((rule) => rule['action'] == 'reject' &&
+              (rule['domain'] as List?)?.contains(entry.value) == true);
+          expect(deny, isNonNegative);
+          if (allowed && entry.key != 'bank') {
+            expect(index, inInclusiveRange(0, deny - 1));
+            expect(rules[index][key == 'route' ? 'outbound' : 'server'], config[key]['final']);
+          } else {
+            expect(index, -1);
           }
         }
       }
