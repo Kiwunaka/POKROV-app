@@ -278,7 +278,7 @@ class _PreviewState extends State<_Preview> {
           SettingsEntry(group: 'Подключение', title: 'Что идёт через POKROV', hint: 'Режим, приложения, сервисы', icon: Icons.alt_route_rounded, keywords: 'маршрут', onTap: _openRules),
           SettingsEntry(group: 'Подключение', title: 'Страна', hint: 'Авто или конкретная страна', icon: Icons.public_rounded, onTap: _openLocations),
           SettingsEntry(group: 'Подключение', title: 'WARP', hint: 'Запасной путь, если сайты не открываются', icon: Icons.cloud_outlined, toggled: _warp, onTap: () => setState(() => _warp = !_warp)),
-          SettingsEntry(group: 'Подключение', title: 'Обход блокировок', hint: 'YouTube и похожее сначала напрямую', icon: Icons.turn_right_rounded, value: _bypass ? 'Включён' : 'Выключен', onTap: () => setState(() => _bypass = !_bypass)),
+          SettingsEntry(group: 'Подключение', title: 'Обход блокировок', hint: 'Поддерживаемые сервисы сначала напрямую, при сбое через VPN', icon: Icons.turn_right_rounded, value: _bypass ? 'Включён' : 'Выключен', onTap: () => setState(() => _bypass = !_bypass)),
           SettingsEntry(group: 'Приложение', title: 'Виджеты на главной', hint: 'Что показывать на экране «Защита»', icon: Icons.dashboard_customize_outlined, onTap: _openTiles),
           SettingsEntry(group: 'Приложение', title: 'Тема', hint: 'Светлая, тёмная, праздники', icon: Icons.palette_outlined, onTap: _openLook),
           SettingsEntry(group: pokrovExpertGroup, title: 'DNS', hint: 'Защищённый DNS, SmartDNS', icon: Icons.dns_outlined, keywords: 'doh adguard', onTap: _openRules),

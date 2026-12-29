@@ -3954,6 +3954,12 @@ void main() {
     expect(find.byKey(const ValueKey('rules-advanced-open')), findsNothing);
     expect(find.text('Доступно с Android 10.'), findsOneWidget);
     expect(find.textContaining('При прямом подключении сервис видит твой обычный IP-адрес'), findsOneWidget);
+    expect(find.textContaining('Для YouTube в VPN приоритет у сервера «Германия Буст».'), findsOneWidget);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
     expect((tester.widget(toggle) as dynamic).value, isFalse);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
@@ -4210,7 +4216,8 @@ void main() {
         await tester.pumpAndSettle();
         await _saveSettings(tester);
         await tester.pumpAndSettle();
-        expect(find.textContaining('Если YouTube или Discord не откроются напрямую'), findsOneWidget);
+        expect(find.textContaining('Если Discord не откроется напрямую'), findsOneWidget);
+        expect(find.textContaining('Если он недоступен, используем выбранный сервер.'), findsOneWidget);
         expect(find.byKey(const ValueKey('rules-local-dpi')), findsOneWidget);
       }
       await tester.pumpWidget(const SizedBox.shrink());

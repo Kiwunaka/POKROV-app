@@ -25,12 +25,14 @@ class _LocalDpiCard extends StatelessWidget {
           'Доступно в режимах «Всё через POKROV», «Россия напрямую» и «Только выбранные сервисы».'
         else
           'При прямом подключении сервис видит твой обычный IP-адрес.',
+        'Для YouTube в VPN приоритет у сервера «Германия Буст». '
+            'Если он недоступен, используем выбранный сервер.',
       ],
       child: !supportedMode || (!runtimeReady && !preferences.localDpiEnabled) ? null : _RoutingToggleRow(
         key: const ValueKey('rules-local-dpi'),
         title: 'Сначала пробовать напрямую',
         subtitle: routeMode == RouteMode.fullTunnel
-            ? 'Если YouTube или Discord не откроются напрямую, POKROV подключит их через VPN.'
+            ? 'Если Discord не откроется напрямую, POKROV подключит его через VPN.'
             : routeMode == RouteMode.allExceptRu
             ? 'Если поддерживаемый сервис не откроется, POKROV подключит его через VPN.'
             : 'Только для выбранных сервисов с поддержкой обхода. При сбое они пойдут через VPN.',

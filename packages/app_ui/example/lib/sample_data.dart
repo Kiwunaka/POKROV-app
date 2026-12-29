@@ -31,7 +31,7 @@ abstract final class PokrovSampleData {
   static const tileOptions = <HomeTileOption>[
     HomeTileOption(id: 'country', title: 'Страна', hint: 'Авто или конкретная страна', icon: Icons.public_rounded),
     HomeTileOption(id: 'route', title: 'Маршрут', hint: 'Что идёт через POKROV', icon: Icons.alt_route_rounded),
-    HomeTileOption(id: 'bypass', title: 'Обход блокировок', hint: 'YouTube сначала напрямую', icon: Icons.turn_right_rounded),
+    HomeTileOption(id: 'bypass', title: 'Обход блокировок', hint: 'Сначала напрямую, при сбое через VPN', icon: Icons.turn_right_rounded),
     HomeTileOption(id: 'warp', title: 'WARP', hint: 'Если сайты не открываются', icon: Icons.cloud_outlined),
     HomeTileOption(id: 'access', title: 'Доступ', hint: 'Сколько осталось', icon: Icons.vpn_key_outlined),
     HomeTileOption(id: 'help', title: 'Помощь', hint: 'ИИ и человек', icon: Icons.help_outline_rounded),
