@@ -857,17 +857,19 @@ ManagedProfilePayload applyManagedTunnelDns(ManagedProfilePayload payload, {
     'tls': {'enabled': true, 'server_name': doh.host},
   };
   final servers = _routingListOfMaps(dns['servers']);
-  // Filtered AWG has a peer-bound resolver inside the tunnel. Keep it as
-  // the DNS target, including direct queries protected by Windows.
-  final boundTags = {
-    for (final endpoint in endpoints)
-      if (endpoint['type'] == 'awg' && endpoint['tag'] == vpn)
-        _routingText(_routingMap(endpoint['domain_resolver'])['server']),
-  }..remove('');
-  final awg = doh == null ? servers.where((server) =>
-      boundTags.contains(server['tag']) && server['detour'] == vpn &&
-      InternetAddress.tryParse(_routingText(server['server'] ?? server['address'])) != null &&
-      const {null, 'legacy', 'udp', 'tcp'}.contains(server['type'])).firstOrNull : null;
+  // Android retains the tunnel's own filtered AWG resolver. Windows has
+  // always mapped the bound resolver tag to its protected system DNS. It
+  // must remain TLS/HTTPS for LLMNR protection and recovery validation.
+  if (!windows) {
+    for (final endpoint in endpoints) {
+      if (endpoint['type'] != 'awg' || endpoint['tag'] != vpn) continue;
+      final bound = _routingText(_routingMap(endpoint['domain_resolver'])['server']);
+      if (bound.isNotEmpty && servers.any((server) =>
+          server['tag'] == bound && server['detour'] == vpn &&
+          InternetAddress.tryParse(_routingText(server['server'] ?? server['address'])) != null &&
+          const {null, 'legacy', 'udp', 'tcp'}.contains(server['type']))) return payload;
+    }
+  }
   Map<String, dynamic> rewrite(Map<String, dynamic> server) {
     final tag = _routingText(server['tag']);
     if (const {'hosts', 'fakeip'}.contains(server['type']) ||
@@ -877,9 +879,9 @@ ManagedProfilePayload applyManagedTunnelDns(ManagedProfilePayload payload, {
       // Android uses the physical network to bootstrap tunnel peers and
       // for explicit direct rules. Preserve those lanes and their tags.
       if (server['detour'] != vpn || server['type'] == 'local' ||
-          server['address'] == 'local' || awg != null) return server;
+          server['address'] == 'local') return server;
     }
-    return awg == null ? resolver(tag) : {...awg, 'tag': tag};
+    return resolver(tag);
   }
   dns['servers'] = [
     if (windows && needsBootstrap) pokrov(bootstrap),

@@ -10,7 +10,7 @@ as the final exit, automatic DNS uses Quad9 directly inside WARP.
 
 The Android resolver for tunnel peers and explicit direct routes stays on the
 underlying network. Windows requires numeric tunnel peers and keeps system
-lookups in the tunnel. A filtered AWG peer, whitelist transport or signed
+lookups in the tunnel, including AWG. A filtered Android AWG peer, whitelist transport or signed
 Smart Access grant retains its own resolver. Manual Quad9 uses its numeric
 address and verified TLS name independently of the POKROV resolver.
 

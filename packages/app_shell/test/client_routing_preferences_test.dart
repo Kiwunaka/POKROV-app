@@ -197,18 +197,31 @@ void main() {
       }
     }, skip: !ownedDnsConfigured);
 
-    test('${platform.name} retains the filtered AWG peer DNS', () {
+    test('${platform.name} keeps AWG bound to the platform resolver', () {
       final p = _profile();
       final raw = jsonDecode(p.configPayload);
       raw['outbounds'].removeLast();
       raw['endpoints'] = [{'type': 'awg', 'tag': 'proxy',
         'domain_resolver': {'server': 'dns-remote', 'strategy': 'ipv4_only'}}];
       raw['dns']['servers'][0]['address'] = '10.70.0.1';
-      final dns = dnsFor(p.copyWith(configPayload: jsonEncode(raw)));
+      final config = jsonDecode(applyPokrovRoutingPreferences(
+          p.copyWith(configPayload: jsonEncode(raw)), const PokrovRoutingPreferences.defaults(),
+          hostPlatform: platform, coreVersion: '1.2.29').configPayload);
+      final dns = config['dns'] as Map;
+      final bound = config['endpoints'][0]['domain_resolver']['server'];
+      final peer = (dns['servers'] as List).singleWhere((s) => s['tag'] == bound);
       final answer = selected(dns);
-      expect(answer['server'], '10.70.0.1');
       expect(answer['detour'], 'proxy');
-      expect(answer.containsKey('pokrov_quad9_fallback'), isFalse);
+      expect(peer, {...answer, 'tag': bound});
+      if (platform == HostPlatform.windows) {
+        expect(dns['final'], 'pokrov-owned-dns');
+        expect(answer['type'], 'tls');
+        expect(answer['server_port'], 853);
+        expect(answer['pokrov_quad9_fallback'], isTrue);
+      } else {
+        expect(answer['server'], '10.70.0.1');
+        expect(answer.containsKey('pokrov_quad9_fallback'), isFalse);
+      }
     }, skip: !ownedDnsConfigured);
   }
 
