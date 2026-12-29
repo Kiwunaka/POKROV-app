@@ -33,10 +33,14 @@ class NativeSmartAccessRestriction {
   bool get restricted => blocksProfile || scopeActions.isNotEmpty;
   bool affectsCatalog(String? digest) => digest != null && (catalogWithdrawn || recoveryRequired) &&
       (catalogSha256.isEmpty || catalogSha256 == digest);
+  bool interruptedCatalog(String digest) => recoveryRequired && catalogSha256 == digest &&
+      digest.isNotEmpty && expiresAt != null && policyAction == 'none' && !catalogWithdrawn && scopeActions.isEmpty;
   Map<String, Object?> toStored() => {'profile_digest': profileDigest, 'catalog_sha256': catalogSha256,
     'policy_action': policyAction, 'catalog_withdrawn': catalogWithdrawn, 'recovery_required': recoveryRequired,
     'expires_at': expiresAt?.toUtc().toIso8601String(), 'scope_actions': scopeActions};
 }
+
+typedef AndroidVpnCatalogCheck = ({RoutingCatalogFetchResult fresh, VerifiedSmartAccessControl control});
 
 class RetainedSmartAccessNativeJournal {
   const RetainedSmartAccessNativeJournal(this.snapshotSha256, this.restrictions,
@@ -372,15 +376,34 @@ class SmartAccessRuntimeStore {
   }
 
   Future<void> _guardNativeStage(SmartAccessRuntimeLeases binding, DateTime now,
-      {SmartAccessLeaseIdentity? renewal}) async {
+      {SmartAccessLeaseIdentity? renewal, AndroidVpnCatalogCheck? androidVpnCheck}) async {
     final restrictions = await _readNative(now);
     await _writeNative(restrictions, now);
+    // A one-stage proof never erases a journal entry or authorizes a renewal.
+    // All profile, service and lease revocations below still apply.
+    if (androidVpnCheck != null) {
+      final catalog = androidVpnCheck.fresh.catalog;
+      final control = androidVpnCheck.control;
+      final identity = binding.catalogIdentity;
+      if (platform != 'android' || renewal != null || binding.leases.isNotEmpty ||
+          identity == null || identity.platform != platform || identity.audience != audience ||
+          !const {'full', 'smartSafe'}.contains(identity.mode) ||
+          identity.services.values.any((service) => service.capabilities.isNotEmpty) ||
+          androidVpnCheck.fresh.usingCache || catalog.payloadSha256 != binding.catalogSha256 ||
+          catalog.issuedAt != binding.catalogIssuedAt || catalog.expiresAt != binding.catalogExpiresAt ||
+          now.isBefore(catalog.issuedAt) || !now.isBefore(catalog.expiresAt) ||
+          control.profileDigest != binding.profileDigest || control.action != 'none' ||
+          control.reason != 'current' || !now.isBefore(control.expiresAt)) {
+        throw const RoutingCatalogFailure('smart_access_native_recovery_required');
+      }
+    }
     for (final record in restrictions) {
       final sameProfile = record.profileDigest == binding.profileDigest;
       final leases = renewal == null ? binding.leases : [renewal];
       final scopeBlocked = sameProfile && leases.any((lease) =>
         record.scopeActions.containsKey(lease.lease['runtime_scope_sha256']));
       if ((sameProfile && record.blocksProfile) || scopeBlocked || record.affectsCatalog(binding.catalogSha256)) {
+        if (androidVpnCheck != null && record.interruptedCatalog(androidVpnCheck.fresh.catalog.payloadSha256)) continue;
         if (record.recoveryRequired && record.catalogSha256.isEmpty && record.expiresAt == null &&
             record.policyAction == 'none' && !record.catalogWithdrawn && record.scopeActions.isEmpty) {
           throw const RoutingCatalogFailure('smart_access_native_unscoped_recovery_required');
@@ -421,10 +444,11 @@ class SmartAccessRuntimeStore {
 
   Future<void> prepareStage(SmartAccessRuntimeLeases binding, {required String? activeDigest,
     required String? stagedDigest,
+    AndroidVpnCatalogCheck? androidVpnCheck,
     required bool Function() isCurrent}) => _serialize(() async {
     if (!isCurrent()) return;
     final now = _now().toUtc();
-    await _guardNativeStage(binding, now);
+    await _guardNativeStage(binding, now, androidVpnCheck: androidVpnCheck);
     final entries = await _read(now);
     if (!isCurrent()) return;
     if (binding.catalogSha256 != null && entries.any((entry) => entry.catalogWithdrawn &&

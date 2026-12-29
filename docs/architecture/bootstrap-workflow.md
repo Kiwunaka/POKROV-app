@@ -33,6 +33,8 @@ Use the runtime's owned egress check for the selected route before reporting a u
 
 Full mode uses the chosen VPN exit by default. With local access enabled, Discord can use the device's ordinary IP after the platform verifies the signed service rule and the local connection. If local access fails, Discord uses the VPN. On Windows, Full and Russia Direct send downloads from known Steam content servers directly.
 
+After an interrupted Android catalog check, Full and Russia Direct may restore VPN rules for the current connection only. A matching fresh signed catalog and a signed control response for the exact prepared profile are both required. The original expiry, deny rules and revocations stay in force. Direct exceptions from the catalog, local access and gateway grants cannot be restored by this check. Protection history shows the number of interrupted checks and the outcome.
+
 YouTube traffic within the VPN uses BOOST first, including on a manual US connection. The managed response supplies a separate, revision-bound `youtube_boost_material` when the device advertises `pokrov_youtube_boost_v1`. Its VLESS hops are isolated from the general candidate list. If the grant is missing or the path fails, YouTube uses the selected route. Explicit app exclusions and access restrictions still apply. The local bypass toggle no longer applies to YouTube.
 
 ## Update handoff

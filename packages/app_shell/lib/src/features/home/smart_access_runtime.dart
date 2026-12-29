@@ -231,8 +231,49 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
     throw const RoutingCatalogFailure('smart_access_recovery_changed');
   }
 
+  Future<AndroidVpnCatalogCheck?> _checkInterruptedAndroidCatalog(CatalogDomainPolicy policy, String digest,
+      int generation, bool Function() current, Duration budget) async {
+    final service = _bootstrapper;
+    if (service is! AppFirstRoutingCatalogService || service is! AppFirstSmartAccessService ||
+        !current() || budget <= Duration.zero) return null;
+    final elapsed = Stopwatch()..start();
+    final finished = Completer<void>();
+    final cancelled = Future.any([finished.future, _connectionCoordinator.whenOperationChanges(generation)]);
+    try {
+      final fresh = await (service as AppFirstRoutingCatalogService).fetchRoutingCatalog(
+        hostPlatform: HostPlatform.android, cancelled: cancelled).timeout(budget);
+      if (!current() || fresh == null || fresh.usingCache || fresh.catalog.payloadSha256 != policy.payloadSha256 ||
+          elapsed.elapsed >= budget) return null;
+      final remaining = budget - elapsed.elapsed;
+      final control = await (service as AppFirstSmartAccessService).fetchSmartAccessControl(
+        hostPlatform: HostPlatform.android, profileDigest: digest, operationIsCurrent: current,
+        remainingBudget: remaining, cancelled: cancelled).timeout(remaining);
+      if (!current() || control.profileDigest != digest || !DateTime.now().toUtc().isBefore(control.expiresAt)) return null;
+      if (control.reason == 'catalog_disabled') {
+        await (service as AppFirstRoutingCatalogService).discardRoutingCatalog().timeout(budget - elapsed.elapsed);
+      }
+      if (control.action != 'none' || control.reason != 'current') return null;
+      return (fresh: fresh, control: control);
+    } on BootstrapFailure catch (error) {
+      if (error.sessionRejected || error.statusCode == HttpStatus.unauthorized || error.statusCode == HttpStatus.forbidden) rethrow;
+      return null;
+    } on RoutingCatalogFailure catch (error) {
+      if (const {'catalog_session_changed', 'catalog_fetch_superseded', 'smart_access_fetch_superseded'}.contains(error.code)) {
+        throw const ConnectionOperationSuperseded();
+      }
+      return null;
+    } on ConnectionOperationSuperseded {
+      rethrow;
+    } on Object {
+      return null;
+    } finally {
+      finished.complete();
+    }
+  }
+
   Future<RuntimeSnapshot> _stageManagedProfileWithLeaseBinding(ManagedProfilePayload payload, {bool replaceProtected = false}) async {
     final generation = _connectionCoordinator.operationGeneration;
+    final profileRevision = _managedProfileRevision;
     final elapsed = Stopwatch()..start();
     bool current() => !_disposed && _connectionCoordinator.ownsOperation(generation) &&
         elapsed.elapsed < _actionTimeout;
@@ -270,47 +311,123 @@ extension _SmartAccessRuntimeOperations on ConnectionManager {
     if (grants.isNotEmpty || catalog != null) {
       if (engine is! RuntimeSmartAccessControl) throw const RoutingCatalogFailure('smart_access_stage_unsupported');
       var reconciledNativeRestrictions = false;
+      var retained = const <NativeSmartAccessRestriction>[];
+      var retryVpnOnly = false;
+      bool recoveryCurrent() => current() && profileRevision == _managedProfileRevision &&
+          !_accessDenialPending && !_cachedProfileFallbackGate.authorizationDenied;
       Future<String> persistRestrictions(String identityInput, RuntimeSnapshot native) async {
           if (qa != null && (native.coreModuleSha256 != qa.permit.payload['core_module_sha256'] ||
               native.coreVersion != qa.permit.payload['core_version'])) {
             throw const RoutingCatalogFailure('smart_access_qa_core_changed');
           }
-          await _recoverNativeSmartAccessRestrictions(native, forStage: true, current: current,
-            replaceProtected: replaceProtected,
-            waitFor: <T>(Future<T> operation) => operation.timeout(_actionTimeout - elapsed.elapsed));
+          if (!retryVpnOnly) {
+            retained = await _recoverNativeSmartAccessRestrictions(native, forStage: true, current: current,
+              replaceProtected: replaceProtected,
+              waitFor: <T>(Future<T> operation) => operation.timeout(_actionTimeout - elapsed.elapsed));
+          }
           if (!current()) throw const ConnectionOperationSuperseded();
           reconciledNativeRestrictions = true;
           final digest = await smartAccessProfileSha256(identityInput);
+          AndroidVpnCatalogCheck? check;
+          if (retryVpnOnly) {
+            final ownsRuntime = replaceProtected
+                ? native.phase == RuntimePhase.running && native.effectiveProfileDigest != null &&
+                    native.effectiveProfileDigest == _runtimeSnapshot?.effectiveProfileDigest
+                : native.phase != RuntimePhase.running && native.protectionRetained != true;
+            if (!recoveryCurrent() || !ownsRuntime || native.connectionPending) throw const ConnectionOperationSuperseded();
+            final policy = catalog!;
+            check = await _checkInterruptedAndroidCatalog(policy, digest, generation, recoveryCurrent,
+              (_actionTimeout - elapsed.elapsed) ~/ 2);
+            // During a protected handoff the old worker can receive a new
+            // restriction while the signed recheck is in flight.
+            if (replaceProtected && check != null) {
+              await _recoverNativeSmartAccessRestrictions(native, forStage: true, current: recoveryCurrent,
+                replaceProtected: true,
+                waitFor: <T>(Future<T> operation) => operation.timeout(_actionTimeout - elapsed.elapsed));
+            }
+            if (!recoveryCurrent()) throw const ConnectionOperationSuperseded();
+            final now = DateTime.now().toUtc();
+            if (check == null || _connectionCoordinator.isCatalogRevoked(policy.payloadSha256, now) ||
+                _connectionCoordinator.isCatalogServiceRevoked(policy.payloadSha256, identity!.services.keys, now)) {
+              throw const RoutingCatalogFailure('smart_access_native_recovery_required');
+            }
+          }
           await _smartAccessRuntimeStore.prepareStage(
             SmartAccessRuntimeLeases(digest, grants.map(SmartAccessLeaseIdentity.fromGrant),
               catalogIssuedAt: catalog?.issuedAt, catalogExpiresAt: catalog?.expiresAt,
               catalogSha256: catalog?.payloadSha256, catalogIdentity: identity),
             activeDigest: native.effectiveProfileDigest, stagedDigest: native.stagedProfileDigest,
-            isCurrent: current);
+            androidVpnCheck: check, isCurrent: retryVpnOnly ? recoveryCurrent : current);
+          if (check != null && (!recoveryCurrent() || !DateTime.now().toUtc().isBefore(check.control.expiresAt))) {
+            throw const ConnectionOperationSuperseded();
+          }
           return digest;
       }
       try {
         staged = await stage(payload, persistRestrictions: persistRestrictions);
       } on RoutingCatalogFailure catch (error) {
-        final canStageWithoutCatalog = payload.routeMode == RouteMode.fullTunnel ||
-            (payload.routeMode == RouteMode.allExceptRu && !replaceProtected && reconciledNativeRestrictions);
+        final canRecover = payload.routeMode == RouteMode.fullTunnel ||
+            (payload.routeMode == RouteMode.allExceptRu && reconciledNativeRestrictions);
         if (error.code != 'smart_access_native_recovery_required' ||
-            _appContext.hostPlatform != HostPlatform.android || !canStageWithoutCatalog ||
+            _appContext.hostPlatform != HostPlatform.android || !canRecover ||
             grants.isNotEmpty || qa != null || _accessDenialPending ||
             _cachedProfileFallbackGate.authorizationDenied || !current()) rethrow;
-        // Preserve the catalogue's deny rules while the crashed worker's
-        // previous service admissions remain unconfirmed.
+        // A killed worker can leave an acknowledged pending receipt through an
+        // APK update. Only revalidate ordinary VPN windows, never Direct, local
+        // DPI or a gateway. Every deny rule stays in its original position.
         final config = jsonDecode(payload.configPayload) as Map<String, dynamic>;
         (config['_meta'] as Map?)?.remove('local_dpi');
-        for (final key in ['route', 'dns']) {
-          final section = config[key] as Map<String, dynamic>;
-          final rules = section['rules'] as List;
-          section['rules'] = rules.where((rule) => !(rule as Map).containsKey('pokrov_catalog_window')).toList();
+        ManagedProfilePayload restrictTo(Set<String> vpnServices) {
+          for (final key in ['route', 'dns']) {
+            final section = config[key] as Map<String, dynamic>;
+            final rules = (section['rules'] as List).cast<Map>();
+            section['rules'] = rules.where((rule) {
+              if (!rule.containsKey('pokrov_catalog_window')) return true;
+              final window = rule['pokrov_catalog_window'] as Map;
+              return !window.containsKey('lease_id') && vpnServices.contains(window['service_id']);
+            }).toList();
+          }
+          return payload.copyWith(configPayload: jsonEncode(config));
         }
-        staged = await stage(payload.copyWith(configPayload: jsonEncode(config)));
-        catalog = null;
-        identity = null;
-        _preparedCatalogPolicies[payload] = null;
+        final policy = catalog;
+        final affected = retained.where((record) => record.affectsCatalog(policy?.payloadSha256));
+        final pending = affected.where((record) => record.recoveryRequired).length;
+        RuntimeSnapshot? recovered;
+        if (policy != null && policy.vpnAvailable && policy.smartAccessProfile == null &&
+            reconciledNativeRestrictions && recoveryCurrent() && pending > 0 &&
+            affected.every((record) => record.interruptedCatalog(policy.payloadSha256))) {
+          final vpnServices = {for (final rule in policy.rules)
+            if (rule.action == CatalogRouteAction.vpn && rule.gatewayLeases.isEmpty) rule.serviceId};
+          if (vpnServices.isNotEmpty) {
+            identity = await catalogRuntimeIdentity(policy, retainedServices: vpnServices);
+            retryVpnOnly = true;
+            try {
+              recovered = await stage(restrictTo(vpnServices), persistRestrictions: persistRestrictions);
+            } on RoutingCatalogFailure catch (failure) {
+              if (failure.code != 'smart_access_native_recovery_required') rethrow;
+            }
+          }
+        }
+        if (!recoveryCurrent()) throw const ConnectionOperationSuperseded();
+        if (pending > 0) {
+          final title = recovered == null ? 'Часть сервисов недоступна' : 'Правила VPN подтверждены';
+          final detail = 'Прерванных проверок при перезапуске — $pending.'
+              '${recovered == null ? ' Подключись ещё раз.' : ''}';
+          final previous = _clientExperience.protectionEvents.take(6).where((event) => event.kind == 'catalog_recovery').firstOrNull;
+          if (previous?.title != title || previous?.detail != detail) {
+            _recordProtectionEvent(kind: 'catalog_recovery', title: title, detail: detail,
+              tone: recovered == null ? PokrovProtectionEventTone.warning : PokrovProtectionEventTone.neutral);
+          }
+        }
+        if (recovered != null) {
+          staged = recovered;
+        } else {
+          if (replaceProtected && payload.routeMode == RouteMode.allExceptRu) rethrow;
+          staged = await stage(restrictTo(const {}));
+          catalog = null;
+          identity = null;
+          _preparedCatalogPolicies[payload] = null;
+        }
       }
     } else {
       staged = await stage(payload);

@@ -444,11 +444,12 @@ Future<String> _runtimeRuleDigest(String serviceId, CatalogDomain domain, Catalo
     ]));
 
 Future<CatalogRuntimeIdentity> catalogRuntimeIdentity(CatalogDomainPolicy policy,
-    {Set<String> localDpiServiceIds = const {}}) async {
+    {Set<String> localDpiServiceIds = const {}, Set<String>? retainedServices}) async {
   final rules = <String, Set<String>>{};
   final capabilities = <String, Set<String>>{};
   for (final rule in policy.rules) {
-    if (rule.action == CatalogRouteAction.block) continue;
+    if (rule.action == CatalogRouteAction.block ||
+        (retainedServices != null && !retainedServices.contains(rule.serviceId))) continue;
     (rules[rule.serviceId] ??= {}).add(await _runtimeRuleDigest(rule.serviceId, rule.domain, rule.authorityAction,
       localDpiServiceIds.contains(rule.serviceId) ? policy.localDpiControlHosts[rule.serviceId] : null));
     for (final grant in rule.gatewayLeases) {
