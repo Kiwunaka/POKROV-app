@@ -484,13 +484,16 @@ bool RetireVideoPaths(IJsonObject* config, bool* retired) {
   const auto route = Object(config, L"route");
   const auto paths = Strings(Array(group.Get(), L"outbounds").Get());
   if (!route || String(route.Get(), L"final") == "pokrov-youtube" || !paths || paths->size() < 2) return false;
-  const auto primary = Tagged(rows, paths->front());
+  const bool boost = paths->front() == "pokrov-youtube-boost";
+  if (boost && paths->size() != 2) return false;
+  const auto& base_tag = boost ? paths->back() : paths->front();
+  const auto primary = Tagged(rows, base_tag);
   if (!primary || !ProtectedPeer(primary.Get())) return false;
   std::set<std::string> obsolete;
   for (size_t i = 1; i < paths->size(); ++i) {
-    const auto key = "pokrov-youtube-path-" + std::to_string(i);
+    const auto key = boost ? "pokrov-youtube-boost" : "pokrov-youtube-path-" + std::to_string(i);
     const auto path = Tagged(rows, key);
-    if ((*paths)[i] != key || !path || String(path.Get(), L"type") != "vless" || !ProtectedPeer(path.Get())) return false;
+    if ((*paths)[boost ? 0 : i] != key || !path || String(path.Get(), L"type") != "vless" || !ProtectedPeer(path.Get())) return false;
     obsolete.insert(key);
     if (HasField(path.Get(), L"detour")) {
       const auto hop = String(path.Get(), L"detour");
@@ -500,7 +503,7 @@ bool RetireVideoPaths(IJsonObject* config, bool* retired) {
       obsolete.insert(hop);
     }
   }
-  if (obsolete.count(paths->front()) || obsolete.count(String(route.Get(), L"final")) ||
+  if (obsolete.count(base_tag) || obsolete.count(String(route.Get(), L"final")) ||
       UsesExitTags(config, route.Get(), obsolete)) return false;
   for (const auto& row : rows) {
     if (row.Get() == group.Get() || obsolete.count(String(row.Get(), L"tag"))) continue;

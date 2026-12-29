@@ -162,6 +162,18 @@ void TestRecoveryResponse() {
          "video rules lost the refreshed protected exit");
   video.insert(video.find("pokrov-youtube") + std::string("pokrov-youtube").size(), "-path-1");
   Expect(ReadRecoveryUpdate(grant, video, fresh_response, 1).routes.empty(), "shared video path discarded");
+  auto boost = original_exit;
+  boost.insert(boost.find("\"final\":\"chosen\""), R"("rules":[{"outbound":"pokrov-youtube"}],)");
+  boost.insert(boost.rfind(']'), R"(,{"type":"vless","tag":"pokrov-youtube-boost","server":"192.0.2.9",
+    "server_port":443,"tls":{"enabled":true},"detour":"pokrov-youtube-boost-bridge"},
+    {"type":"vless","tag":"pokrov-youtube-boost-bridge","server":"192.0.2.10","server_port":443,"tls":{"enabled":true}},
+    {"type":"pokrov-youtube","tag":"pokrov-youtube","outbounds":["pokrov-youtube-boost","chosen"]})");
+  const auto rebound = ReadRecoveryUpdate(grant, boost, fresh_response, 1);
+  Expect(rebound.routes.size() == 1 && rebound.routes.front().body.find("pokrov-youtube-boost") == std::string::npos &&
+         rebound.routes.front().body.find(R"("default":"chosen")") != std::string::npos,
+         "refreshed exit failed to retire BOOST and its bridge");
+  boost.insert(boost.find("pokrov-youtube") + std::string("pokrov-youtube").size(), "-boost");
+  Expect(ReadRecoveryUpdate(grant, boost, fresh_response, 1).routes.empty(), "shared BOOST discarded");
   const std::string pinned = R"({"route":{"final":"chosen"},"outbounds":[
     {"type":"selector","tag":"chosen","default":"exit","outbounds":["exit"]},
     {"type":"vless","tag":"unused","server":"192.0.2.3","server_port":443,"uuid":"fixture","tls":{"enabled":true}},

@@ -109,6 +109,26 @@ class AndroidRecoveryAccessTest {
         assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
     }
 
+    @Test fun refreshRetiresTheSeparateBoostGrantAndItsBridge() {
+        val active = JSONObject(config)
+        val rows = active.getJSONArray("outbounds")
+        val boost = "pokrov-youtube-boost"
+        rows.put(JSONObject(rows.getJSONObject(1).toString()).put("tag", "$boost-bridge"))
+        rows.put(JSONObject(rows.getJSONObject(1).toString()).put("tag", boost).put("detour", "$boost-bridge"))
+        rows.put(JSONObject("""{"type":"pokrov-youtube","tag":"pokrov-youtube","outbounds":["$boost","exit"]}"""))
+        val rule = JSONObject().put("outbound", "pokrov-youtube")
+        active.getJSONObject("route").getJSONArray("rules").put(rule)
+        fun refresh() = grant.decode(reply(), AndroidRecoveryRoute(base.profile, active.toString(), 100),
+            System.currentTimeMillis())
+        val updated = (refresh() as AndroidRecoveryAccess.Result.Fresh).routes.single()
+        assertFalse(updated.config.contains(boost) || updated.config.contains("old.invalid"))
+        val alias = JSONObject(updated.config).getJSONArray("outbounds").getJSONObject(2)
+        assertEquals("pokrov-youtube", alias.getString("tag"))
+        assertEquals("exit", alias.getString("default"))
+        rule.put("outbound", boost)
+        assertSame(AndroidRecoveryAccess.Result.Unavailable, refresh())
+    }
+
     @Test fun pinnedBridgeWithUnusedDirectCopyCanRecoverDirectly() {
         val active = JSONObject(config)
         val rows = active.getJSONArray("outbounds")

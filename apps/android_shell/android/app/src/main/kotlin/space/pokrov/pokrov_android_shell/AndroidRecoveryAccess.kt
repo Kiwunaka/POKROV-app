@@ -246,11 +246,14 @@ internal class AndroidRecoveryAccess private constructor(
         if (video != null) {
             val paths = video.getJSONArray("outbounds")
             require(paths.length() >= 2 && finalTag != videoTag)
-            requireVpn(original.getValue(paths.getString(0)))
+            val boost = paths.getString(0) == "pokrov-youtube-boost"
+            require(!boost || paths.length() == 2)
+            val baseTag = paths.getString(if (boost) 1 else 0)
+            requireVpn(original.getValue(baseTag))
             val obsolete = mutableSetOf<String>()
             for (i in 1 until paths.length()) {
-                val key = "pokrov-youtube-path-$i"
-                require(paths.getString(i) == key)
+                val key = if (boost) "pokrov-youtube-boost" else "pokrov-youtube-path-$i"
+                require(paths.getString(if (boost) 0 else i) == key)
                 val path = original.getValue(key)
                 requireVpn(path)
                 require(path.getString("type") == "vless")
@@ -264,7 +267,7 @@ internal class AndroidRecoveryAccess private constructor(
                     obsolete.add(hop)
                 }
             }
-            require(!referenced(obsolete) && paths.getString(0) !in obsolete && finalTag !in obsolete)
+            require(!referenced(obsolete) && baseTag !in obsolete && finalTag !in obsolete)
             for ((key, row) in original) if (key != videoTag && key !in obsolete) {
                 require(row.optString("detour") !in obsolete)
                 val members = row.optJSONArray("outbounds") ?: continue
