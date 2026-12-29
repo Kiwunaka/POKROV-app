@@ -404,6 +404,8 @@ class ManagedProfileCache {
         return ManagedProfileCacheRead(payload: {
           ...payload,
           if (catalog is Map) 'transport_catalog': catalog,
+          // A proven ordinary route cannot restore withdrawn service-specific access.
+          'youtube_boost_material': latestPayload is Map ? latestPayload['youtube_boost_material'] : null,
           'cache_verified_at': entry['verified_at'],
           'resume_proven': resume,
           'outage_probe_only': probeOnly,

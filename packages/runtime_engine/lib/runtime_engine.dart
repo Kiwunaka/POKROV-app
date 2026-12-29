@@ -1543,6 +1543,7 @@ class ManagedProfilePayload {
     this.catalogAppSigners = const {},
     this.catalogAppLineages = const {},
     this.materialCandidateRef = '',
+    this.youtubeBoostOutbounds = const [],
     Map<String, ManagedProfilePayload> candidateMaterials = const {},
   }) : _candidateMaterials = candidateMaterials;
 
@@ -1574,6 +1575,8 @@ class ManagedProfilePayload {
   /// Exact material ref from this authenticated response; catalog selection
   /// remains the server's original choice even when another material wins.
   final String materialCandidateRef;
+  /// Service-only outbounds. Never eligible as a general transport or reserve.
+  final List<Map<String, dynamic>> youtubeBoostOutbounds;
   final Map<String, ManagedProfilePayload> _candidateMaterials;
   Map<String, ManagedProfilePayload> get candidateMaterials =>
       Map.unmodifiable(_candidateMaterials);
@@ -1662,6 +1665,7 @@ class ManagedProfilePayload {
       catalogAppSigners: catalogAppSigners ?? this.catalogAppSigners,
       catalogAppLineages: catalogAppLineages ?? this.catalogAppLineages,
       materialCandidateRef: materialCandidateRef,
+      youtubeBoostOutbounds: youtubeBoostOutbounds,
       candidateMaterials: candidateMaterials == null
           ? _candidateMaterials : Map.unmodifiable(candidateMaterials),
     );
@@ -3382,6 +3386,10 @@ String _materializePokrovCoreConfig(
     for (final outbound in outbounds) {
       if (_isProxyTransportForWarp(outbound)) {
         if (outbound['tag'] == _pokrovWarpEndpointTag) continue;
+        // A service group is not a dialer. Only the outermost VLESS hop
+        // should be wrapped when its exit already uses a bridge.
+        if (outbound['type'] == 'pokrov-youtube' ||
+            (outbound['tag'] == 'pokrov-youtube-boost' && outbound['detour'] != null)) continue;
         outbound['detour'] = _pokrovWarpEndpointTag;
       }
     }

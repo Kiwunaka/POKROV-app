@@ -154,9 +154,16 @@ void main() {
           'outbounds': [
             {'type': 'selector', 'tag': 'proxy', 'outbounds': ['node'], 'default': 'node'},
             {'type': 'vless', 'tag': 'node', 'server': 'node.example', 'server_port': 443},
+            {'type': 'vless', 'tag': 'pokrov-youtube-boost-bridge', 'server': 'bridge.example', 'server_port': 443},
+            {'type': 'vless', 'tag': 'pokrov-youtube-boost', 'server': 'boost.example', 'server_port': 443,
+              'detour': 'pokrov-youtube-boost-bridge'},
+            {'type': 'pokrov-youtube', 'tag': 'pokrov-youtube',
+              'outbounds': ['pokrov-youtube-boost', mode == 'warp_over_proxy' ? 'pokrov-warp' : 'node']},
             {'type': 'direct', 'tag': 'direct'},
           ],
-          'route': {'final': 'proxy'},
+          'route': {'final': 'proxy', 'rules': [
+            {'domain_suffix': ['youtube.com'], 'outbound': 'pokrov-youtube'},
+          ]},
           'dns': {'servers': [{'tag': 'remote', 'address': 'tcp://1.1.1.1', 'detour': 'proxy'}]},
         }),
       ));
@@ -166,6 +173,15 @@ void main() {
       final outbounds = (config['outbounds'] as List).cast<Map>();
       final dnsServers = (config['dns']['servers'] as List).cast<Map>();
       final remoteDns = dnsServers.singleWhere((value) => value['tag'] == 'remote');
+      final youtube = outbounds.singleWhere((value) => value['type'] == 'pokrov-youtube');
+      expect(youtube.containsKey('detour'), isFalse);
+      expect(youtube['outbounds'], ['pokrov-youtube-boost', mode == 'warp_over_proxy' ? 'pokrov-warp' : 'node']);
+      expect(config['route']['rules'].single['outbound'], 'pokrov-youtube');
+      expect(config['route']['final'], mode == 'warp_over_proxy' ? 'pokrov-warp' : 'proxy');
+      expect(outbounds.singleWhere((value) => value['tag'] == 'pokrov-youtube-boost')['detour'],
+          'pokrov-youtube-boost-bridge');
+      expect(outbounds.singleWhere((value) => value['tag'] == 'pokrov-youtube-boost-bridge')['detour'],
+          mode == 'proxy_over_warp' ? 'pokrov-warp' : null);
       if (transport == WarpRuntimeTransport.psiphon) {
         final helper = outbounds.singleWhere((value) => value['type'] == 'psiphon');
         expect(helper.containsKey('detour'), isFalse);

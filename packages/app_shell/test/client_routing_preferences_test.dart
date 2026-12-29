@@ -173,44 +173,74 @@ void main() {
     );
   }, skip: !windowsOwnedDnsConfigured);
 
-  test('YouTube reserve follows the manual country and earlier direct rules', () {
-    TransportCandidate candidate(String node, String country, {String protocol = 'vless'}) => TransportCandidate(
-        candidateRef: node, profileRef: node, nodeCode: node, countryCode: country, protocol: protocol,
-        transport: 'tcp', protection: 'reality', priority: 0, network: 'tcp', flow: '',
+  test('YouTube prefers BOOST even with a manual US exit and never changes other traffic', () {
+    TransportCandidate candidate(String node, {String protocol = 'vless'}) => TransportCandidate(
+        candidateRef: node, profileRef: node, nodeCode: node, countryCode: node == 'xb' ? 'DE' : 'US',
+        protocol: protocol, transport: 'tcp', protection: 'reality', priority: 0, network: 'tcp', flow: '',
         minimumClientRelease: '', minimumCoreRelease: null, platforms: {HostPlatform.android, HostPlatform.windows},
         requiredFeatures: {});
-    final catalog = TransportCandidateCatalog(revision: 'current', selectedCandidateRef: 'de',
-        candidates: [candidate('de', 'DE'), candidate('us', 'US'),
-          candidate('de-hy2', 'DE', protocol: 'hysteria2'), candidate('de2', 'DE')]);
+    final catalog = TransportCandidateCatalog(revision: 'current', selectedCandidateRef: 'us',
+        candidates: [candidate('us'), candidate('hy', protocol: 'hysteria2'), candidate('xb'),
+          candidate('awg', protocol: 'awg'), candidate('naive', protocol: 'naive')]);
     final firstRule = {'domain_suffix': ['ytimg.com'], 'outbound': 'direct'};
-    ManagedProfilePayload profile(String ref) => ManagedProfilePayload(profileName: 'fixture',
-        transportCatalog: catalog, materialCandidateRef: ref, configPayload: jsonEncode({
+    const boost = {'type': 'vless', 'server': '192.0.2.90', 'server_port': 443, 'tls': {'enabled': true}};
+    ManagedProfilePayload profile(String ref, {bool granted = true, bool bridge = false}) {
+      final protocol = catalog.candidates.singleWhere((c) => c.candidateRef == ref).protocol;
+      return ManagedProfilePayload(profileName: 'fixture',
+        transportCatalog: catalog, materialCandidateRef: ref,
+        youtubeBoostOutbounds: granted ? [
+          if (bridge) {...boost, 'server': '192.0.2.91'}, boost,
+        ] : const [],
+        configPayload: jsonEncode({
           'outbounds': [
-            {'tag': 'vpn', 'type': ref == 'de-hy2' ? 'hysteria2' : 'vless',
+            if (ref != 'awg') {'tag': 'vpn', 'type': protocol,
               'tls': {'enabled': true}, 'server': '$ref.example', 'server_port': 443},
             {'tag': 'direct', 'type': 'direct'},
           ],
-          'route': {'final': 'vpn', 'rules': [firstRule, {'process_name': ['chrome.exe'], 'outbound': 'vpn'},
+          if (ref == 'awg') 'endpoints': [{'tag': 'vpn', 'type': 'awg'}],
+          'route': {'final': 'vpn', 'rules': [firstRule,
+            {'process_name': ['chrome.exe'], 'outbound': 'vpn'},
             {'domain': ['www.youtube.com'], 'pokrov_catalog_window': {'service_id': 'youtube'},
+              'action': 'route', 'outbound': 'vpn'},
+            {'domain': ['discord.com'], 'pokrov_catalog_window': {'service_id': 'discord'},
               'action': 'route', 'outbound': 'vpn'}]},
         }));
-    final base = profile('de').copyWith(candidateMaterials: {
-      for (final c in catalog.candidates) c.candidateRef: profile(c.candidateRef),
-    });
-    Map configured(bool auto) => jsonDecode(applyPokrovYouTubeFailover(base, autoCountry: auto).configPayload);
-    final manual = configured(false);
-    expect(manual['outbounds'].where((x) => x['server'] != null).map((x) => x['server']),
-        ['de.example', 'de2.example']);
-    expect(manual['route']['final'], 'vpn');
-    expect(manual['route']['rules'].first, firstRule);
-    expect(manual['route']['rules'][1]['rules'][0], {'process_name': ['chrome.exe']});
-    expect(manual['route']['rules'].last['domain_suffix'], contains('googlevideo.com'));
-    final signed = manual['route']['rules'].where((r) => r['pokrov_catalog_window'] != null).single;
-    expect(signed['outbound'], 'pokrov-youtube');
-    expect(signed['domain'], ['www.youtube.com']);
-    expect(configured(true)['outbounds'].where((x) => x['server'] != null).map((x) => x['server']),
-        ['de.example', 'de2.example', 'us.example']);
-    expect(applyPokrovYouTubeFailover(profile('de'), autoCountry: false).configPayload, profile('de').configPayload);
+    }
+    for (final choice in ['us', 'hy', 'awg', 'naive']) {
+      final base = profile(choice);
+      final output = applyPokrovYouTubeFailover(base);
+      final manual = jsonDecode(output.configPayload);
+      final routes = manual['route']['rules'] as List;
+      expect(manual['route']['final'], 'vpn');
+      expect(routes.first, firstRule);
+      expect(routes[1]['rules'][0], {'process_name': ['chrome.exe']});
+      expect(routes.last['domain_suffix'], contains('googlevideo.com'));
+      expect(routes.last['domain_suffix'], isNot(contains('google.com')));
+      expect(routes.last['port'], 443);
+      final signed = routes.singleWhere((r) =>
+          r['pokrov_catalog_window']?['service_id'] == 'youtube' && r['action'] == 'route');
+      expect(signed['outbound'], 'pokrov-youtube');
+      expect(signed['domain'], ['www.youtube.com']);
+      expect(routes.singleWhere((r) => r['pokrov_catalog_window']?['service_id'] == 'discord')['outbound'], 'vpn');
+      expect(routes.any((r) => r['action'] == 'reject'), choice == 'naive');
+      expect(manual['outbounds'].last['outbounds'], ['pokrov-youtube-boost', 'vpn']);
+      expect(applyPokrovYouTubeFailover(output), same(output));
+    }
+    final via = jsonDecode(applyPokrovYouTubeFailover(profile('us', bridge: true)).configPayload);
+    final byTag = {for (final row in via['outbounds']) row['tag']: row};
+    expect(byTag['pokrov-youtube-boost']['detour'], 'pokrov-youtube-boost-bridge');
+    expect(byTag['pokrov-youtube-boost-bridge']['server'], '192.0.2.91');
+    expect(byTag['vpn']['detour'], isNull);
+    final noGrant = profile('us', granted: false).copyWith(candidateMaterials: {'xb': profile('xb')});
+    expect(applyPokrovYouTubeFailover(noGrant), same(noGrant));
+    final selectedBoost = profile('xb');
+    expect(applyPokrovYouTubeFailover(selectedBoost), same(selectedBoost));
+
+    final warp = profile('us').copyWith(warpPolicy:
+        WarpRuntimePolicy.clientLocalDefault.copyWith(mode: 'warp_over_proxy', userConsented: true));
+    expect(applyPokrovYouTubeFailover(warp, coreVersion: '1.2.26'), same(warp));
+    final viaWarp = jsonDecode(applyPokrovYouTubeFailover(warp, coreVersion: '1.2.27').configPayload);
+    expect(viaWarp['outbounds'].last['outbounds'], ['pokrov-youtube-boost', 'pokrov-warp']);
   });
   test('connection helper selection survives saved preferences', () {
     final helper = const PokrovRoutingPreferences.defaults().copyWith(connectionHelper: WarpRuntimeTransport.masqueH2);

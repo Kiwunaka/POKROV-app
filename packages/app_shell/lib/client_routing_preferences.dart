@@ -1304,10 +1304,12 @@ ManagedProfilePayload _applyCatalogRoutingPreferences(
   }
   final meta = _routingMap(config['_meta']);
   meta.remove('local_dpi');
+  // The signed catalog permits a local attempt, but YouTube now stays on VPN.
+  final localDpiHosts = Map.of(policy.localDpiControlHosts)..remove('youtube');
   if (preferences.localDpiEnabled &&
       const {HostPlatform.android, HostPlatform.windows}.contains(hostPlatform) &&
       const {CatalogRoutingMode.selective, CatalogRoutingMode.smartSafe, CatalogRoutingMode.full}.contains(expectedMode) &&
-      policy.localDpiControlHosts.isNotEmpty) {
+      localDpiHosts.isNotEmpty) {
     meta['local_dpi'] = {
       'mode': switch (expectedMode) {
         CatalogRoutingMode.full => 'full',
@@ -1318,7 +1320,7 @@ ManagedProfilePayload _applyCatalogRoutingPreferences(
       'catalog_sha256': policy.payloadSha256,
       'revision': policy.revision, 'security_revision': policy.securityRevision,
       'access_state': policy.accessState,
-      'services': policy.localDpiControlHosts,
+      'services': localDpiHosts,
     };
   }
   if (meta.isNotEmpty) {

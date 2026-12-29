@@ -1,6 +1,64 @@
 part of '../../app_first_runtime_bootstrap.dart';
 
 extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
+  // The issuer may grant one extra exit for YouTube. Keep its credentials
+  // out of the ordinary candidate catalog, selection, probes and recovery.
+  List<Map<String, dynamic>> _youtubeBoostOutbounds(Object? raw, TransportCandidateCatalog? catalog,
+      HostPlatform platform, Set<RuntimeTransportFeature> features, String? coreRelease) {
+    if (raw is! Map || catalog == null || !features.contains(RuntimeTransportFeature.youtubeFailover) ||
+        !const {HostPlatform.android, HostPlatform.windows}.contains(platform)) return const [];
+    try {
+      final boost = decodeManagedTransportCatalog(raw['transport_catalog'], platform: platform,
+        clientRelease: _managedCatalogClientRelease, runtimeFeatures: features,
+        coreRelease: coreRelease, requestedNodeCode: 'xb');
+      final candidate = boost.candidates.single;
+      if (boost.revision != catalog.revision || raw['candidate_ref'] != candidate.candidateRef ||
+          raw['config_format'] != 'singbox-json' || raw['transport_kind'] != 'reality' ||
+          candidate.nodeCode != 'xb' || !const {'DE', 'XB'}.contains(candidate.countryCode) ||
+          candidate.profileRef != 'legacy_reality_fallback' || candidate.warpMode != null ||
+          candidate.protocol != 'vless' || candidate.transport != 'tcp' ||
+          candidate.protection != 'reality' || candidate.network != 'tcp') return const [];
+      final config = _decodeManagedConfig(raw['config_payload'] as Object);
+      final rows = (config['outbounds'] as List).map(_readMap).toList();
+      final byTag = {for (final row in rows) row['tag']: row};
+      if (byTag.length != rows.length) return const [];
+      final selector = byTag[_readMap(config['route'])['final']]!;
+      if (selector['type'] != 'selector' ||
+          (selector['outbounds'] as List).single != selector['default']) return const [];
+      final leaf = byTag[selector['default']]!;
+      final detour = leaf['detour'];
+      if ((detour != null) != (candidate.bridgeId != null) || leaf['transport'] != null) return const [];
+      final bridge = detour == null ? null : byTag[detour]!;
+      if (bridge != null && bridge['detour'] != null) return const [];
+      // Import only the authenticated VLESS hops, never the second profile's
+      // routing rules, DNS, selector or any of its unrelated outbounds.
+      final hops = [if (bridge != null) bridge, leaf];
+      for (final hop in hops) {
+        final tls = _readMap(hop['tls']);
+        final reality = _readMap(tls['reality']);
+        final host = _readText(hop['server']);
+        final port = hop['server_port'];
+        if (hop['type'] != 'vless' || host.isEmpty || port is! int || port < 1 || port > 65535 ||
+            (platform == HostPlatform.windows && InternetAddress.tryParse(host) == null) ||
+            !RegExp(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$').hasMatch(_readText(hop['uuid'])) ||
+            tls['enabled'] != true || tls['insecure'] == true || _readText(tls['server_name']).isEmpty ||
+            _readMap(tls['utls'])['enabled'] != true || reality['enabled'] != true ||
+            !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(_readText(reality['public_key'])) ||
+            !RegExp(r'^(?:[0-9a-fA-F]{2}){0,8}$').hasMatch(_readText(reality['short_id']))) return const [];
+        if (hop['transport'] != null && (!features.contains(RuntimeTransportFeature.xhttp) ||
+            _readMap(hop['transport'])['type'] != 'xhttp' ||
+            _readMap(hop['transport'])['mode'] != 'stream-one')) return const [];
+      }
+      return List.unmodifiable(hops.map((hop) => <String, dynamic>{
+        for (final key in const ['type', 'server', 'server_port', 'uuid', 'tls', 'flow', 'packet_encoding', 'transport'])
+          if (hop.containsKey(key)) key: hop[key],
+      }));
+    } on Object {
+      // Optional, incompatible or stale material cannot take down the chosen VPN.
+      return const [];
+    }
+  }
+
   DateTime? _profileExpiry(Map<String, dynamic> access, TransportCandidate? candidate) {
     final subscription = managedAccessExpiry(access['expiry_at']);
     if (!pairedRoomProviders.contains(candidate?.transport)) return subscription;
@@ -596,6 +654,8 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
             fallbackOrder.contains('legacy_reality_fallback')
         ? _readText(response['profile_revision'])
         : '';
+    final youtubeBoost = offline ? const <Map<String, dynamic>>[] : _youtubeBoostOutbounds(
+        response['youtube_boost_material'], transportCatalog, hostPlatform, runtimeFeatures, coreRelease);
     Future<ManagedProfilePayload> materialize(Object raw, String kind, TransportCandidate? candidate,
         {String materialRef = ''}) async => ManagedProfilePayload(
       cacheEntryId: ManagedProfileCache.newEntryId(),
@@ -636,6 +696,7 @@ extension _ManagedManifestDecoder on AppFirstRuntimeBootstrapper {
       ),
       materializedForRuntime: true,
       routeMode: routeMode,
+      youtubeBoostOutbounds: youtubeBoost,
       smartConnect: effectiveSmartConnect,
       transportCatalog: transportCatalog,
       resolvedNodeCode: candidate?.nodeCode ?? effectivePreferredNode,

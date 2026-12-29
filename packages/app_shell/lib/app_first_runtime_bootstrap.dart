@@ -96,6 +96,8 @@ String _catalogFeatures(HostPlatform platform, Iterable<RuntimeTransportFeature>
   final names = [
     for (final feature in features) feature.wireName,
     if (platform == HostPlatform.android || platform == HostPlatform.windows) 'pokrov_device_vless_v1',
+    if ((platform == HostPlatform.android || platform == HostPlatform.windows) &&
+        features.contains(RuntimeTransportFeature.youtubeFailover)) 'pokrov_youtube_boost_v1',
   ]..sort();
   return names.join(',');
 }
@@ -3820,6 +3822,9 @@ class AppFirstRuntimeBootstrapper
       smartConnect: SmartConnectProfile.tryParse(value['smart_connect']),
       transportCatalog: catalog,
       materialCandidateRef: materialRef,
+      youtubeBoostOutbounds: probeOnly ? const [] : _youtubeBoostOutbounds(
+        value['youtube_boost_material'], catalog, inputs.hostPlatform, features,
+        coreRelease ?? (runtimeFeatures == null ? _readText(value['core_release']) : null)),
       warpPolicy: materialCandidate?.warpMode == 'warp_direct'
           ? pokrovDirectWarpPolicy(installId).withUserConsent(warpPolicy.userConsented)
           : warpPolicy,
@@ -3902,6 +3907,7 @@ class AppFirstRuntimeBootstrapper
           'tcp_fallback_from_revision': material.tcpFallbackFromRevision,
           'smart_connect': material.smartConnect == null ? null : response['smart_connect'],
           if (response.containsKey('transport_catalog')) 'transport_catalog': response['transport_catalog'],
+          if (material.youtubeBoostOutbounds.isNotEmpty) 'youtube_boost_material': response['youtube_boost_material'],
           if (material.materialCandidateRef.isNotEmpty) 'material_candidate_ref': material.materialCandidateRef,
           'runtime_features': record.runtimeFeatures.map((feature) => feature.wireName).toList(),
           'core_release': record.coreRelease,

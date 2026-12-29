@@ -811,14 +811,13 @@ void main() {
     final smartPolicy = compile(CatalogRoutingMode.smartSafe);
     final smart = configured(RouteMode.allExceptRu, smartPolicy, true);
     expect(smart['route']['final'], 'proxy');
-    expect(smart['_meta']['local_dpi']['mode'], 'smart_safe');
-    expect(smart['_meta']['local_dpi']['services'], {'youtube': 'www.youtube.com'});
+    expect(smart['_meta'], isNull, reason: 'Signed permission never sends YouTube outside the VPN');
     final youtubeRules = (smart['route']['rules'] as List).cast<Map>().where((rule) =>
       rule['pokrov_catalog_window'] is Map && rule['pokrov_catalog_window']['service_id'] == 'youtube');
     expect(youtubeRules, hasLength(2));
     expect(youtubeRules.every((rule) => rule['outbound'] == smart['route']['final']), isTrue);
     final selective = configured(RouteMode.selectiveServices, compile(CatalogRoutingMode.selective), true);
-    expect(selective['_meta']['local_dpi']['mode'], 'selective');
+    expect(selective['_meta'], isNull);
     expect(configured(RouteMode.allExceptRu, smartPolicy, false)['_meta'], isNull);
     expect(configured(RouteMode.fullTunnel, compile(CatalogRoutingMode.full), true)['_meta'], isNull);
 
@@ -850,6 +849,9 @@ void main() {
         platform: 'windows', accessState: 'paid_unlimited', vpnAvailable: true, now: now);
       expect(compiled.localDpiControlHosts, {id: host});
       expect(compiled.matchDomain(host, now: now)?.action, CatalogRouteAction.vpn);
+      final local = compileCatalogDomainPolicy(policy: policy, mode: CatalogRoutingMode.smartSafe,
+        platform: 'android', accessState: 'paid_unlimited', vpnAvailable: true, now: now);
+      expect(configured(RouteMode.allExceptRu, local, true)['_meta']['local_dpi']['services'], {id: host});
     }
     final otherService = jsonDecode(jsonEncode(payload)) as Map<String, Object?>;
     (otherService['services'] as List).single['service_id'] = 'other';
@@ -2289,6 +2291,8 @@ void main() {
     const xhttpRef = 'de:xhttp_stream_one';
     const otherNodeRef = 'de2:legacy_reality_fallback';
     const awgRef = 'de:awg31_lab';
+    const boostRef = 'xb:legacy_reality_fallback';
+    var boostRevision = 'transport-reserve';
     var awgAcknowledged = false;
     final autoProbes = <String?>[];
     var firstPulls = 0;
@@ -2359,6 +2363,23 @@ void main() {
             'profile_revision': 'transport-reserve', 'config_format': 'singbox-json',
             'transport_profile': 'legacy_reality_fallback', 'transport_kind': 'reality',
             'config_payload': config(false),
+            if (request.uri.queryParameters['runtime_features']!.contains('pokrov_youtube_boost_v1'))
+              'youtube_boost_material': {
+                'candidate_ref': boostRef, 'transport_kind': 'reality', 'config_format': 'singbox-json',
+                'transport_catalog': {'schema_version': 'pokrov-transport-catalog-v1',
+                  'revision': boostRevision, 'selected_candidate_ref': boostRef,
+                  'candidates': [{...candidate(false), 'candidate_ref': boostRef, 'node_code': 'xb'}]},
+                'config_payload': {
+                  'route': {'final': 'service'},
+                  'outbounds': [
+                    {'type': 'selector', 'tag': 'service', 'outbounds': ['test-xb'], 'default': 'test-xb'},
+                    {'type': 'vless', 'tag': 'test-xb', 'server': '192.0.2.90', 'server_port': 443,
+                      'uuid': '22222222-2222-4222-8222-222222222222',
+                      'tls': {'enabled': true, 'server_name': 'test-xb.invalid', 'utls': {'enabled': true},
+                        'reality': {'enabled': true, 'public_key': 'a' * 43, 'short_id': 'aa'}}},
+                  ],
+                },
+              },
             'transport_catalog': {'schema_version': 'pokrov-transport-catalog-v1',
               'revision': 'transport-reserve', 'selected_candidate_ref': realityRef,
               'candidates': [candidate(false), candidate(true),
@@ -2414,9 +2435,11 @@ void main() {
     expect(queries.single['selected_country_code'], 'DE');
     expect(int.parse(queries.single['candidate_material_limit']!), inInclusiveRange(2, 10));
     expect(selected.materialCandidate?.candidateRef, realityRef);
-    final playerProfile = jsonDecode(applyPokrovYouTubeFailover(selected, autoCountry: false).configPayload);
+    expect(queries.single['runtime_features'], contains('pokrov_youtube_boost_v1'));
+    expect(selected.candidateMaterials, isNot(contains(boostRef)));
+    final playerProfile = jsonDecode(applyPokrovYouTubeFailover(selected).configPayload);
     expect((playerProfile['outbounds'] as List).singleWhere((row) => row['type'] == 'pokrov-youtube')['outbounds'],
-        hasLength(3));
+        ['pokrov-youtube-boost', 'fixture-node']);
     final manual = await online.resolveManagedProfile(hostPlatform: inputs.hostPlatform, routeMode: inputs.routeMode,
       preferredCountryCode: 'DE', preferredCandidateRef: realityRef, selectedCandidateRef: realityRef,
       runtimeFeatures: features, selectCandidate: false, cacheResult: false);
@@ -2429,6 +2452,7 @@ void main() {
     expect(reserve, isNotNull, reason: 'XHTTP is a distinct admitted transport despite sharing VLESS with REALITY');
     expect(reserve?.materialCandidate?.candidateRef, xhttpRef);
     expect(reserve?.materialCandidate?.countryCode, 'DE');
+    expect(reserve?.youtubeBoostOutbounds.single['server'], '192.0.2.90');
     expect(reserve?.configPayload, selected.candidateMaterials[xhttpRef]?.configPayload);
     expect((await restarted.loadCachedManagedProfile(inputs, preferProven: true,
       runtimeFeatures: features))?.materialCandidate?.candidateRef, realityRef);
@@ -2440,6 +2464,15 @@ void main() {
     expect(queries.last['selected_candidate_ref'], realityRef);
     expect(exact.materialCandidate?.candidateRef, realityRef);
     expect(exact.candidateMaterials, isEmpty);
+    expect(exact.youtubeBoostOutbounds.single['server'], '192.0.2.90');
+    boostRevision = 'stale-revision';
+    final staleBoost = await online.resolveManagedProfile(hostPlatform: inputs.hostPlatform,
+      routeMode: inputs.routeMode, preferredCountryCode: inputs.preferredCountryCode,
+      runtimeFeatures: features, selectCandidate: false, cacheResult: false,
+      selectedCandidateRef: realityRef);
+    expect(staleBoost.youtubeBoostOutbounds, isEmpty);
+    expect(staleBoost.materialCandidate?.candidateRef, realityRef);
+    boostRevision = 'transport-reserve';
     expect(await restarted.loadCachedManagedProfile(inputs, selectedCandidateRef: awgRef,
       runtimeFeatures: features), isNull);
     awgAcknowledged = true;

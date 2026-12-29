@@ -3617,9 +3617,7 @@ class ConnectionManager extends ChangeNotifier {
             // Psiphon owns a process-wide datastore. Keep helper startup and
             // shutdown in one slot, including the preferred candidate.
             serialProbes: alternateHelper || manualWhitelistProfile.isNotEmpty,
-            mixTcpUdpProbes: inputs.hostPlatform != HostPlatform.windows &&
-                inputs.hostPlatform != HostPlatform.android &&
-                identical(group, ordinaryCandidates),
+            mixTcpUdpProbes: identical(group, ordinaryCandidates),
             onProbeResult: (candidate, result) {
               if (_disposed || !_connectionCoordinator.ownsOperation(generation) ||
                   profileRevision != _managedProfileRevision) return;
@@ -4016,9 +4014,7 @@ class ConnectionManager extends ChangeNotifier {
               excludeProbeCleanupFromBudget: twoWaveWarp,
               serialProbes: alternateHelper || manualWhitelistProfile.isNotEmpty,
               spreadProfiles: automaticWhitelist,
-              mixTcpUdpProbes: inputs.hostPlatform != HostPlatform.windows &&
-                  inputs.hostPlatform != HostPlatform.android &&
-                  identical(group, ordinaryCandidates),
+              mixTcpUdpProbes: identical(group, ordinaryCandidates),
               probeSettlementTimeout: _candidateWorkTimeout,
               probeTimeout: automaticWhitelist ? _dnsCandidateSelectionTimeout
                   : alternateHelper ? helperTimeout : manualWhitelistProfile.isNotEmpty
@@ -4633,11 +4629,8 @@ class ConnectionManager extends ChangeNotifier {
       );
       // Explicit QA proves only the admitted service on the chosen candidate.
       configuredPayload = _pendingFirstProviderQaAdmissionId == null &&
-              !warpRuntimeAttemptEnabled &&
               _runtimeSnapshot?.availableTransportFeatures.contains(RuntimeTransportFeature.youtubeFailover) == true
-          ? applyPokrovYouTubeFailover(routedPayload,
-              autoCountry: _clientExperience.preferredCountryCode.isEmpty &&
-                  _preferredNodeCode.isEmpty && _clientExperience.preferredCandidateRef.isEmpty)
+          ? applyPokrovYouTubeFailover(routedPayload, coreVersion: _runtimeSnapshot?.coreVersion)
           : routedPayload;
       if (_pendingFirstProviderQaAdmissionId != null) {
         _validateFirstProviderQaRuleOrder(configuredPayload.configPayload,

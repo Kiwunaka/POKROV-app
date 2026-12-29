@@ -6481,7 +6481,7 @@ void main() {
     final supported = RuntimeTransportFeature.values.toSet()
       ..removeAll({RuntimeTransportFeature.vkVless, RuntimeTransportFeature.avitoVless});
     expect(managedQueries.first['runtime_features']!.split(','),
-        ['pokrov_device_vless_v1', ...supported.map((feature) => feature.wireName)]..sort());
+        ['pokrov_device_vless_v1', 'pokrov_youtube_boost_v1', ...supported.map((feature) => feature.wireName)]..sort());
     expect(managedQueries.first.containsKey('core_release'), isFalse);
     expect(onlineManager.transportCatalog?.selectedCandidateRef, 'de:legacy_reality_fallback');
     expect(onlineRuntime.probeStarted.isCompleted, isFalse);
