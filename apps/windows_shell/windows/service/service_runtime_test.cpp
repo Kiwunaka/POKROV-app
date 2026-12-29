@@ -1538,7 +1538,7 @@ void TestEgressFailureStopsCoreAndIsSanitized() {
     mixed.replace(offset, single_api_domain.size(), paired_api_domains);
     offset += paired_api_domains.size();
   }
-  // The selective Dart producer protects both API origins in its matching
+  // Older selective profiles protect both API origins in their matching
   // TCP/443 and DNS rules. Ordinary VPN proof must still run before QA proof.
   Expect(!ReadWindowsSmartAccessProbeTarget(mixed, false, &reserve) && reserve == EgressProbeReserve::kApi,
          "current paired API origins lost ordinary protected VPN verification");
@@ -1549,9 +1549,17 @@ void TestEgressFailureStopsCoreAndIsSanitized() {
     "dns":{"servers":[{"tag":"dns-vpn","detour":"vpn"}],"rules":[{"domain":["api.pokrov.space","app.pokrov.space"],"action":"route","server":"dns-vpn","disable_cache":true,"rewrite_ttl":0}]}})";
   Expect(!ReadWindowsSmartAccessProbeTarget(ordinary_selective, false, &reserve) && reserve == EgressProbeReserve::kApi,
          "Selective without SmartDNS lost the paired API reserve binding");
+  const std::string pinned_domains = R"("domain":["api.pokrov.space","app.pokrov.space","birch.portal-privacy.online","sequoia.portal-privacy.online"])";
+  auto selective_quorum = ordinary_selective;
+  selective_quorum.replace(selective_quorum.find(paired_api_domains), paired_api_domains.size(), pinned_domains);
+  Expect(ReadWindowsSmartAccessProbeTarget(selective_quorum, false, &reserve) == std::optional<std::string>{""},
+         "selective quorum accepted a missing DNS pin");
+  selective_quorum.replace(selective_quorum.find(paired_api_domains), paired_api_domains.size(), pinned_domains);
+  Expect(!ReadWindowsSmartAccessProbeTarget(selective_quorum, false, &reserve) && reserve == EgressProbeReserve::kQuorum,
+         "selective quorum rejected matching VPN and DNS pins");
   auto full_vpn = ordinary_selective;
   full_vpn.replace(full_vpn.find("\"final\":\"direct\""), std::string("\"final\":\"direct\"").size(), "\"final\":\"vpn\"");
-  Expect(!ReadWindowsSmartAccessProbeTarget(full_vpn, false, &reserve) && reserve == EgressProbeReserve::kStatic,
+  Expect(!ReadWindowsSmartAccessProbeTarget(full_vpn, false, &reserve) && reserve == EgressProbeReserve::kQuorum,
          "Full VPN lost its API-independent static reserve");
   const std::string app_scoped = R"({"outbounds":[{"type":"selector","tag":"vpn"},{"type":"direct","tag":"direct"}],
     "route":{"final":"vpn","rules":[{"domain":["api.pokrov.space"],"network":"tcp","port":[443],"process_name":["pokrov_service.exe"],"action":"route","outbound":"vpn"},
@@ -1694,6 +1702,12 @@ void TestDirectReadinessOverrideRequiresSelectedVpn() {
     const auto target = ReadWindowsSmartAccessProbeTarget(profile + rules + "]}}", false, &reserve, &selected_tag);
     Expect(!target && reserve == expected_reserve && selected_tag == expected_tag, message);
   };
+  const auto triple_pin = app_pin(R"(["api.pokrov.space","birch.portal-privacy.online","sequoia.portal-privacy.online"])");
+  const std::string third_direct = R"({"domain_suffix":["sequoia.portal-privacy.online"],"outbound":"user-direct"})";
+  expect_app_scope(triple_pin + "," + third_direct, EgressProbeReserve::kQuorum, "",
+                   "three protected hosts did not enable the majority check");
+  expect_app_scope(third_direct + "," + triple_pin, EgressProbeReserve::kQuorum, "selected-vpn",
+                   "a Direct override on the third host bypassed selected route proof");
   expect_app_scope(paired_pin + "," + api_direct + "," + reserve_direct, EgressProbeReserve::kStatic, "",
                    "earlier app-scope pin of both hosts still required a supplemental probe");
   expect_app_scope(legacy_pin + "," + api_direct + "," + reserve_direct, EgressProbeReserve::kNone, "",

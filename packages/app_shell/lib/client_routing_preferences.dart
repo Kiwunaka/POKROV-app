@@ -647,7 +647,7 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
       <String, dynamic>{'action': 'sniff'},
     ]);
     if (windowsAppScope) {
-      protectedRules.add(_windowsNativeProbeRoute(proxyTag, payload));
+      protectedRules.add(_windowsNativeProbeRoute(proxyTag));
     }
   }
   final injected = <Map<String, dynamic>>[];
@@ -1204,7 +1204,11 @@ ManagedProfilePayload _applyCatalogRoutingPreferences(
   }
   // Selective mode keeps both owned API origins reachable through the VPN.
   final protectedApiDomains = selective
-      ? const ['api.pokrov.space', 'app.pokrov.space']
+      ? [
+          'api.pokrov.space',
+          'app.pokrov.space',
+          if (hostPlatform == HostPlatform.windows) ...protectedProbeHosts.skip(1),
+        ]
       : const ['api.pokrov.space'];
   final selectiveProbeRoute = <String, dynamic>{
     'domain': protectedApiDomains, 'network': 'tcp', 'port': [443],
@@ -1218,7 +1222,7 @@ ManagedProfilePayload _applyCatalogRoutingPreferences(
     if (windowsAppScope) ...[
       {'port': 53, 'action': 'hijack-dns'},
       {'action': 'sniff'},
-      _windowsNativeProbeRoute(vpn, payload),
+      _windowsNativeProbeRoute(vpn),
     ],
     ...safety, if (selective && policy.vpnAvailable) selectiveProbeRoute,
     if (lanSubnets.isNotEmpty && !windowsAppScope && !safety.any(_interceptsAllDns))
@@ -1369,15 +1373,8 @@ Map<String, dynamic>? _windowsSteamDownloadRoute(
   };
 }
 
-Map<String, dynamic> _windowsNativeProbeRoute(
-    String vpn, ManagedProfilePayload payload) => {
-  'domain': [
-    'api.pokrov.space',
-    if (windowsOwnedDnsConfigured && !payload.warpPolicy.canEnableRuntime)
-      'app.pokrov.space'
-    else
-      'birch.portal-privacy.online',
-  ],
+Map<String, dynamic> _windowsNativeProbeRoute(String vpn) => {
+  'domain': protectedProbeHosts,
   'network': 'tcp',
   'port': const [443],
   'process_name': const ['pokrov_service.exe'],

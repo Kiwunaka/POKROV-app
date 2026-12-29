@@ -147,7 +147,7 @@ void main() {
     expect(applyWindowsOwnedDns(payload), same(payload));
   });
 
-  test('Windows owned DNS keeps both API proof hosts on the app tunnel', () {
+  test('Windows owned DNS keeps all three proof hosts on the app tunnel', () {
     final profile = applyPokrovRoutingPreferences(
       _profile(mode: RouteMode.selectedApps),
       const PokrovRoutingPreferences.defaults(),
@@ -157,7 +157,7 @@ void main() {
     final rules = (config['route']['rules'] as List).cast<Map>();
     final probe = rules.singleWhere((rule) =>
         (rule['process_name'] as List?)?.contains('pokrov_service.exe') == true);
-    expect(probe['domain'], ['api.pokrov.space', 'app.pokrov.space']);
+    expect(probe['domain'], ['api.pokrov.space', 'birch.portal-privacy.online', 'sequoia.portal-privacy.online']);
     expect(probe['outbound'], 'proxy');
   }, skip: !windowsOwnedDnsConfigured);
 

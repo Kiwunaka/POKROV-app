@@ -631,6 +631,18 @@ int main(int argc, char** argv) {
                static_requests == 0 && server.requests <= 3,
            "legacy single-origin Selective accepted an unprotected reserve");
   }
+  for (const bool periodic : {false, true}) {
+    for (const bool two_valid : {false, true}) {
+      LoopbackServer server([&](const std::string& request) {
+        const bool api = request.find("GET /api/public/") == 0;
+        if (api == two_valid) return std::string("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return DataRequest(request) ? DataReply() : ProofReply();
+      }, false, false, true);
+      auto probe = CreateLoopbackEgressProbeForTest(server.port, false, nullptr, true);
+      const auto verdict = probe->Verify({}, periodic, ::GetTickCount64() + 3000, EgressProbeReserve::kQuorum);
+      expect(verdict.empty() == two_valid, "native TUN proof did not require two independent responders");
+    }
+  }
   if (argc == 2 && std::string(argv[1]) == "--periodic-reserve") {
     ::WSACleanup();
     return failures == 0 ? 0 : 1;

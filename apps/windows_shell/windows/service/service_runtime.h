@@ -123,7 +123,7 @@ class CoreOperationalEventFence {
   std::int64_t last_sequence_ = 0;
 };
 
-enum class EgressProbeReserve { kStatic, kApi, kNone, kBitrixOrigin };
+enum class EgressProbeReserve { kStatic, kApi, kNone, kBitrixOrigin, kQuorum };
 
 class RuntimeEgressProbe {
  public:

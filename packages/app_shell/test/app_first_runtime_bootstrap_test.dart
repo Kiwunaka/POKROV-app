@@ -593,7 +593,7 @@ void main() {
         {'port': 53, 'action': 'hijack-dns'},
         {'action': 'sniff'},
         {
-          'domain': ['api.pokrov.space', 'birch.portal-privacy.online'],
+          'domain': ['api.pokrov.space', 'birch.portal-privacy.online', 'sequoia.portal-privacy.online'],
           'network': 'tcp', 'port': [443], 'process_name': ['pokrov_service.exe'],
           'action': 'route', 'outbound': 'proxy',
         },

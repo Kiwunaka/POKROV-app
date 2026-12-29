@@ -12,7 +12,11 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pokrov_core_domain/core_domain.dart';
+
+import 'src/egress_majority.dart';
+
 export 'package:pokrov_core_domain/core_domain.dart' show RuntimeTransportFeature;
+export 'src/egress_majority.dart' show protectedProbeHosts;
 
 part 'src/linux_daemon_runtime.dart';
 part 'src/transport_capabilities.dart';
@@ -2604,22 +2608,15 @@ class DesktopRuntimeEngine implements PokrovRuntimeEngine, RuntimeBootClock {
       client.findProxy = (uri) => 'DIRECT';
     }
     try {
-      final request = await client
-          .getUrl(Uri.parse(
-            'https://api.pokrov.space/api/public/authenticated-egress-probe',
-          ))
-          .timeout(timeout);
-      request.followRedirects = false;
-      final response = await request.close().timeout(timeout);
-      await response.drain<void>().timeout(timeout);
-      if (response.statusCode == HttpStatus.noContent &&
-          response.headers.value('x-pokrov-egress-probe') ==
-              'pokrov-authenticated-egress-v1') {
-        return null;
-      }
-      return 'проверка соединения вернула HTTP ${response.statusCode}';
-    } on Object catch (_) {
-      return 'Проверка соединения не прошла.';
+      final ok = await probeEgressMajority((uri) async {
+        final request = await client.getUrl(uri);
+        request.followRedirects = false;
+        final response = await request.close();
+        return response.statusCode == HttpStatus.noContent &&
+            response.headers.value('x-pokrov-egress-probe') ==
+                'pokrov-authenticated-egress-v1';
+      }).timeout(timeout, onTimeout: () => false);
+      return ok ? null : 'Проверка соединения не прошла.';
     } finally {
       client.close(force: true);
     }

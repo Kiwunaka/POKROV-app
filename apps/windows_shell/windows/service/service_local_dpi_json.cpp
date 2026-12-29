@@ -773,6 +773,12 @@ std::optional<std::string> ReadWindowsSmartAccessProbeTarget(const std::string& 
     enum class ProbeRoute { kUnmatched, kPinned, kDirect };
     ProbeRoute api = ProbeRoute::kUnmatched;
     ProbeRoute reserve = ProbeRoute::kUnmatched;
+    ProbeRoute third = ProbeRoute::kUnmatched;
+    bool legacy_pair = false;
+    bool quorum = !egress_reserve || *egress_reserve != EgressProbeReserve::kBitrixOrigin;
+    constexpr char birch[] = "birch.portal-privacy.online";
+    constexpr char sequoia[] = "sequoia.portal-privacy.online";
+    if (quorum) reserve_host = birch;
     bool api_only = false;
     // The first matching generated pin or Direct override settles each host.
     for (const auto& rule : routes) {
@@ -783,12 +789,16 @@ std::optional<std::string> ReadWindowsSmartAccessProbeTarget(const std::string& 
         const auto hosts = Strings(Array(rule.Get(), L"domain").Get());
         const auto tag = String(rule.Get(), L"outbound");
         const bool single = hosts == std::optional<std::vector<std::string>>{{api_host}};
-        const bool paired = hosts == std::optional<std::vector<std::string>>{{api_host, reserve_host}};
+        const bool paired = hosts == std::optional<std::vector<std::string>>{{api_host,
+            use_api_reserve ? "app.pokrov.space" : birch}};
+        const bool triple = hosts == std::optional<std::vector<std::string>>{{api_host, birch, sequoia}};
+        if (paired && !tag.empty()) legacy_pair = true;
         if (single && !tag.empty()) api_only = true;
-        if (selected_vpn_tag && (single || paired) && tag == final_tag &&
+        if (selected_vpn_tag && (single || paired || triple) && tag == final_tag &&
             IsVpnProbeTarget(profile.Get(), outbounds, tag)) {
           if (api == ProbeRoute::kUnmatched) api = ProbeRoute::kPinned;
-          if (paired && reserve == ProbeRoute::kUnmatched) reserve = ProbeRoute::kPinned;
+          if ((paired || triple) && reserve == ProbeRoute::kUnmatched) reserve = ProbeRoute::kPinned;
+          if (triple && third == ProbeRoute::kUnmatched) third = ProbeRoute::kPinned;
         }
         continue;
       }
@@ -800,12 +810,17 @@ std::optional<std::string> ReadWindowsSmartAccessProbeTarget(const std::string& 
       if (!target || String(target.Get(), L"type") != "direct") continue;
       for (const auto& suffix : *suffixes) {
         if (api == ProbeRoute::kUnmatched && ProbeHostMatchesSuffix(api_host, suffix)) api = ProbeRoute::kDirect;
-        if (reserve == ProbeRoute::kUnmatched && ProbeHostMatchesSuffix(reserve_host, suffix)) reserve = ProbeRoute::kDirect;
+        if (reserve == ProbeRoute::kUnmatched && (ProbeHostMatchesSuffix(reserve_host, suffix) ||
+            (use_api_reserve && ProbeHostMatchesSuffix("app.pokrov.space", suffix)))) reserve = ProbeRoute::kDirect;
+        if (third == ProbeRoute::kUnmatched && ProbeHostMatchesSuffix(sequoia, suffix)) third = ProbeRoute::kDirect;
       }
     }
     // Legacy app-scoped profiles pin only the API and never probe the reserve.
+    quorum = quorum && !api_only && !legacy_pair;
+    if (egress_reserve && quorum) *egress_reserve = EgressProbeReserve::kQuorum;
     if (egress_reserve && api_only) *egress_reserve = EgressProbeReserve::kNone;
-    if (selected_vpn_tag && (api == ProbeRoute::kDirect || (!api_only && reserve == ProbeRoute::kDirect))) {
+    if (selected_vpn_tag && (api == ProbeRoute::kDirect || (!api_only && reserve == ProbeRoute::kDirect) ||
+                            (quorum && third == ProbeRoute::kDirect))) {
       if (!IsVpnProbeTarget(profile.Get(), outbounds, final_tag)) return std::string{};
       *selected_vpn_tag = final_tag;
     }
@@ -826,7 +841,8 @@ std::optional<std::string> ReadWindowsSmartAccessProbeTarget(const std::string& 
     for (const auto* field : {L"domain", L"domain_suffix"}) {
       const auto values = Strings(Array(rule, field).Get());
       if (values && std::any_of(values->begin(), values->end(), [](const auto& value) {
-            return value == "api.pokrov.space" || value == "app.pokrov.space";
+            return value == "api.pokrov.space" || value == "app.pokrov.space" ||
+                value == "birch.portal-privacy.online" || value == "sequoia.portal-privacy.online";
           })) return true;
     }
     return false;
@@ -834,7 +850,9 @@ std::optional<std::string> ReadWindowsSmartAccessProbeTarget(const std::string& 
   auto exact_owned = [](IJsonObject* rule) {
     const auto domains = Strings(Array(rule, L"domain").Get());
     return domains == std::optional<std::vector<std::string>>{{"api.pokrov.space"}} ||
-        domains == std::optional<std::vector<std::string>>{{"api.pokrov.space", "app.pokrov.space"}};
+        domains == std::optional<std::vector<std::string>>{{"api.pokrov.space", "app.pokrov.space"}} ||
+        domains == std::optional<std::vector<std::string>>{{"api.pokrov.space", "app.pokrov.space",
+            "birch.portal-privacy.online", "sequoia.portal-privacy.online"}};
   };
   std::vector<ComPtr<IJsonObject>> owned_routes, owned_dns;
   std::copy_if(routes.begin(), routes.end(), std::back_inserter(owned_routes), [&](const auto& rule) { return owned(rule.Get()); });
@@ -855,7 +873,9 @@ std::optional<std::string> ReadWindowsSmartAccessProbeTarget(const std::string& 
             Strings(Array(rr.Get(), L"domain").Get()) && String(dr.Get(), L"action") == "route" &&
         cache_name.Set(L"disable_cache") && SUCCEEDED(dr->GetNamedBoolean(cache_name.value, &disabled)) && disabled &&
         Number(dr.Get(), L"rewrite_ttl", 0) && resolver && String(resolver.Get(), L"detour") == tag)) return std::string{};
-    if (egress_reserve && Strings(Array(rr.Get(), L"domain").Get())->size() == 2) {
+    if (egress_reserve && Strings(Array(rr.Get(), L"domain").Get())->size() == 4) {
+      *egress_reserve = EgressProbeReserve::kQuorum;
+    } else if (egress_reserve && Strings(Array(rr.Get(), L"domain").Get())->size() == 2) {
       *egress_reserve = EgressProbeReserve::kApi;
     }
     if (!first_provider_qa) return std::nullopt;

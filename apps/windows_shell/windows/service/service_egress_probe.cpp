@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <future>
 #include <charconv>
 #include <cstring>
 #include <string_view>
@@ -37,6 +39,7 @@ struct ProbeTarget {
 constexpr ProbeTarget kProbeTargets[] = {
     {kProbeHostname, L"/api/public/authenticated-egress-probe", L"/api/public/egress-probe-64k"},
     {L"birch.portal-privacy.online", L"/.well-known/pokrov/egress-probe", L"/.well-known/pokrov/egress-probe-64k.bin"},
+    {L"sequoia.portal-privacy.online", L"/.well-known/pokrov/egress-probe", L"/.well-known/pokrov/egress-probe-64k.bin"},
 };
 
 constexpr ProbeTarget kApiReserve = {
@@ -585,13 +588,16 @@ class AuthenticatedEgressProbe final : public RuntimeEgressProbe {
                      std::uint64_t deadline_tick, EgressProbeReserve reserve,
                      std::uint32_t io_timeout_ms) override {
     last_observation_.reset();
-    const auto target_count = reserve == EgressProbeReserve::kNone ? std::size_t{1} : target_count_;
+    const auto target_count = reserve == EgressProbeReserve::kNone ? std::size_t{1} : (std::min)(target_count_, std::size_t{2});
     const CheckInterruption owner = [&] {
       const auto reason = interrupted ? interrupted() : OperationInterruption::kNone;
       if (reason != OperationInterruption::kNone) return reason;
       return periodic && deadline_tick != 0 && ::GetTickCount64() >= deadline_tick
           ? OperationInterruption::kDeadlineExceeded : OperationInterruption::kNone;
     };
+    if (reserve == EgressProbeReserve::kQuorum) {
+      return VerifyQuorum(owner, periodic, deadline_tick, io_timeout_ms);
+    }
     std::string failure = "core_egress_probe_failed";
     bool invalid_proof_response = false;
     for (int attempt = 0; attempt < 3 && !Interrupted(owner); ++attempt) {
@@ -651,6 +657,62 @@ class AuthenticatedEgressProbe final : public RuntimeEgressProbe {
   }
 
  private:
+  // Keep the owner callback and event sink on the service thread. Workers own
+  // separate DNS, Schannel and diagnostic state and are joined before return.
+  std::string VerifyQuorum(const CheckInterruption& owner, bool periodic,
+                           std::uint64_t deadline, std::uint32_t timeout) {
+    constexpr auto count = std::size(kProbeTargets);
+    if (target_count_ != count || Interrupted(owner)) return "core_egress_probe_failed";
+    struct Vote {
+      std::string failure;
+      std::optional<EgressProbeObservation> observation;
+    };
+    std::atomic<bool> stop{false};
+    std::array<std::future<Vote>, count> workers;
+    try {
+      for (std::size_t i = 0; i < count; ++i) {
+        workers[i] = std::async(std::launch::async, [&, i] {
+          AuthenticatedEgressProbe worker(targets_, target_count_, api_reserve_, port_,
+                                          secure_, tun_dns_, nullptr, loopback_tun_ipv4_);
+          const CheckInterruption check = [&] {
+            return stop.load() ? OperationInterruption::kCancelled : OperationInterruption::kNone;
+          };
+          const auto kind = i == 0 ? EgressProbeTarget::kOwnedApi : EgressProbeTarget::kOwnedReserve;
+          auto failure = worker.ProbeOnce(targets_[i], periodic, check, kind, deadline, timeout);
+          return Vote{std::move(failure), worker.LastObservation()};
+        });
+      }
+      int passed = 0, failed = 0;
+      bool unavailable = false;
+      while (!Interrupted(owner)) {
+        for (auto& worker : workers) {
+          if (!worker.valid() || worker.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) continue;
+          auto vote = worker.get();
+          last_observation_ = vote.observation;
+          if (events_ && vote.observation) {
+            const auto& obs = *vote.observation;
+            events_->RecordEgressProbeObservation(obs.stage, obs.outcome, obs.error_domain, obs.error_code, obs.elapsed_ms);
+          }
+          if (vote.failure.empty()) ++passed;
+          else ++failed;
+          unavailable |= vote.failure == "core_egress_probe_unavailable";
+          if (passed == 2 || failed == 2) {
+            stop.store(true);
+            for (auto& pending : workers) if (pending.valid()) pending.wait();
+            if (Interrupted(owner)) return "core_egress_probe_failed";
+            if (passed == 2) return "";
+            return unavailable ? "core_egress_probe_unavailable" : vote.failure;
+          }
+        }
+        ::Sleep(5);
+      }
+    } catch (const std::system_error&) {
+      // A worker could not start. Never accept a partial set of results.
+    }
+    stop.store(true);
+    return "core_egress_probe_failed";
+  }
+
   void RecordObservation(const ProbeObservation& observation, ULONGLONG started,
                          bool succeeded, const CheckInterruption& interrupted) {
     const auto interruption = interrupted ? interrupted() : OperationInterruption::kNone;
@@ -753,10 +815,11 @@ std::unique_ptr<RuntimeEgressProbe> CreateLoopbackEgressProbeForTest(
   static constexpr ProbeTarget targets[] = {
       {L"127.0.0.1", kProbeTargets[0].proof_path, kProbeTargets[0].data_path},
       {L"127.0.0.1", kProbeTargets[1].proof_path, kProbeTargets[1].data_path},
+      {L"127.0.0.1", kProbeTargets[2].proof_path, kProbeTargets[2].data_path},
   };
   static constexpr ProbeTarget api_reserve{L"127.0.0.1", kApiReserve.proof_path, kApiReserve.data_path};
   return std::make_unique<AuthenticatedEgressProbe>(
-      targets, reserve ? 2 : 1, api_reserve, port, secure, false, events, expected_tun_ipv4);
+      targets, reserve ? std::size(targets) : 1, api_reserve, port, secure, false, events, expected_tun_ipv4);
 }
 
 std::wstring QueryLoopbackProbeAddressForTest(std::uint16_t port,
