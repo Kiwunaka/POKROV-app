@@ -260,7 +260,7 @@ class _TransportProfilePreparation {
         // ATS uses its scoped verifier stages; the legacy URL probe is outside
         // the admitted probe set and cannot settle bound protection.
         quickSettingsEligible: false, coreEgressProbeRequired: false,
-      ), captured, hostPlatform: platform, catalogPolicy: catalogPolicy,
+      ), captured, hostPlatform: platform, catalogPolicy: catalogPolicy, coreVersion: runtime.coreVersion,
          catalogAccessState: routingIntent.catalogAccessState,
         nativeCatalogWindowVersion: runtime.routingCatalogWindowVersion,
         nativeSmartAccessLeaseVersion: runtime.smartAccessLeaseVersion);

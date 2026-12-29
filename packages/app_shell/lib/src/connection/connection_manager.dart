@@ -2944,7 +2944,7 @@ class ConnectionManager extends ChangeNotifier {
           _appContext.hostPlatform == HostPlatform.windows);
 
   bool get _usesOwnedWindowsDns =>
-      _appContext.hostPlatform == HostPlatform.windows && windowsOwnedDnsConfigured;
+      _appContext.hostPlatform == HostPlatform.windows && ownedDnsConfigured;
 
   bool get _localSmartAccessSelected =>
       !_usesOwnedWindowsDns &&
@@ -3792,10 +3792,12 @@ class ConnectionManager extends ChangeNotifier {
   Future<RuntimeCandidateProbeResult> _probeManagedCandidate(RuntimeCandidateProbing probing,
       ManagedProfilePayload payload, {required String context, required Future<void> cancelled,
       required Duration timeout, required int generation, required void Function() requireCurrent}) async {
-    if (_usesOwnedWindowsDns) {
+    if (ownedDnsConfigured) {
       try {
-        payload = applyWindowsOwnedDns(payload,
-            preset: _clientExperience.routingPreferences.dnsPreset);
+        payload = applyManagedTunnelDns(payload,
+            hostPlatform: _appContext.hostPlatform,
+            coreVersion: _runtimeSnapshot?.coreVersion,
+            preset: _clientExperience.routingPreferences.effectiveDnsPreset);
       } on RoutingCatalogFailure {
         return RuntimeCandidateProbeResult.adapterFailed;
       }
@@ -4619,6 +4621,7 @@ class ConnectionManager extends ChangeNotifier {
                 selectedCatalogServiceIds: {_activeFirstProviderQa!.permit.serviceId}),
         hostPlatform: _appContext.hostPlatform,
         catalogPolicy: catalogPolicy,
+        coreVersion: _runtimeSnapshot?.coreVersion,
         catalogAccessState: localSmartAccessState,
         physicalIpv6Available: physicalIpv6Available,
         nativeCatalogWindowVersion: nativeCatalogWindowVersion,

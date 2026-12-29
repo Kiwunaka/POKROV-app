@@ -114,7 +114,7 @@ void main() {
           const String.fromEnvironment('POKROV_WINDOWS_DNS_SERVER_NAME'));
       expect(server['tls']['insecure'], isNull);
     }
-  }, skip: !windowsOwnedDnsConfigured);
+  }, skip: !ownedDnsConfigured);
 
   test('Windows uses the selected DoH inside the VPN and bootstraps it with POKROV', () {
     final dns = _dnsConfig(PokrovRoutingPreferences.fromJson({
@@ -129,9 +129,90 @@ void main() {
     final bootstrap = servers.singleWhere((s) => s['tag'] == selected['domain_resolver']);
     expect(bootstrap['type'], 'tls');
     expect(servers.map((s) => s['detour']), everyElement('proxy'));
-  }, skip: !windowsOwnedDnsConfigured);
+  }, skip: !ownedDnsConfigured);
 
-  test('Windows candidate probing keeps the whitelist carrier resolver', () {
+  for (final platform in [HostPlatform.android, HostPlatform.windows]) {
+    Map dnsFor(ManagedProfilePayload profile, {String? version = '1.2.29',
+        PokrovDnsPreset preset = PokrovDnsPreset.automatic}) =>
+        jsonDecode(applyPokrovRoutingPreferences(profile,
+          const PokrovRoutingPreferences.defaults().copyWith(dnsPreset: preset),
+          hostPlatform: platform, coreVersion: version,
+        ).configPayload)['dns'] as Map;
+    Map selected(Map dns) => (dns['servers'] as List).singleWhere(
+        (server) => server['tag'] == dns['final']) as Map;
+
+    test('${platform.name} protects legacy DNS without changing local rules or rejection', () {
+      final p = _profile(mode: RouteMode.allExceptRu);
+      final raw = jsonDecode(p.configPayload);
+      raw['dns'] = {
+        'servers': [
+          {'tag': 'bootstrap', 'address': 'local', 'detour': 'direct'},
+          {'tag': 'google', 'address': '8.8.8.8', 'detour': 'proxy'},
+          {'tag': 'blocked', 'address': 'rcode://refused'},
+          {'tag': 'pokrov-smart-access-dns-test', 'type': 'https',
+            'server': '192.0.2.12', 'path': '/custom', 'tls': {'enabled': true, 'server_name': 'service.example'}},
+        ],
+        'rules': [
+          {'domain': ['blocked.example'], 'server': 'blocked'},
+          {'domain_suffix': ['ru'], 'server': 'bootstrap'},
+        ],
+        'final': 'google',
+      };
+      final profile = p.copyWith(configPayload: jsonEncode(raw));
+      final dns = dnsFor(profile, version: 'v1.2.29');
+      final server = selected(dns);
+      expect(server['type'], 'tls');
+      expect(server['server_port'], 853);
+      expect(server['detour'], 'proxy');
+      expect(server['tls']['enabled'], isTrue);
+      expect(server['tls']['insecure'], isNull);
+      expect(server['domain_resolver'], isNull);
+      expect(server['pokrov_quad9_fallback'], isTrue);
+      expect(dns['rules'][0]['rcode'], 'REFUSED');
+      expect(dns['rules'][1]['server'], 'bootstrap');
+      final bootstrap = (dns['servers'] as List).first;
+      expect(bootstrap['type'], platform == HostPlatform.android ? 'local' : 'tls');
+      expect((dns['servers'] as List).singleWhere((s) => s['tag'] == 'pokrov-smart-access-dns-test'),
+          raw['dns']['servers'][3]);
+      for (final version in ['1.2.28', null, 'broken']) {
+        expect(selected(dnsFor(profile, version: version)).containsKey('pokrov_quad9_fallback'), isFalse);
+      }
+    }, skip: !ownedDnsConfigured);
+
+    test('${platform.name} manual Quad9 and WARP exits have no DNS bootstrap dependency', () {
+      final dns = dnsFor(_profile(), preset: PokrovDnsPreset.quad9);
+      final direct = selected(dns);
+      expect(direct['server'], '9.9.9.9');
+      expect(direct['type'], 'https');
+      expect(direct['tls'], {'enabled': true, 'server_name': 'dns.quad9.net'});
+      expect(direct['detour'], 'proxy');
+      expect(direct['domain_resolver'], isNull);
+      expect(direct['pokrov_quad9_fallback'], isNull);
+      for (final mode in ['warp_direct', 'warp_over_proxy', 'proxy_over_warp']) {
+        final policy = WarpRuntimePolicy.clientLocalDefault.copyWith(mode: mode, userConsented: true);
+        final server = selected(dnsFor(_profile().copyWith(warpPolicy: policy)));
+        expect(server['type'], mode == 'proxy_over_warp' ? 'tls' : 'https');
+        expect(server['domain_resolver'], isNull);
+        if (mode != 'proxy_over_warp') expect(server['server'], '9.9.9.9');
+      }
+    }, skip: !ownedDnsConfigured);
+
+    test('${platform.name} retains the filtered AWG peer DNS', () {
+      final p = _profile();
+      final raw = jsonDecode(p.configPayload);
+      raw['outbounds'].removeLast();
+      raw['endpoints'] = [{'type': 'awg', 'tag': 'proxy',
+        'domain_resolver': {'server': 'dns-remote', 'strategy': 'ipv4_only'}}];
+      raw['dns']['servers'][0]['address'] = '10.70.0.1';
+      final dns = dnsFor(p.copyWith(configPayload: jsonEncode(raw)));
+      final answer = selected(dns);
+      expect(answer['server'], '10.70.0.1');
+      expect(answer['detour'], 'proxy');
+      expect(answer.containsKey('pokrov_quad9_fallback'), isFalse);
+    }, skip: !ownedDnsConfigured);
+  }
+
+  test('Candidate probing keeps the whitelist carrier resolver', () {
     final mts = TransportCandidate(
       candidateRef: 'nl:mts_vless', profileRef: 'mts_vless', nodeCode: 'nl',
       countryCode: 'NL', protocol: 'vless', transport: 'mts', protection: 'noise',
@@ -144,7 +225,10 @@ void main() {
         selectedCandidateRef: mts.candidateRef, candidates: [mts]),
       materialCandidateRef: mts.candidateRef,
     );
-    expect(applyWindowsOwnedDns(payload), same(payload));
+    for (final platform in [HostPlatform.windows, HostPlatform.android]) {
+      expect(applyManagedTunnelDns(payload, hostPlatform: platform,
+          coreVersion: '1.2.29', preset: PokrovDnsPreset.automatic), same(payload));
+    }
   });
 
   test('Windows owned DNS keeps all three proof hosts on the app tunnel', () {
@@ -159,19 +243,20 @@ void main() {
         (rule['process_name'] as List?)?.contains('pokrov_service.exe') == true);
     expect(probe['domain'], ['api.pokrov.space', 'birch.portal-privacy.online', 'sequoia.portal-privacy.online']);
     expect(probe['outbound'], 'proxy');
-  }, skip: !windowsOwnedDnsConfigured);
+  }, skip: !ownedDnsConfigured);
 
   test('Windows owned DNS rejects a cached profile with a named VPN peer', () {
     final profile = _profile();
     final config = jsonDecode(profile.configPayload) as Map;
     (config['outbounds'] as List).last['server'] = 'peer.example';
     expect(
-      () => applyWindowsOwnedDns(profile.copyWith(configPayload: jsonEncode(config))),
+      () => applyManagedTunnelDns(profile.copyWith(configPayload: jsonEncode(config)),
+          hostPlatform: HostPlatform.windows, coreVersion: '1.2.29', preset: PokrovDnsPreset.automatic),
       throwsA(isA<RoutingCatalogFailure>().having(
         (failure) => failure.code, 'code', 'windows_peer_address_unavailable',
       )),
     );
-  }, skip: !windowsOwnedDnsConfigured);
+  }, skip: !ownedDnsConfigured);
 
   test('YouTube prefers BOOST even with a manual US exit and never changes other traffic', () {
     TransportCandidate candidate(String node, {String protocol = 'vless'}) => TransportCandidate(
@@ -343,7 +428,7 @@ void main() {
               _dnsConfig(_storedDns(url, transport: transport), platform);
           expect(actual, expected,
               reason: '${platform.name}/${transport.name}: $url');
-          expect(actual['final'], platform == HostPlatform.windows && windowsOwnedDnsConfigured
+          expect(actual['final'], platform == HostPlatform.windows && ownedDnsConfigured
               ? 'pokrov-owned-dns' : 'dns-remote');
           expect(
               (actual['servers'] as List)
@@ -367,7 +452,7 @@ void main() {
       expect(preferences.customDnsError, isNull);
       final uri = Uri.parse(url);
       final dns = _dnsConfig(preferences, HostPlatform.windows);
-      if (windowsOwnedDnsConfigured) {
+      if (ownedDnsConfigured) {
         expect(dns['final'], 'pokrov-owned-dns');
         expect((dns['servers'] as List).map((s) => s['detour']), everyElement('proxy'));
         continue;
@@ -404,7 +489,7 @@ void main() {
               HostPlatform.windows, mode: mode));
       Map directDns() => _dnsConfig(_storedDns('https://dns.example/dns-query',
           transport: PokrovDnsTransport.direct), HostPlatform.windows, mode: mode);
-      if (windowsOwnedDnsConfigured) {
+      if (ownedDnsConfigured) {
         expect(directDns(), _dnsConfig(automatic, HostPlatform.windows, mode: mode));
       } else {
         expect(directDns, throwsA(isA<RoutingCatalogFailure>().having((failure) => failure.code,

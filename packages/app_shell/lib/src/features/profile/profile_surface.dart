@@ -396,7 +396,7 @@ class _ProfileSection extends StatelessWidget {
     const app = 'Приложение';
     const expert = ui.pokrovExpertGroup;
     final windows = appContext.hostPlatform == HostPlatform.windows;
-    final managedDns = windows && windowsOwnedDnsConfigured;
+    final managedDns = windows && ownedDnsConfigured;
     final appSettings = windows
         ? () => _showWindowsShellPreferencesSheet(context, preferences: windowsShellPreferences,
             onChanged: onWindowsShellPreferencesChanged)

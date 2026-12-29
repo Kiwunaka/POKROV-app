@@ -17,10 +17,7 @@ ManagedProfilePayload applyPokrovYouTubeFailover(ManagedProfilePayload payload, 
       (!warpExit && selected.nodeCode == 'xb')) return payload;
   if (warpExit) {
     // Core 1.2.27 accepts a protected WARP endpoint as the YouTube reserve.
-    final version = RegExp(r'^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:[+-].*)?$').firstMatch(coreVersion ?? '');
-    if (version == null) return payload;
-    final release = (int.parse(version[1]!), int.parse(version[2]!), int.parse(version[3]!));
-    if (release case (0, _, _) || (1, < 2, _) || (1, 2, < 27)) return payload;
+    if (!_coreSupportsRelease(coreVersion, 2, 27)) return payload;
   }
 
   final config = _routingMap(jsonDecode(payload.configPayload));

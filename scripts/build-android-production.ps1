@@ -27,6 +27,12 @@ if (-not $TransportTrustDefinesFile) {
 $transportTrustArguments = @()
 if ($TransportTrustDefinesFile) {
   $transportTrustPath = (Resolve-Path -LiteralPath $TransportTrustDefinesFile -ErrorAction Stop).Path
+  $transportTrustDefines = [IO.File]::ReadAllText($transportTrustPath) | ConvertFrom-Json
+  $dnsIp = $null
+  if (-not [Net.IPAddress]::TryParse([string]$transportTrustDefines.POKROV_WINDOWS_DNS_ADDRESS, [ref]$dnsIp) -or
+      [string]$transportTrustDefines.POKROV_WINDOWS_DNS_SERVER_NAME -notmatch '^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$') {
+    throw 'Android builds require the owned DNS address and TLS server name in the transport trust defines.'
+  }
   $transportTrustArguments = @("--dart-define-from-file=$transportTrustPath")
 }
 

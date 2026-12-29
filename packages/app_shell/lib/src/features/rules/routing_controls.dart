@@ -277,7 +277,7 @@ class _DnsAndLanCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final customDnsError = preferences.customDnsError;
     final ownedWindowsDns =
-        hostPlatform == HostPlatform.windows && windowsOwnedDnsConfigured;
+        hostPlatform == HostPlatform.windows && ownedDnsConfigured;
     final windowsAppScope = hostPlatform == HostPlatform.windows &&
         const {RouteMode.selectedApps, RouteMode.excludedApps}.contains(fallbackMode);
     if (target == _RuleTarget.lan) {
@@ -1341,9 +1341,9 @@ Future<void> _showDnsPresetSheet(
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  managed
-                      ? 'По умолчанию используется POKROV. Если выбрать другой сервис, он получит DNS-запросы через HTTPS внутри VPN.'
-                      : '«Автоматически» сохраняет DNS профиля POKROV. Внешние варианты используют DNS-over-HTTPS; путь DoH можно изменить после выбора.',
+                  ownedDnsConfigured
+                      ? 'В обычном VPN по умолчанию работает DNS от POKROV. При сбое запрос получит Quad9 через VPN. При выходе через WARP сразу используется Quad9.'
+                      : '«Автоматически» сохраняет DNS профиля POKROV. Другие сервисы получают запросы через HTTPS.',
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: p.muted,
                       ),

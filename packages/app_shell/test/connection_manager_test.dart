@@ -1897,6 +1897,7 @@ void main() {
         return verified;
       };
       final runtime = _PersistentCatalogRuntime()
+        ..coreVersion = '1.2.29'
         ..phase = RuntimePhase.configStaged..stagedProfile = 'old-profile'..profileDigest = 'e' * 64
         ..retainedWorker = false..crashedCatalogDigest = catalog.payloadSha256..catalogWithdrawn = withdrawn;
       final allowed = decision == 'current';
@@ -1926,6 +1927,13 @@ void main() {
       void checkRoutes(ManagedProfilePayload staged) {
         final config = jsonDecode(staged.configPayload) as Map;
         expect((config['_meta'] as Map?)?['local_dpi'], isNull);
+        if (ownedDnsConfigured) {
+          final dns = config['dns'] as Map;
+          final protected = (dns['servers'] as List).singleWhere((s) => s['tag'] == dns['final']);
+          expect(protected['type'], 'tls');
+          expect(protected['detour'], 'proxy');
+          expect(protected['pokrov_quad9_fallback'], isTrue);
+        }
         if (allowed) {
           expect((config['outbounds'] as List).last['outbounds'], ['pokrov-youtube-boost', 'exit']);
           expect(config['route']['final'], 'proxy');
@@ -2974,9 +2982,9 @@ void main() {
       await tester.runAsync(manager.refresh);
       expect(manager.snapshot?.phase, RuntimePhase.initialized);
       expect(manager.snapshot?.coreVersion, '1.2.12');
-      expect(manager.firstProviderQaAdmissionId, windowsOwnedDnsConfigured ? isNull : admissionId);
+      expect(manager.firstProviderQaAdmissionId, ownedDnsConfigured ? isNull : admissionId);
       expect(manager.firstProviderQaAvailability,
-          (pendingPresent: true, reason: windowsOwnedDnsConfigured
+          (pendingPresent: true, reason: ownedDnsConfigured
               ? PokrovFirstProviderQaAvailabilityReason.managedWindowsDns
               : PokrovFirstProviderQaAvailabilityReason.ready));
       final report = PokrovDiagnosticsPresenter.fromRuntime(
@@ -3000,7 +3008,7 @@ void main() {
       await _openTechnicalDiagnostics(tester);
       final card = find.byKey(const ValueKey('diagnostics-first-provider-qa'));
       final start = find.byKey(const ValueKey('diagnostics-first-provider-qa-start'));
-      if (windowsOwnedDnsConfigured) {
+      if (ownedDnsConfigured) {
         expect(card, findsNothing);
         expect(start, findsNothing);
       } else {
@@ -3014,12 +3022,12 @@ void main() {
       await tester.tap(find.descendant(of: details, matching: find.text('Технические сведения')));
       await tester.pumpAndSettle();
       expect(find.text('Допуск в приложении: да'), findsOneWidget);
-      expect(find.textContaining(windowsOwnedDnsConfigured ? 'DNS от POKROV' : '(ready)'), findsOneWidget);
+      expect(find.textContaining(ownedDnsConfigured ? 'DNS от POKROV' : '(ready)'), findsOneWidget);
       account.updateSubscriptionInfo(ClientSubscriptionInfo.fromJson({'lane': 'paid', 'access_state': 'paid_unlimited'}));
       await tester.tap(find.byKey(const ValueKey('diagnostics-refresh-action')));
       await tester.pumpAndSettle();
       expect(find.text('Допуск в приложении: нет'), findsOneWidget);
-      expect(find.textContaining(windowsOwnedDnsConfigured ? '(managedWindowsDns)' : '(pendingAbsent)'), findsOneWidget,
+      expect(find.textContaining(ownedDnsConfigured ? '(managedWindowsDns)' : '(pendingAbsent)'), findsOneWidget,
           reason: 'normal Diagnostics refresh reads current eligibility instead of the initial open value');
       expect(claimClicks, 0);
       expect(httpCalls, 0);
@@ -4043,7 +4051,7 @@ void main() {
     await _saveSettings(tester);
     expect(store.saved.routingPreferences.dnsPreset, PokrovDnsPreset.quad9);
     expect(store.saved.routingPreferences.dnsTransport, PokrovDnsTransport.vpn);
-  }, skip: !windowsOwnedDnsConfigured);
+  }, skip: !ownedDnsConfigured);
 
   testWidgets('Windows app scope explains shared DNS and permits disabling saved direct DNS', (tester) async {
     final store = await _openDnsSettings(tester, routeMode: RouteMode.selectedApps,

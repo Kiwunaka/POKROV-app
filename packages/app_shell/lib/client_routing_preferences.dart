@@ -10,11 +10,11 @@ import 'routing_catalog_policy.dart';
 
 part 'src/connection/youtube_routing.dart';
 
-const _windowsDnsAddress = String.fromEnvironment('POKROV_WINDOWS_DNS_ADDRESS');
-const _windowsDnsServerName =
+// These existing trust-file keys now pin the same resolver on both platforms.
+const _ownedDnsAddress = String.fromEnvironment('POKROV_WINDOWS_DNS_ADDRESS');
+const _ownedDnsServerName =
     String.fromEnvironment('POKROV_WINDOWS_DNS_SERVER_NAME');
-const windowsOwnedDnsConfigured =
-    _windowsDnsAddress != '' && _windowsDnsServerName != '';
+const ownedDnsConfigured = _ownedDnsAddress != '' && _ownedDnsServerName != '';
 
 enum PokrovPurposeRoute { video, ai, social, games, ruDirect }
 
@@ -388,6 +388,9 @@ class PokrovRoutingPreferences {
         _ => dnsPreset.address,
       };
 
+  PokrovDnsPreset get effectiveDnsPreset =>
+      effectiveDnsAddress == null ? PokrovDnsPreset.automatic : dnsPreset;
+
   String? get customDnsError => dnsPreset == PokrovDnsPreset.custom
       ? pokrovDnsUrlValidationError(customDnsUrl) : null;
 
@@ -569,6 +572,7 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
   bool? physicalIpv6Available,
   int nativeCatalogWindowVersion = 0,
   int nativeSmartAccessLeaseVersion = 0,
+  String? coreVersion,
   List<String> defaultRuAppPackageIds = const <String>[],
 }) {
   // Recovery and foreground starts must use the same local choice. The
@@ -576,8 +580,14 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
   payload = payload.copyWith(killSwitch: preferences.killSwitch);
   // The DNS resolver attached to the whitelist profile follows its VPN exit.
   final ownedDns = hostPlatform == HostPlatform.windows &&
-      windowsOwnedDnsConfigured && payload.materialCandidate?.usesWhitelistTransport != true;
-  final preset = preferences.dnsPreset;
+      ownedDnsConfigured && payload.materialCandidate?.usesWhitelistTransport != true;
+  final preset = preferences.effectiveDnsPreset;
+  ManagedProfilePayload finish(ManagedProfilePayload value) {
+    final normalized = _applyAllExceptRuDefaults(value, hostPlatform, defaultRuAppPackageIds);
+    if (catalogPolicy?.vpnAvailable == false) return normalized;
+    return applyManagedTunnelDns(normalized,
+        hostPlatform: hostPlatform, preset: preset, coreVersion: coreVersion);
+  }
   if (ownedDns || payload.materialCandidate?.usesWhitelistTransport == true) {
     preferences = preferences.copyWith(
       dnsPreset: PokrovDnsPreset.automatic,
@@ -591,9 +601,7 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
       physicalIpv6Available: physicalIpv6Available,
       nativeWindowVersion: nativeCatalogWindowVersion,
       nativeSmartAccessLeaseVersion: nativeSmartAccessLeaseVersion);
-    final routed = _applyAllExceptRuDefaults(configured, hostPlatform,
-        defaultRuAppPackageIds);
-    return ownedDns ? applyWindowsOwnedDns(routed, preset: preset) : routed;
+    return finish(configured);
   }
   if (payload.routeMode == RouteMode.selectiveServices) {
     throw const RoutingCatalogFailure('catalog_selective_policy_required');
@@ -737,16 +745,8 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
     final servers = _routingListOfMaps(dns['servers'])
       ..removeWhere(
           (server) => _routingText(server['tag']) == 'pokrov-user-dns');
-    final bootstrap = InternetAddress.tryParse(Uri.parse(dnsAddress).host) == null
-        ? _dnsBootstrapResolverTag(servers,
-            protectedDetour: directDns ? null : proxyTag)
-        : null;
-    servers.insert(0, <String, dynamic>{
-      'tag': 'pokrov-user-dns',
-      'address': dnsAddress,
-      if (bootstrap != null) 'address_resolver': bootstrap,
-      'detour': directDns ? directTag : proxyTag,
-    });
+    servers.insert(0, _userDnsServer(servers, preferences.dnsPreset, dnsAddress,
+        'pokrov-user-dns', directDns ? directTag : proxyTag, direct: directDns));
     dns['servers'] = servers;
     dns['final'] = 'pokrov-user-dns';
     dns['independent_cache'] = true;
@@ -762,50 +762,91 @@ ManagedProfilePayload applyPokrovRoutingPreferences(
     _retargetBoundAwgDnsResolver(config, previousDnsFinal);
   }
 
-  final routed = _applyAllExceptRuDefaults(
-      payload.copyWith(configPayload: jsonEncode(config), lanScopeVersion: 1, lanSubnets: lanSubnets),
-      hostPlatform, defaultRuAppPackageIds);
-  return ownedDns ? applyWindowsOwnedDns(routed, preset: preset) : routed;
+  return finish(payload.copyWith(configPayload: jsonEncode(config),
+      lanScopeVersion: 1, lanSubnets: lanSubnets));
 }
 
-ManagedProfilePayload applyWindowsOwnedDns(ManagedProfilePayload payload,
-    {PokrovDnsPreset preset = PokrovDnsPreset.automatic}) {
-  if (payload.materialCandidate?.usesWhitelistTransport == true) return payload;
+bool _coreSupportsRelease(String? version, int minor, int patch) {
+  final match = RegExp(r'^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:[+-].*)?$')
+      .firstMatch(version ?? '');
+  if (match == null) return false;
+  final major = int.parse(match[1]!);
+  final actualMinor = int.parse(match[2]!);
+  return major > 1 || major == 1 &&
+      (actualMinor > minor || actualMinor == minor && int.parse(match[3]!) >= patch);
+}
+
+Map<String, dynamic> _quad9Server(String tag, String detour) => {
+  'tag': tag, 'type': 'https', 'server': '9.9.9.9', 'server_port': 443,
+  'path': '/dns-query', 'detour': detour,
+  'tls': {'enabled': true, 'server_name': 'dns.quad9.net'},
+};
+
+Map<String, dynamic> _userDnsServer(List<Map<String, dynamic>> servers,
+    PokrovDnsPreset preset, String address, String tag, String detour, {required bool direct}) {
+  if (preset == PokrovDnsPreset.quad9) return _quad9Server(tag, detour);
+  return {
+    'tag': tag, 'address': address, 'detour': detour,
+    if (InternetAddress.tryParse(Uri.parse(address).host) == null)
+      'address_resolver': _dnsBootstrapResolverTag(servers, protectedDetour: direct ? null : detour),
+  };
+}
+
+ManagedProfilePayload applyManagedTunnelDns(ManagedProfilePayload payload, {
+  required HostPlatform hostPlatform,
+  required String? coreVersion,
+  required PokrovDnsPreset preset,
+}) {
+  final windows = hostPlatform == HostPlatform.windows;
+  if (!ownedDnsConfigured || (!windows && hostPlatform != HostPlatform.android) ||
+      payload.materialCandidate?.usesWhitelistTransport == true) return payload;
+  final quad9 = preset == PokrovDnsPreset.quad9;
+  if (!windows && preset != PokrovDnsPreset.automatic) return payload;
   final config = _routingMap(jsonDecode(payload.configPayload));
+  final dns = _routingMap(config['dns']);
   final outbounds = _routingListOfMaps(config['outbounds']);
   final endpoints = _routingListOfMaps(config['endpoints']);
   final route = _routingMap(config['route']);
   final vpn = _resolveProxyTag(outbounds, endpoints, route);
-  if (vpn.isEmpty || InternetAddress.tryParse(_windowsDnsAddress) == null) {
-    throw const RoutingCatalogFailure('windows_owned_dns_invalid');
+  if (!windows && (vpn.isEmpty || dns.isEmpty)) return payload;
+  if (vpn.isEmpty || InternetAddress.tryParse(_ownedDnsAddress) == null) {
+    throw const RoutingCatalogFailure('catalog_dns_lane_invalid');
   }
 
   const owned = 'pokrov-owned-dns';
   // The issuer supplies tunnel peer IPs. Older cached profiles with hostnames
   // must refresh rather than use the Windows resolver outside the tunnel.
-  for (final dialer in [...outbounds, ...endpoints]) {
-    final addresses = [
-      _routingText(dialer['server']),
-      for (final peer in _routingListOfMaps(dialer['peers']))
-        _routingText(peer['address']),
-    ];
-    if (addresses.any((address) =>
-        address.isNotEmpty && InternetAddress.tryParse(address) == null)) {
-      throw const RoutingCatalogFailure('windows_peer_address_unavailable');
+  if (windows) {
+    for (final dialer in [...outbounds, ...endpoints]) {
+      final addresses = [
+        _routingText(dialer['server']),
+        for (final peer in _routingListOfMaps(dialer['peers']))
+          _routingText(peer['address']),
+      ];
+      if (addresses.any((address) =>
+          address.isNotEmpty && InternetAddress.tryParse(address) == null)) {
+        throw const RoutingCatalogFailure('windows_peer_address_unavailable');
+      }
     }
   }
+  // Runtime replaces the VPN detour with WARP in these two modes.
+  // The private DoT ingress accepts traffic only from POKROV exits.
+  final warp = payload.warpPolicy;
+  final warpExit = warp.canEnableRuntime && const {'warp_direct', 'warp_over_proxy'}.contains(warp.mode);
   final doh = preset.address == null ? null : Uri.parse(preset.address!);
   const bootstrap = 'pokrov-doh-bootstrap';
-  final needsBootstrap = doh != null && InternetAddress.tryParse(doh.host) == null;
-  Map<String, dynamic> pokrov(String tag) => {
+  final needsBootstrap = doh != null && !quad9 && InternetAddress.tryParse(doh.host) == null;
+  final fallback = doh == null && _coreSupportsRelease(coreVersion, 2, 29);
+  Map<String, dynamic> pokrov(String tag) => warpExit ? _quad9Server(tag, vpn) : {
     'tag': tag,
     'type': 'tls',
-    'server': _windowsDnsAddress,
+    'server': _ownedDnsAddress,
     'server_port': 853,
     'detour': vpn,
-    'tls': {'enabled': true, 'server_name': _windowsDnsServerName},
+    'tls': {'enabled': true, 'server_name': _ownedDnsServerName},
+    if (fallback) 'pokrov_quad9_fallback': true,
   };
-  Map<String, dynamic> resolver(String tag) => doh == null ? pokrov(tag) : {
+  Map<String, dynamic> resolver(String tag) => doh == null ? pokrov(tag) : quad9 ? _quad9Server(tag, vpn) : {
     'tag': tag,
     'type': 'https',
     'server': doh.host,
@@ -815,23 +856,40 @@ ManagedProfilePayload applyWindowsOwnedDns(ManagedProfilePayload payload,
     if (needsBootstrap) 'domain_resolver': bootstrap,
     'tls': {'enabled': true, 'server_name': doh.host},
   };
-  final dns = _routingMap(config['dns']);
+  final servers = _routingListOfMaps(dns['servers']);
+  // Filtered AWG has a peer-bound resolver inside the tunnel. Keep it as
+  // the DNS target, including direct queries protected by Windows.
+  final boundTags = {
+    for (final endpoint in endpoints)
+      if (endpoint['type'] == 'awg' && endpoint['tag'] == vpn)
+        _routingText(_routingMap(endpoint['domain_resolver'])['server']),
+  }..remove('');
+  final awg = doh == null ? servers.where((server) =>
+      boundTags.contains(server['tag']) && server['detour'] == vpn &&
+      InternetAddress.tryParse(_routingText(server['server'] ?? server['address'])) != null &&
+      const {null, 'legacy', 'udp', 'tcp'}.contains(server['type'])).firstOrNull : null;
+  Map<String, dynamic> rewrite(Map<String, dynamic> server) {
+    final tag = _routingText(server['tag']);
+    if (const {'hosts', 'fakeip'}.contains(server['type']) ||
+        _routingText(server['address']).startsWith('rcode://') ||
+        tag.startsWith('pokrov-smart-access-dns-')) return server;
+    if (!windows) {
+      // Android uses the physical network to bootstrap tunnel peers and
+      // for explicit direct rules. Preserve those lanes and their tags.
+      if (server['detour'] != vpn || server['type'] == 'local' ||
+          server['address'] == 'local' || awg != null) return server;
+    }
+    return awg == null ? resolver(tag) : {...awg, 'tag': tag};
+  }
   dns['servers'] = [
-    if (needsBootstrap) pokrov(bootstrap),
-    for (final server in _routingListOfMaps(dns['servers'])
-        .where((server) => server['tag'] != owned && server['tag'] != bootstrap))
-      if (const {'hosts', 'fakeip'}.contains(server['type']) ||
-          _routingText(server['address']).startsWith('rcode://'))
-        server
-      else
-        resolver(_routingText(server['tag'])),
-    resolver(owned),
+    if (windows && needsBootstrap) pokrov(bootstrap),
+    for (final server in servers)
+      if (!windows || server['tag'] != owned && server['tag'] != bootstrap)
+        rewrite(server),
+    if (windows) rewrite({'tag': owned}),
   ];
-  dns['final'] = owned;
+  if (windows) dns['final'] = owned;
   config['dns'] = dns;
-
-  if (outbounds.isNotEmpty) config['outbounds'] = outbounds;
-  if (endpoints.isNotEmpty) config['endpoints'] = endpoints;
   return payload.copyWith(configPayload: jsonEncode(config));
 }
 
@@ -1112,16 +1170,10 @@ ManagedProfilePayload _applyCatalogRoutingPreferences(
     vpnDns = 'pokrov-catalog-user-dns-vpn';
     directDns = 'pokrov-catalog-user-dns-direct';
     servers.removeWhere((server) => server['tag'] == vpnDns || server['tag'] == directDns);
-    final needsBootstrap = InternetAddress.tryParse(Uri.parse(dnsAddress).host) == null;
-    final vpnBootstrap = needsBootstrap && policy.vpnAvailable
-        ? _dnsBootstrapResolverTag(servers, protectedDetour: vpn) : null;
-    final directBootstrap = needsBootstrap ? _dnsBootstrapResolverTag(servers) : null;
     servers.addAll([
       if (policy.vpnAvailable)
-        {'tag': vpnDns, 'address': dnsAddress,
-          if (vpnBootstrap != null) 'address_resolver': vpnBootstrap, 'detour': vpn},
-      {'tag': directDns, 'address': dnsAddress,
-        if (directBootstrap != null) 'address_resolver': directBootstrap, 'detour': direct},
+        _userDnsServer(servers, preferences.dnsPreset, dnsAddress, vpnDns, vpn, direct: false),
+      _userDnsServer(servers, preferences.dnsPreset, dnsAddress, directDns, direct, direct: true),
     ]);
   } else if (hostPlatform == HostPlatform.android) {
     // Android's supplied DNS keeps its own tags, including in older authorized
