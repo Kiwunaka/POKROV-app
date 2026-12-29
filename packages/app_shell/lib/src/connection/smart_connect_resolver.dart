@@ -349,7 +349,8 @@ class SmartConnectCandidateSelector {
     final committed = <String, TransportCandidate>{};
     final parallelism = serialProbes ? 1 :
         const {HostPlatform.android, HostPlatform.ios}.contains(platform) ? 3 : 4;
-    final mixNetworks = mixTcpUdpProbes && !serialProbes && recoveryCandidateRef.isEmpty;
+    final mixNetworks = mixTcpUdpProbes && !serialProbes &&
+        manualCandidateRef.isEmpty && recoveryCandidateRef.isEmpty;
     final mixedGroups = <int>{};
     final fixedPrefix = <TransportCandidate>[];
     for (final group in capturing ? priorityGroups.values.toSet() : <int>{}) {
@@ -449,7 +450,13 @@ class SmartConnectCandidateSelector {
               nativeStarted: nativeStarted, capture: capture);
           capturedSuccess = true;
           onProbeResult?.call(candidate, outcome);
-          if (winner == null || outcome.udpAvailable == true) {
+          // During the existing UDP grace period we may get several successful
+          // TCP-only proofs. Keep the proven path, otherwise require a 20% gain
+          // in native probe time (including the transfer) to change the pick.
+          final fasterLimitedPeer = mixNetworks && winner?.udpAvailable == false &&
+              winnerRef != preferred && outcome.udpAvailable == false &&
+              outcome.duration > Duration.zero && outcome.duration <= winner!.duration * 0.8;
+          if (winner == null || outcome.udpAvailable == true || fasterLimitedPeer) {
             winner = outcome;
             winnerRef = candidate.candidateRef;
           }
@@ -544,24 +551,21 @@ class SmartConnectCandidateSelector {
       recordFailure(network, candidate.candidateRef, failureKind);
     }
     void mixNextProbe() {
-      if (!mixNetworks || committed.isEmpty) return;
+      // Only replace the last slot of a homogeneous first wave. This preserves
+      // the server's order when the initial probes already cover TCP and UDP.
+      if (!mixNetworks || committed.length != parallelism - 1) return;
       final first = candidates.first;
       final group = priorityGroups[first.candidateRef]!;
-      if (mixedGroups.contains(group) || first.candidateRef == preferred ||
-          first.protocol == 'naive' || ipv6Siblings.containsKey(first.candidateRef)) return;
+      if (!mixedGroups.add(group) || first.candidateRef == preferred ||
+          committed.values.any((candidate) => candidate.network != first.network)) return;
       if (first.network != 'tcp' && first.network != 'udp') return;
       final otherNetwork = first.network == 'tcp' ? 'udp' : 'tcp';
-      final activeNetworks = committed.values.map((candidate) => candidate.network).toSet();
-      if (!activeNetworks.contains(first.network) || activeNetworks.contains(otherNetwork)) return;
       final alternate = candidates.indexWhere((candidate) =>
           priorityGroups[candidate.candidateRef] == group &&
           candidate.network == otherNetwork &&
           !ipv6Siblings.containsKey(candidate.candidateRef));
       if (alternate < 0) return;
-      // Give the other network one early slot per group, then follow the
-      // remaining queue so a series of failures cannot keep jumping it.
       candidates.insert(0, candidates.removeAt(alternate));
-      mixedGroups.add(group);
     }
     Duration preferredProbeTime = Duration.zero;
     Future<void> worker() async {

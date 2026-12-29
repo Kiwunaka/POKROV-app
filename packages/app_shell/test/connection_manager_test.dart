@@ -5375,6 +5375,38 @@ void main() {
     expect({base.binding('a', 'i'), country.binding('a', 'i'), pinned.binding('a', 'i')}, hasLength(3));
   });
 
+  for (final (platform, slots) in [(HostPlatform.android, 3), (HostPlatform.windows, 4)]) {
+    for (final offline in [false, true]) {
+      test('$platform Auto reserves a first-wave UDP probe with cached=$offline', () async {
+        final udp = TransportCandidate(candidateRef: 'de:awg31_lab', profileRef: 'awg31_lab',
+            nodeCode: 'de', countryCode: 'DE', protocol: 'awg', transport: 'udp',
+            protection: 'awg31', priority: 4, network: 'udp', flow: '',
+            minimumClientRelease: '1.2.0', minimumCoreRelease: null,
+            platforms: _candidates.first.platforms, requiredFeatures: const {});
+        final choices = [..._candidates, udp];
+        final bootstrapper = _CachedBootstrapper(bundle: true)
+          ..candidates = choices
+          ..cacheAvailable = offline
+          ..cachedCatalog = TransportCandidateCatalog(revision: 'cached',
+              selectedCandidateRef: choices.first.candidateRef, candidates: choices);
+        if (offline) bootstrapper.failure = TimeoutException('managed API unavailable');
+        final runtime = _Runtime(hostPlatform: platform)
+          ..supportsCandidates = true
+          ..failedProbeProtocols.add('vless');
+        final manager = _manager(runtime, bootstrapper,
+            authorizeWindows: () async => PokrovWindowsTunnelAuthorization.allowed);
+        addTearDown(manager.dispose);
+
+        await manager.connect();
+
+        expect(runtime.probedProtocols.take(slots), [...List.filled(slots - 1, 'vless'), 'awg'],
+            reason: manager.headline);
+        expect(runtime.stagedProfile, udp.candidateRef, reason: manager.headline);
+        expect(runtime.activeProbes, isEmpty);
+      });
+    }
+  }
+
   test('Auto stages a bridge-first group only for an admitted direct copy of the same exit', () async {
     final bridge = TransportCandidate(candidateRef: 'de:profile_0:bridge_mini', profileRef: 'profile_0',
         nodeCode: 'de', countryCode: 'DE', protocol: 'vless', transport: 'tcp', protection: 'reality',

@@ -452,6 +452,38 @@ void main() {
     });
   }
 
+  test('an already diverse first wave keeps the server order', () async {
+    final candidates = [_candidate(0), _candidate(1), _candidate(2, udp: true)];
+    final starts = <TransportCandidate>[];
+    await SmartConnectCandidateSelector().select(
+      catalog: _catalog(candidates), network: 'wifi', platform: HostPlatform.android,
+      cancelled: Completer<void>().future, mixTcpUdpProbes: true,
+      probe: (row, _, __) async {
+        starts.add(row);
+        return _success(row);
+      });
+    expect(starts, candidates);
+  });
+
+  test('limited peers use measured probe time without replacing a proven path for a small gain', () async {
+    final first = _candidate(0);
+    final peer = _candidate(1, udp: true);
+    final selector = SmartConnectCandidateSelector();
+    Future<String> pick(int peerMs) async {
+      final result = await selector.select(
+        catalog: _catalog([first, peer]), network: 'wifi', platform: HostPlatform.android,
+        cancelled: Completer<void>().future, mixTcpUdpProbes: true,
+        probe: (row, _, __) async => SmartConnectCandidateProbeResult.success(_profile(row),
+            udpAvailable: false, duration: Duration(milliseconds: row == first ? 500 : peerMs)));
+      return result.profileName;
+    }
+    expect(await pick(0), first.candidateRef, reason: 'missing duration is not a fast proof');
+    expect(await pick(480), first.candidateRef);
+    expect(await pick(300), peer.candidateRef);
+    selector.recordSuccess('wifi', first.candidateRef);
+    expect(await pick(300), first.candidateRef, reason: 'keep last good unless a peer proves UDP');
+  });
+
   test('last successful candidate is preferred only on its own network', () async {
     final selector = SmartConnectCandidateSelector();
     selector.recordSuccess('network-a', 'de:profile_3');
